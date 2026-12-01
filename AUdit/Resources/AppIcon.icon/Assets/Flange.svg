@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(512 512) scale(1.14) translate(-515 -499)">
+    <defs>
+      <linearGradient id="alloy" x2=".23" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#FFFFF2"/>
+        <stop offset=".48" stop-color="#E2ECE6"/>
+        <stop offset="1" stop-color="#A6BFC4"/>
+      </linearGradient>
+    </defs>
+    <!-- The even-odd contour cuts holes through the metal flange, exposing the reel layers below. -->
+    <path fill="url(#alloy)" fill-rule="evenodd" d="M718,437 A254,254 0 1 1 210,437 A254,254 0 1 1 718,437Z
+        M349.92,267.88 A204,204 0 0 1 520.23,240.90 A44,44 0 0 1 495.97,325.49 A116,116 0 0 0 399.13,340.83 A44,44 0 0 1 349.92,267.88Z
+        M667.50,422.77 A204,204 0 0 1 605.71,583.75 A44,44 0 0 1 544.58,520.44 A116,116 0 0 0 579.72,428.91 A44,44 0 0 1 667.50,422.77Z
+        M374.57,620.35 A204,204 0 0 1 266.06,486.35 A44,44 0 0 1 351.45,465.06 A116,116 0 0 0 413.15,541.26 A44,44 0 0 1 374.57,620.35Z
+        M522,437 A58,58 0 1 1 406,437 A58,58 0 1 1 522,437Z"/>
+    <circle cx="464" cy="437" r="242" fill="none" stroke="#849F9F" opacity=".38" stroke-width="3"/>
+  </g>
+</svg>

@@ -1,0 +1,483 @@
+import AppKit
+import Observation
+
+enum TimelineNavigationDialog: Hashable, Identifiable {
+    case selectionEnds
+    case position, selection, cutMeasurements, namedRanges
+    case nameRange(Range<Int>)
+    var id: Self { self }
+}
+
+struct TrackFocusRequest: Equatable {
+    let id = UUID()
+    let track: UUID
+}
+
+@MainActor @Observable
+final class TimelineSession {
+    private(set) var project = TimelineProject() {
+        didSet {
+            cachedCueIndex = nil
+            cachedBrowserEntries = nil
+            playbackPeakHold.removeMissingTracks(in: Set(project.tracks.map(\.id)))
+        }
+    }
+    @ObservationIgnored private var cachedCueIndex: (frames: [Int], names: [Int: [String]])?
+    @ObservationIgnored private var cachedBrowserEntries: (rows: [TimelineBrowserEntry], byID: [TimelineBrowserEntry.ID: TimelineBrowserEntry])?
+
+    var browserEntries: [TimelineBrowserEntry] { browserIndex.rows }
+    func browserEntry(_ id: TimelineBrowserEntry.ID) -> TimelineBrowserEntry? { browserIndex.byID[id] }
+
+    private var browserIndex: (rows: [TimelineBrowserEntry], byID: [TimelineBrowserEntry.ID: TimelineBrowserEntry]) {
+        let snapshot = project
+        // Reuse the index across filter and focus updates. Its lifetime follows the current
+        // project.
+        if let cachedBrowserEntries { return cachedBrowserEntries }
+        let rows = snapshot.browserEntries(folderPath: folderPath)
+        let index = (rows: rows, byID: Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
+        cachedBrowserEntries = index
+        return index
+    }
+
+    var cueIndex: (frames: [Int], names: [Int: [String]]) {
+        if let cachedCueIndex { return cachedCueIndex }
+        let tracks = selectedTracks.isEmpty ? project.audibleTracks : project.tracks.filter { selectedTracks.contains($0.id) }
+        let grouped = Dictionary(grouping: project.cues(in: tracks), by: \.frame)
+        let index: (frames: [Int], names: [Int: [String]]) = (grouped.keys.sorted(), grouped.mapValues { cues in
+            var seen = Set<String>()
+            return cues.compactMap { $0.name.isEmpty || !seen.insert($0.name).inserted ? nil : $0.name }
+        })
+        cachedCueIndex = index
+        return index
+    }
+    var selectedTracks: Set<UUID> = [] {
+        didSet {
+            if selectedTracks != oldValue {
+                if previewingEdit { halt() }
+                cachedCueIndex = nil
+                passageChannel = .both
+            }
+        }
+    }
+    var passageChannel = StereoEditTarget.both {
+        didSet { if oldValue != passageChannel && previewingEdit { halt() } }
+    }
+    var trackDialog: TrackDialog?
+    let browser = TimelineBrowserState()
+    var crossfadePreviewError: String?
+    var collapsedFolders: Set<UUID> = []
+    var trackSelectionAnchor: UUID?
+    var selectedRegion: UUID?
+    var keyboardFocusTrack: UUID?
+    private(set) var keyboardFocusRequest: TrackFocusRequest?
+    var navigationDialog: TimelineNavigationDialog?
+    var showsEditComparison = false
+    var cutMeasurement: PreviewMeasurementView.Work?
+    var position = 0
+    var selection = 0..<0 {
+        didSet { if oldValue != selection && previewingEdit { halt() } }
+    }
+    var visibleRange = 0..<0
+    var previousTimelineViewport: Range<Int>?
+    @ObservationIgnored var holdsTimelineViewport = false
+    var trackHeadersVisible = true
+    var trackLaneHeights: [UUID: CGFloat] = [:]
+    var rulerScrubEnabled = false
+    @ObservationIgnored var rulerScrubTracking = false
+    var auditionPosition: Int?
+    var status = "Stopped" {
+        didSet { if oldValue != status, !rulerScrubTracking { speech.report(.transport, state: speechState, text: status) } }
+    }
+    var speechState: SpeechTransport { recording ? .recording : SpeechTransport(label: status) }
+    var errorMessage: String?
+    var captureStarting = false
+    var cueSchedule: RecordingLeadIn.Schedule?
+    @ObservationIgnored var recordAfterCheck = false
+    @ObservationIgnored let prepareLead: RecordingLeadIn.Preparation
+    var recording = false
+    var recordingSeconds = 0.0
+    var recordingSource: String?
+    var finishingRecording = false
+    var busy = false
+    var liveWarnings: [String] = []
+    var liveCaption: String?
+    var recentRecordingWarnings: (review: RecordingWarningReview, revision: UUID)?
+    var inputPeak: Float = 0
+    var checkingInputs = false
+    private(set) var unavailablePlugins = Set<PluginDescriptor>()
+    @ObservationIgnored private(set) var pluginCheck: Task<Set<PluginDescriptor>, Error>?
+    @ObservationIgnored private var checkedPlugins = Set<PluginDescriptor>()
+    var monitorStatus: String?
+    var masterLevels: [Float] = []
+    var trackLevels: [UUID: Float] = [:]
+    var playbackPeakHold = TimelinePlaybackPeakHold()
+    @ObservationIgnored var liveEditors: [UUID: NSWindowController] = [:]
+    var availableInputs: [InputChoice] = []
+    @ObservationIgnored weak var undoManager: UndoManager?
+    @ObservationIgnored weak var undoHistory: DocumentUndoHistory?
+    @ObservationIgnored weak var analysisDocument: NSDocument?
+    @ObservationIgnored var documentAllowsEdits: () -> Bool = { true }
+    @ObservationIgnored var finishTrackPresentation: (() -> Void)?
+    @ObservationIgnored var onRelink: (() -> Void)?
+    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored var onCaptureInOpenUndoGroup: (() -> Void)?
+    @ObservationIgnored let pausedWinding = PausedWinding()
+    @ObservationIgnored let transport: any TimelinePlayback
+    @ObservationIgnored let defaults: UserDefaults
+    @ObservationIgnored let speech: EditorSpeech
+    @ObservationIgnored let recorder = RecordingSession()
+    @ObservationIgnored var auditionSpan: PlaybackSpan?
+    @ObservationIgnored var playbackOrigin: Int?
+    @ObservationIgnored var playbackPurpose = TimelinePlaybackPurpose.play
+    @ObservationIgnored var activeMeterRead: (@Sendable (Int) -> TimelinePlaybackSource.Levels)?
+    @ObservationIgnored var playing = false
+    @ObservationIgnored var speed = 1.0
+    @ObservationIgnored var slowPlaybackHeld = false
+    @ObservationIgnored var forwardPlayback: TimelineForwardPlayback?
+    @ObservationIgnored var cachedPlayback: TimelinePlaybackSource?
+    @ObservationIgnored var recentAudio: TimelinePlaybackSource.RecentAudio?
+    @ObservationIgnored var frozenTracks: [UUID: FrozenTrack] = [:]
+    @ObservationIgnored var ticker: Task<Void, Never>?
+    @ObservationIgnored var operation: Task<Void, Never>?
+    @ObservationIgnored var playbackRequest: Task<Void, Never>?
+    @ObservationIgnored var meterRead: Task<Void, Never>?
+    @ObservationIgnored var recordTask: Task<Void, Never>?
+    @ObservationIgnored var captureTransition: Task<Bool, Never>?
+    @ObservationIgnored let finishCapture: @Sendable (isolated RecordingSession) async throws -> CaptureResult
+    @ObservationIgnored var anchor = 0
+    @ObservationIgnored var recordOrigin = 0
+    @ObservationIgnored var alignmentMeasured = false
+    @ObservationIgnored var revisionDidChange: (() -> Void)?
+    var revision = UUID() { didSet { revisionDidChange?() } }
+    @ObservationIgnored var recoveryFolders: Set<URL> = []
+    init(speech: EditorSpeech? = nil, defaults: UserDefaults = .standard, transport: any TimelinePlayback = AudioTransport(),
+         prepareLead: @escaping RecordingLeadIn.Preparation = RecordingLeadIn.preparation,
+         finishCapture: @escaping @Sendable (isolated RecordingSession) async throws -> CaptureResult = { try await $0.finish() }) {
+        self.defaults = defaults
+        self.transport = transport
+        self.speech = speech ?? EditorSpeech(defaults: defaults)
+        self.prepareLead = prepareLead
+        self.finishCapture = finishCapture
+        self.speech.positionContext = { [weak self] frame, field in self?.spokenContext(at: frame, field: field) }
+    }
+
+    private func spokenContext(at frame: Int, field: SpokenField) -> String? {
+        switch field {
+        case .time: return nil
+        case .channel: return passageChannel.title
+        case .track:
+            let names = project.tracks.filter { selectedTracks.contains($0.id) }.map(\.name)
+            return names.isEmpty ? nil : names.joined(separator: ", ")
+        case .cue:
+            let index = cueIndex
+            guard let offset = index.frames.lastIndex(where: { $0 <= frame }) else { return nil }
+            let names = index.names[index.frames[offset]] ?? []
+            return names.isEmpty ? "Marker \(offset + 1)" : names.map { "Marker " + $0 }.joined(separator: ", ")
+        }
+    }
+
+    var selectedTrack: TimelineTrack? { project.tracks.first { selectedTracks.contains($0.id) } }
+    var selectedInsertChain: [PluginInsert] { selectedTrack?.inserts ?? [] }
+    var masterInsertChain: [PluginInsert] { project.masterInserts }
+    var duration: Int { project.duration }
+    var rate: Double { project.sampleRate }
+    var editingAvailable: Bool { !busy && !recording && !checkingInputs && project.missingMedia.isEmpty && documentAllowsEdits() }
+
+    func editSelectedTrackEffects() {
+        guard selectedTracks.count == 1, let track = selectedTrack else { return }
+        editTrackEffects(track.id)
+    }
+
+    func editTrackEffects(_ id: UUID) {
+        guard editingAvailable, let track = project.tracks.first(where: { $0.id == id }), !track.locked else { return }
+        let format = project.format(of: track), original = track.inserts
+        PluginWindows.shared.edit(original, title: track.name + " Effects", channelInserts: format == .stereo, onClose: finishTrackPresentation) { [weak self] chain in
+            guard let self, chain != original else { return }
+            guard self.editingAvailable, let current = self.project.tracks.first(where: { $0.id == id }),
+                  !current.locked, self.project.format(of: current) == format, current.inserts == original else {
+                self.errorMessage = "The track or its effects changed. Reopen Track Effects before applying these settings."
+                return
+            }
+            self.updateTrack(id, action: "Track Effects") { $0.inserts = chain }
+        }
+    }
+
+    func setMasterInsertChain(_ chain: [PluginInsert]) {
+        guard editingAvailable else { return }
+        var next = project
+        next.masterInserts = chain
+        commit(next, action: "Master Effects")
+    }
+
+    func setMasterGain(_ gain: Double) {
+        guard editingAvailable, (-96...24).contains(gain) else { return }
+        var next = project
+        next.masterGainDB = gain
+        commit(next, action: "Master Gain")
+    }
+
+    func checkPlugins(force: Bool = false) {
+        let descriptors = project.pluginDescriptors
+        // | descriptors != checkedPlugins else | Rescan when the project uses a different set of
+        // component identities or when the user explicitly refreshes availability. A scan
+        // invalidates cached playback built with previous availability.
+        guard force || descriptors != checkedPlugins else { return }
+        pluginCheck?.cancel()
+        checkedPlugins = descriptors
+        unavailablePlugins.formIntersection(descriptors)
+        meterRead?.cancel()
+        cachedPlayback = nil
+        frozenTracks.removeAll()
+        recentAudio = nil
+        guard !descriptors.isEmpty else { pluginCheck = nil; return }
+        pluginCheck = Task { [weak self] in
+            let missing = try await PluginCatalog.unavailable(in: descriptors)
+            try Task.checkCancellation()
+            self?.unavailablePlugins = missing
+            return missing
+        }
+    }
+
+    func load(_ snapshot: TimelineProject) {
+        halt()
+        playbackPeakHold = TimelinePlaybackPeakHold()
+        browser.reset()
+        collapsedFolders.removeAll()
+        trackLaneHeights = trackLaneHeights.filter { id, _ in snapshot.tracks.contains { $0.id == id } }
+        holdsTimelineViewport = false
+        previousTimelineViewport = nil
+        trackSelectionAnchor = nil
+        passageChannel = .both
+        project = snapshot
+        checkPlugins(force: true)
+        revision = UUID()
+        meterRead?.cancel()
+        cachedPlayback = nil
+        frozenTracks.removeAll()
+        recentAudio = nil
+        selectedTracks = defaults.bool(forKey: "timelineEditAllTracks")
+            ? Set(snapshot.tracks.map(\.id)) : Set(snapshot.tracks.prefix(1).map(\.id))
+        requestTrackFocus(selectedTrack?.id)
+        position = 0
+        selection = 0..<snapshot.duration
+        visibleRange = FollowPlayhead.openingRange(duration: snapshot.duration, rate: snapshot.sampleRate, defaults: defaults)
+        status = "Stopped"
+    }
+
+    func relink(_ id: UUID, to url: URL) {
+        guard !busy, project.missingMedia[id] != nil else { return }
+        busy = true
+        let original = project
+        operation = Task { [weak self] in
+            defer { self?.busy = false }
+            do {
+                let repaired = try await TimelineArchive.relink(id, in: original, to: url)
+                try Task.checkCancellation()
+                guard let self else { return }
+                self.project = repaired
+                self.onChange?()
+                self.onRelink?()
+            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+        }
+    }
+
+    func close() {
+        meterRead?.cancel()
+        pluginCheck?.cancel()
+        closeLiveEditors()
+        halt()
+        operation?.cancel()
+        captureTransition?.cancel()
+        recordTask?.cancel()
+        let capture = recorder
+        Task { await capture.discardActiveResources() }
+    }
+
+    private struct EditPosition {
+        let frame: Int
+        let interval: Range<Int>
+        let view: Range<Int>
+        let tracks: Set<UUID>
+        let region: UUID?
+        let focus: UUID?
+        let trackAnchor: UUID?
+        let channel: StereoEditTarget
+        let revision: UUID
+    }
+
+    @discardableResult func commit(_ next: TimelineProject, action: String) -> Bool {
+        install(next, action: action, restoring: nil)
+    }
+
+    @discardableResult private func install(_ next: TimelineProject, action: String, restoring cursor: EditPosition?) -> Bool {
+        let old = project
+        // Capture the view and keyboard state with the old project. Undo restores the associated
+        // timeline coordinates as well as the audio arrangement.
+        let previous = EditPosition(frame: currentPosition(), interval: selection, view: visibleRange,
+                                    tracks: selectedTracks, region: selectedRegion, focus: keyboardFocusTrack, trackAnchor: trackSelectionAnchor, channel: passageChannel, revision: revision)
+        guard (try? next.validate()) != nil else { errorMessage = "This edit would create invalid clip bounds."; return false }
+        // Drop unreferenced assets from the new snapshot only. The snapshot retained by undo still
+        // owns every source needed by the previous edit.
+        let prepared = next.retainingReferencedMedia()
+        guard (try? prepared.validateNamedRanges()) != nil else { errorMessage = "This edit would create invalid named ranges."; return false }
+        undoManager?.registerUndo(withTarget: self) { session in session.install(old, action: action, restoring: previous) }
+        undoManager?.setActionName(action)
+        undoHistory?.recordEdit(in: undoManager)
+        let previousEnd = duration
+        halt()
+        project = prepared
+        checkPlugins()
+        revision = cursor?.revision ?? UUID()
+        meterRead?.cancel()
+        // Invalidate the overall source when audible state changes, while retaining bounded audio
+        // blocks and individual track renders that a new source may still reuse.
+        if let cachedPlayback, !cachedPlayback.matches(next.playbackSnapshot(omitting: unavailablePlugins)) {
+            recentAudio = cachedPlayback.recentAudio()
+            frozenTracks = cachedPlayback.frozen
+            self.cachedPlayback = nil
+        }
+        if !frozenTracks.isEmpty {
+            let active = next.playbackSnapshot(omitting: unavailablePlugins)
+            frozenTracks = active.audibleTracks.reduce(into: [:]) { retained, track in
+                if let frozen = frozenTracks[track.id], frozen.identity == TrackRenderIdentity(track, in: active) {
+                    retained[track.id] = frozen
+                }
+            }
+        }
+        let end = next.duration
+        position = min(position, end)
+        selection = selection.clamped(to: 0..<end)
+        visibleRange = visibleRange.upperBound == previousEnd ? min(visibleRange.lowerBound, end)..<end : visibleRange.clamped(to: 0..<end)
+        selectedTracks.formIntersection(next.tracks.map(\.id))
+        if selectedTracks.isEmpty, !previous.tracks.isEmpty || old.tracks.isEmpty, let first = next.tracks.first {
+            selectedTracks = [first.id]
+        }
+        if let id = selectedRegion, !next.tracks.contains(where: { $0.regions.contains { $0.id == id } }) { selectedRegion = nil }
+        if let cursor {
+            position = min(max(0, cursor.frame), end)
+            selection = cursor.interval.clamped(to: 0..<end)
+            visibleRange = cursor.view.clamped(to: 0..<end)
+            selectedTracks = cursor.tracks.intersection(next.tracks.map(\.id))
+            selectedRegion = cursor.region
+            passageChannel = cursor.channel
+            trackSelectionAnchor = cursor.trackAnchor
+            let track = cursor.focus.flatMap { id in next.tracks.contains { $0.id == id } ? id : nil } ?? selectedTrack?.id
+            // Undo can change the command target while the browser retains keyboard focus. Restore
+            // focus to the browser's list in that case.
+            if browser.visible && browser.retainsFocus {
+                setTrackCommandTarget(track)
+                if browser.selectedID != nil { browser.requestFocus(.list) }
+            } else {
+                requestTrackFocus(track, preservingSelectionAnchor: true)
+            }
+        }
+        if let id = keyboardFocusTrack, !next.tracks.contains(where: { $0.id == id }) { requestTrackFocus(selectedTrack?.id) }
+        if selectedTracks.isEmpty || next.tracks.contains(where: { selectedTracks.contains($0.id) && next.format(of: $0) != .stereo }) { passageChannel = .both }
+        onChange?()
+        return true
+    }
+
+    func updateTrack(_ id: UUID, action: String, mutation: (inout TimelineTrack) -> Void) {
+        guard editingAvailable, let index = project.tracks.firstIndex(where: { $0.id == id }) else { return }
+        var next = project
+        mutation(&next.tracks[index])
+        commit(next, action: action)
+    }
+
+    func addTrack() { addTrack(format: .mono) }
+
+    func requestTrackFocus(_ track: UUID?, preservingSelectionAnchor: Bool = false) {
+        if !preservingSelectionAnchor { trackSelectionAnchor = track }
+        if let track, let folder = project.tracks.first(where: { $0.id == track })?.folderID { revealFolder(folder) }
+        keyboardFocusTrack = track
+        keyboardFocusRequest = track.map { TrackFocusRequest(track: $0) }
+    }
+
+    func setTrackCommandTarget(_ track: UUID?) {
+        keyboardFocusTrack = track
+        keyboardFocusRequest = nil
+    }
+
+    func removeSelectedTracks() { removeTracks(selectedTracks) }
+
+    func removeTracks(_ ids: Set<UUID>) {
+        guard editingAvailable, !ids.isEmpty else { return }
+        guard !project.tracks.contains(where: { ids.contains($0.id) && $0.locked }) else {
+            errorMessage = "Unlock the selected tracks before removing them."
+            return
+        }
+        var next = project
+        next.tracks.removeAll { ids.contains($0.id) }
+        commit(next, action: "Remove Tracks")
+    }
+
+    func importFiles(_ urls: [URL], at frame: Int? = nil, into trackID: UUID? = nil) {
+        guard editingAvailable, !urls.isEmpty,
+              trackID == nil || project.tracks.contains(where: { $0.id == trackID && !$0.locked }) else { return }
+        busy = true
+        let version = revision
+        let targetRate = rate
+        let start = max(0, frame ?? position)
+        operation = Task { [weak self] in
+            defer { self?.busy = false }
+            do {
+                let media = try await TimelinePCM.importMedia(urls, rate: targetRate)
+                try Task.checkCancellation()
+                guard let self, self.revision == version, self.documentAllowsEdits() else { return }
+                var next = self.project
+                var imported = Set<UUID>()
+                let destination = trackID.flatMap { id in next.tracks.firstIndex { $0.id == id && !$0.locked } }
+                if trackID != nil, destination == nil { return }
+                var insertion = start
+                for (name, audio) in media {
+                    // Imported files start together when each gets its own track. Files inserted
+                    // into one chosen track are laid end to end.
+                    let clipStart = destination == nil ? start : insertion
+                    guard audio.frameCount <= Int.max - clipStart else { throw AudioEditError.invalidRange }
+                    let id = UUID()
+                    next.assets[id] = audio
+                    let region = TimelineRegion(asset: id, name: name, start: clipStart, source: 0..<audio.frameCount)
+                    if let destination {
+                        next.tracks[destination].regions.append(region)
+                        imported.insert(next.tracks[destination].id)
+                        insertion = region.end
+                        continue
+                    }
+                    let format: TrackFormat? = audio.channelCount == 1 ? .mono : (audio.channelCount == 2 ? .stereo : nil)
+                    var track = TimelineTrack(name: name, regions: [region], format: format)
+                    RecordingPreferences.applyDefault(to: &track, defaults: defaults)
+                    next.tracks.append(track)
+                    imported.insert(track.id)
+                }
+                guard self.commit(next, action: "Import Audio") else { return }
+                self.selectedTracks = imported
+                self.requestTrackFocus(self.selectedTrack?.id)
+                self.selection = start..<(destination == nil ? next.duration : insertion)
+            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+        }
+    }
+}
+
+struct TimelineClipboard: Sendable {
+    let tracks: [[TimelineRegion]]
+    let media: [UUID: AudioClip]
+    let frames: Int
+    let rate: Double
+    var formats: [TrackFormat?]? = nil
+    var projectCues: [AudioClip.Cue] = []
+}
+
+extension TimelineClipboard {
+    init(audio: AudioClip) {
+        let id = UUID()
+        let region = TimelineRegion(asset: id, name: "Pasted Audio", start: 0, source: 0..<audio.frameCount)
+        let format: TrackFormat? = audio.channelCount == 1 ? .mono : (audio.channelCount == 2 ? .stereo : nil)
+        self.init(tracks: [[region]], media: [id: audio], frames: audio.frameCount, rate: audio.sampleRate, formats: [format])
+    }
+
+    @concurrent static func converting(_ audio: AudioClip, to rate: Double) async throws -> Self {
+        let converted = try audio.converted(toSampleRate: rate, channels: audio.channelCount)
+        guard converted.frameCount > 0 else { throw AudioEditError.invalidRange }
+        return Self(audio: converted)
+    }
+}

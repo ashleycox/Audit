@@ -1,0 +1,162 @@
+import SwiftUI
+
+struct WaveformMarkerList: View {
+    let session: EditorSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var selectedFrame: Int?
+    @State private var editing: AudioClip.Cue?
+    @State private var returnsToResults = false
+    @FocusState private var keyboardFocus: Focus?
+    @AccessibilityFocusState private var accessibilityFocus: Focus?
+
+    private enum Focus: Hashable { case search, results, row(Int) }
+    static let scope = "Waveform Markers"
+    static let shortcutTargets: Set<ShortcutTarget> = Set([
+        ("waveformMarkers.search", "Search Markers", "Focus"),
+        ("waveformMarkers.results", "Marker Results", "Focus"),
+        ("waveformMarkers.go", "Go to Marker", "Activate"),
+        ("waveformMarkers.audition", "Audition Around Marker", "Activate"),
+        ("waveformMarkers.edit", "Rename or Move Marker…", "Activate"),
+        ("waveformMarkers.delete", "Delete Marker", "Activate"),
+        ("waveformMarkers.start", "Set Selection Start", "Activate"),
+        ("waveformMarkers.finish", "Set Selection Finish", "Activate"),
+        ("waveformMarkers.close", "Close", "Activate")
+    ].map { ShortcutTarget(kind: "control", context: scope, name: $0.0, action: $0.2, label: $0.1) })
+
+    init(session: EditorSession) {
+        self.session = session
+        _selectedFrame = State(initialValue: session.nearestMarker(to: session.position, within: session.clip.frameCount))
+    }
+
+    private var rows: [AudioClip.Cue] {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        let markers = session.clip.cuePoints
+        guard !terms.isEmpty else { return markers }
+        return markers.filter { marker in
+            let text = "\(marker.displayName ?? "Unnamed marker") \(time(marker.frame)) \(marker.frame.formatted()) \(marker.frame)"
+            return terms.allSatisfy { text.localizedStandardContains(String($0)) }
+        }
+    }
+
+    var body: some View {
+        if let editing {
+            NavigationFields(rate: session.clip.sampleRate, frameCount: session.clip.frameCount,
+                             entry: .cue(frame: editing.frame, name: editing.name, occupied: Set(session.cues), save: { frame, name in
+                // Verify the marker is still present before applying the edit. The sheet
+                // holds the original cue while the user edits its draft.
+                guard session.clip.cuePoints.contains(editing), session.canUseMarker(at: editing.frame) else { return }
+                session.editCue(at: editing.frame, to: frame, name: name)
+                selectedFrame = frame
+            }), onClose: {
+                returnsToResults = true
+                self.editing = nil
+            })
+        } else {
+            browser
+        }
+    }
+
+    private var browser: some View {
+        let rows = rows
+        let selected = selectedFrame.flatMap { frame in rows.first { $0.frame == frame } }
+        let canUseMarker = selected.map { session.canUseMarker(at: $0.frame) } == true
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Markers").font(.headline).accessibilityAddTraits(.isHeader)
+            TextField("Search Markers", text: $query)
+                .accessibilityIdentifier("waveformMarkers.search")
+                .focused($keyboardFocus, equals: .search).accessibilityFocused($accessibilityFocus, equals: .search)
+                .onSubmit { if !rows.isEmpty { focusResults(rows) } }
+            if rows.isEmpty {
+                Text(query.isEmpty ? "This waveform has no markers." : "No matching markers.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(rows, id: \.frame, selection: $selectedFrame) { marker in row(marker).tag(marker.frame) }
+                    .listStyle(.inset)
+                    .accessibilityLabel("Marker Results")
+                    .accessibilityIdentifier("waveformMarkers.results")
+                    .focused($keyboardFocus, equals: .results).accessibilityFocused($accessibilityFocus, equals: .results)
+            }
+            actions(selected).disabled(!canUseMarker)
+            HStack {
+                Button("Delete Marker", role: .destructive) {
+                    guard let selected, session.canUseMarker(at: selected.frame) else { return }
+                    session.deleteMarker(at: selected.frame)
+                    selectedFrame = (rows.first { $0.frame > selected.frame } ?? rows.last { $0.frame < selected.frame })?.frame
+                    if selectedFrame != nil { focusResults(rows) }
+                    else { focusSearch() }
+                }.accessibilityIdentifier("waveformMarkers.delete").disabled(!canUseMarker)
+                Spacer()
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("waveformMarkers.close")
+            }
+        }
+        .padding(20).frame(width: 420, height: 340).shortcutScope(Self.scope)
+        .task {
+            if !rows.contains(where: { $0.frame == selectedFrame }) { selectedFrame = rows.first?.frame }
+            if returnsToResults, !rows.isEmpty { focusResults(rows) }
+            else { focusSearch() }
+        }
+        // Reconcile selection only when result frames change. A renamed marker retains its
+        // selected frame if search still includes it.
+        .onChange(of: rows.map(\.frame)) { _, frames in
+            if let selectedFrame, frames.contains(selectedFrame) { return }
+            selectedFrame = frames.first
+        }
+        .onChange(of: accessibilityFocus) { _, focus in
+            if case .row(let frame) = focus { selectedFrame = frame }
+        }
+    }
+
+    private func row(_ marker: AudioClip.Cue) -> some View {
+        HStack(spacing: 8) {
+            Text(marker.displayName ?? "Unnamed marker").lineLimit(1)
+            Spacer(minLength: 8)
+            Text(time(marker.frame)).monospacedDigit()
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(marker.displayName ?? "Unnamed marker")
+        .accessibilityValue("\(EditorTime.spoken(marker.frame, rate: session.clip.sampleRate, units: "seconds")), frame \(marker.frame.formatted())")
+        .accessibilityFocused($accessibilityFocus, equals: .row(marker.frame))
+    }
+
+    private func actions(_ marker: AudioClip.Cue?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button("Go to Marker") { if let marker { session.goToMarker(at: marker.frame) } }
+                    .accessibilityIdentifier("waveformMarkers.go")
+                Button("Audition Around Marker") { if let marker { session.auditionAroundMarker(at: marker.frame) } }
+                    .accessibilityIdentifier("waveformMarkers.audition")
+            }
+            HStack {
+                Button("Rename or Move Marker…") { if let marker { editing = marker } }
+                    .accessibilityIdentifier("waveformMarkers.edit")
+            }
+            HStack {
+                Button("Set Selection Start") { if let marker { session.setSelectionBoundary(atMarker: marker.frame, start: true) } }
+                    .accessibilityIdentifier("waveformMarkers.start")
+                Button("Set Selection Finish") { if let marker { session.setSelectionBoundary(atMarker: marker.frame, start: false) } }
+                    .accessibilityIdentifier("waveformMarkers.finish")
+            }
+        }
+    }
+
+    private func focusSearch() {
+        keyboardFocus = .search
+        accessibilityFocus = .search
+    }
+
+    // Restore keyboard and VoiceOver focus to an existing marker after a nested sheet.
+    // Filtering or an edit can invalidate the previously selected frame.
+    private func focusResults(_ rows: [AudioClip.Cue]) {
+        keyboardFocus = .results
+        if let frame = selectedFrame ?? rows.first?.frame {
+            selectedFrame = frame
+            accessibilityFocus = .row(frame)
+        } else { accessibilityFocus = .results }
+    }
+
+    private func time(_ frame: Int) -> String { EditorTime.string(frame: frame, rate: session.clip.sampleRate) }
+}

@@ -1,0 +1,136 @@
+import AppKit
+import Testing
+@testable import AUdit
+
+@MainActor struct LayeredSaveWarningTests {
+    @MainActor private struct Fixture {
+        let directory: URL
+        let wave: URL
+        let document: SoundDocument
+        let defaults: UserDefaults
+        let suite = UUID().uuidString
+        static let waveType = "com.microsoft.waveform-audio"
+
+        init() throws {
+            directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            wave = directory.appending(path: "Voice.wav")
+            try AudioFiles.write(AudioClip(samples: [[0.5, -0.25]], sampleRate: 48_000), to: wave, encoding: .wave)
+            defaults = try #require(UserDefaults(suiteName: suite))
+            document = try SoundDocument(contentsOf: wave, ofType: Self.waveType)
+            document.warningDefaults = defaults
+            document.makeWindowControllers()
+            document.performTrackCommand(.addMonoTrack)
+        }
+
+        func close() {
+            document.close()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        func saveAudio(to url: URL, operation: NSDocument.SaveOperationType = .saveOperation) async -> Error? {
+            await withCheckedContinuation { continuation in
+                document.save(to: url, ofType: Self.waveType, for: operation) { continuation.resume(returning: $0) }
+            }
+        }
+    }
+
+    @MainActor private final class SaveReply: NSObject {
+        let callback: (NSDocument, Bool) -> Void
+        init(_ callback: @escaping (NSDocument, Bool) -> Void) { self.callback = callback }
+
+        @objc func document(_ document: NSDocument, didSave saved: Bool, contextInfo: UnsafeMutableRawPointer?) {
+            callback(document, saved)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func projectChoiceKeepsWaveAndRemembersOptOutOnlyAfterSaving(cancelDestination: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let original = try Data(contentsOf: f.wave)
+        let timeline = try #require(f.document.timelineSession)
+        let trackIDs = timeline.project.tracks.map(\.id)
+        let package = f.directory.appending(path: "Voice.auditproject")
+        var requestedName: String?
+        f.document.mixSaveChoice = { [wave = f.wave] url in
+            #expect(url == wave)
+            return (.project, true)
+        }
+        // Offer the same project-save choice in both cases and cancel one at destination selection. The
+        // warning preference must remain enabled until publication succeeds.
+        f.document.projectDestination = { [defaults = f.defaults] name in
+            #expect(WarningPreference.layeredAudioSave.enabled(in: defaults))
+            requestedName = name
+            return cancelDestination ? nil : package
+        }
+
+        let (results, result) = AsyncStream.makeStream(of: Bool.self)
+        let reply = SaveReply { document, saved in
+            #expect(document === f.document)
+            result.yield(saved)
+            result.finish()
+        }
+        defer { withExtendedLifetime(reply) {} }
+        f.document.save(withDelegate: reply, didSave: #selector(SaveReply.document(_:didSave:contextInfo:)), contextInfo: nil)
+        var iterator = results.makeAsyncIterator()
+        let saved = await iterator.next()
+
+        #expect(requestedName?.contains("Voice") == true)
+        #expect(saved == !cancelDestination)
+        #expect(try Data(contentsOf: f.wave) == original)
+        #expect(WarningPreference.layeredAudioSave.enabled(in: f.defaults) == cancelDestination)
+        #expect(f.document.fileURL == (cancelDestination ? f.wave : package))
+        #expect(f.document.fileType == (cancelDestination ? Fixture.waveType : SoundDocument.projectType))
+        #expect(f.document.needsProjectDestination == cancelDestination)
+        if cancelDestination {
+            #expect(!FileManager.default.fileExists(atPath: package.path))
+        } else {
+            #expect(try TimelineArchive.read(from: package).tracks.map(\.id) == trackIDs)
+        }
+    }
+
+    @Test func failedProjectWriteKeepsWaveAndWarning() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let original = try Data(contentsOf: f.wave)
+        let invalid = f.wave.appending(path: "Voice.auditproject")
+        f.document.mixSaveChoice = { _ in (.project, true) }
+        f.document.projectDestination = { _ in invalid }
+
+        let error = try #require(await f.saveAudio(to: f.wave))
+        #expect((error as? CocoaError)?.code != .userCancelled)
+        #expect(WarningPreference.layeredAudioSave.enabled(in: f.defaults))
+        #expect(try Data(contentsOf: f.wave) == original)
+        #expect(f.document.fileURL == f.wave && f.document.fileType == Fixture.waveType)
+        #expect(f.document.needsProjectDestination && f.document.timelineSession?.busy == false)
+    }
+
+    @Test func mixWriteFailureKeepsWarningUntilSuccessfulRetry() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let original = try Data(contentsOf: f.wave)
+        let timeline = try #require(f.document.timelineSession)
+        let track = try #require(timeline.project.tracks.first)
+        timeline.updateTrack(track.id, action: "Mute") { $0.muted = true }
+        var warnings = 0
+        f.document.mixSaveChoice = { _ in
+            warnings += 1
+            return (.mix, true)
+        }
+
+        // A regular file cannot be the parent of the requested destination.
+        let invalid = f.wave.appending(path: "Mix.wav")
+        let writeError = await f.saveAudio(to: invalid, operation: .saveToOperation)
+        #expect(writeError != nil)
+        #expect(WarningPreference.layeredAudioSave.enabled(in: f.defaults))
+        #expect(try Data(contentsOf: f.wave) == original)
+
+        let retryError = await f.saveAudio(to: f.wave)
+        #expect(retryError == nil)
+        #expect(warnings == 2)
+        #expect(!WarningPreference.layeredAudioSave.enabled(in: f.defaults))
+        #expect(try AudioFiles.read(f.wave).interleaved(0..<2) == [0, 0])
+    }
+}

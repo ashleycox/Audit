@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Browse and restore edit history</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
+<main>
+<h1 id="browse-and-restore-edit-history">Browse and restore edit history</h1>
+<p>Choose <strong>Edit → Undo History…</strong> in an open sound or project. The <strong>Edits</strong> list shows each edit and its time, newest first. <strong>Starting State</strong> is the sound before the first edit. <strong>Current</strong> marks what’s in the editor, and <strong>Saved</strong> marks the last saved version if it’s still in the list. Choose an <strong>Undo</strong> row to go back or a <strong>Redo</strong> row to go forward.</p>
+<figure><a href="../images/history.png" class="screenshot-link" aria-label="View full size. Undo History with a version selected and the playback and Restore Version controls under the waveform."><img src="../images/history.png" alt="Undo History with a version selected and the playback and Restore Version controls under the waveform." loading="lazy" decoding="async" /></a></figure>
+<ol>
+<li>
+<p>Type part of a name into <strong>Search Edits</strong> to narrow the list. Click a row or use the arrow keys when the list has focus. With VoiceOver, interact with the list to read the rows and their status. <strong>Show Current</strong> clears the search and picks the version in the editor.</p>
+</li>
+<li>
+<p>Compare <strong>Selected Version</strong> and <strong>Current Version</strong>. Both show the same time scale, the brackets, the preview range and a moving playhead. A stereo waveform shows two lanes, and a waveform with three or more channels shows them in one lane. A project can show up to eight lanes, with track names when there’s room. Larger projects share the lanes. A filled clip plays in the mix, an outline marks an inactive clip and a dashed line means the source file is missing.</p>
+<p>With VoiceOver, move from the version’s duration to its overview to read the channel or track count, playhead and any partial selection. When each track has its own lane, you can also read its name and whether it’s active.</p>
+</li>
+<li>
+<p>Click <strong>Play Selected</strong> and <strong>Play Current</strong> to hear the two versions. AUdit plays up to eight seconds in a partial selection or from the playhead. At the end of a file it starts a little earlier. Change <strong>Preview Start</strong> and check the times beside it to hear another spot. Switch versions while playing to keep your place if it fits the other version. Each project preview uses that version’s tracks, mix and inserts. Preview pauses the editor. Click <strong>Stop Preview</strong> or go to another window to stop.</p>
+</li>
+<li>
+<p>Check the number of undo or redo steps beside <strong>Restore Version</strong>. Click it to move to the chosen version. You can redo later steps until you make a new edit. <strong>Edit → Undo</strong> and <strong>Edit → Redo</strong> move one step at a time in the editor or in Undo History when focus is outside the search field. Finish any recording or processing first. If an open project is missing media, locate it before you preview or restore.</p>
+</li>
+</ol>
+<p>The list starts over when you reopen a document. When you have the version you want, return to the editor and use <strong>File → Save</strong>. Use <strong>Save As…</strong> or <strong>Save Project As…</strong> to keep a separate copy. Saving to an audio file writes the mix. Save as a project to keep the tracks and mark that version <strong>Saved</strong>.</p>
+<p>Search for <strong>Undo History</strong> in <strong>Keyboard Shortcuts…</strong> to bind its menu item and controls. <strong>Search Edits — Focus</strong> takes you to the search box. <strong>Edits — Focus</strong> returns to the list. You can assign keys to focus or change the <strong>Preview Start</strong> slider.</p>
+</main>
+</body>
+</html>

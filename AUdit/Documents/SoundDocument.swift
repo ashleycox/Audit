@@ -1,0 +1,695 @@
+import AppKit
+import AudioToolbox
+import SwiftUI
+import Synchronization
+
+final class SoundDocument: ConcurrentDocument {
+    private nonisolated let previewSave = ProjectPreviewSave()
+    let analysisPresentationState = DocumentAnalysisPresentation()
+    private(set) lazy var undoHistory = DocumentUndoHistory()
+    nonisolated override init() { super.init() }
+    // AppKit can read or write on a worker. Pass the clip through a mutex-protected snapshot so
+    // that code never reaches into the editor session.
+    private nonisolated let snapshot = Mutex<AudioClip>(DocumentDefaults.emptySound())
+    private nonisolated let recovery = WaveformRecovery()
+    private nonisolated let needsNewerWaveformRecovery = Mutex(false)
+    private nonisolated let activeRecovery = Mutex<(@Sendable (URL) throws -> Void)?>(nil)
+    lazy var writeWaveformRecovery: @Sendable (WaveformRecovery.Snapshot, URL) throws -> Void = recovery.write
+    private nonisolated let reopenedWaveform = Mutex<(type: String, location: WaveformRecovery.Location?, url: URL)?>(nil)
+    private nonisolated let approvedCueSheetTargets = Mutex<[UUID: URL]>([:])
+    static nonisolated let projectType = "com.tbmw.audit.project"
+    nonisolated let projectSnapshot = Mutex<TimelineProject?>(nil)
+    private nonisolated let encodedSources = Mutex<(opened: SavedAudioRevision?, saved: SavedAudioRevision?)>((nil, nil))
+    private struct AudioWrite: Sendable {
+        let clip: AudioClip
+        let settings: EncoderSettings
+        let copy: EncodedDocumentCopy?
+        let capture: (@Sendable (URL) -> Void)?
+        let destination: URL
+    }
+    private nonisolated let activeAudioWrite = Mutex<AudioWrite?>(nil)
+    private nonisolated let documentEncoder = Mutex<EncoderSettings?>(nil)
+    var encoderDefaults = UserDefaults.standard
+    var confirmAudioReplacement = AudioExport.confirmReplacement
+    var makeWaveformEditor = { @MainActor (clip: AudioClip, name: String) in EditorSession(clip: clip, displayName: name) }
+    nonisolated let pendingCapture = PendingCaptureEdit()
+    private nonisolated let unsavedArrangement = Mutex(false)
+    var dormantTimeline: TimelineSession?
+    var waveform: EditorSession? { didSet { waveform?.analysisDocument = self } }
+    var timelineSession: TimelineSession? {
+        didSet {
+            oldValue?.revisionDidChange = nil
+            timelineSession?.analysisDocument = self
+            timelineSession?.revisionDidChange = { [weak self] in self?.publishArrangementChanges() }
+            publishArrangementChanges()
+        }
+    }
+    var originalTimelineRevision: UUID? { didSet { publishArrangementChanges() } }
+    var warningDefaults = UserDefaults.standard
+    var mixSaveChoice: @MainActor (URL) -> (LayeredSaveWarning.Choice, Bool) = LayeredSaveWarning.present
+    private var reviewingAudioClose = false { didSet { publishArrangementChanges() } }
+    var projectDestination: @MainActor (String) -> URL? = TimelineFileCommands.chooseProjectURL
+    var layeredCloseChoice: @MainActor () -> LayeredSaveWarning.CloseChoice = LayeredSaveWarning.reviewClose
+    private var closeReply: ((Bool) -> Void)?
+    private(set) var savingAudio = false {
+        didSet { undoHistory.documentIsSaving = savingAudio || savingProjectPackage }
+    }
+    private var savingProjectPackage = false {
+        didSet { undoHistory.documentIsSaving = savingAudio || savingProjectPackage }
+    }
+    private var savingProjectCopy = false
+    private var savedAudioLayout: (url: URL, channels: Int)?
+
+    var session: EditorSession? { timelineSession == nil ? waveform : nil }
+    var needsProjectDestination: Bool {
+        guard let timelineSession, fileType != Self.projectType else { return false }
+        return timelineSession.revision != originalTimelineRevision
+    }
+    private func publishArrangementChanges() {
+        let edited = !reviewingAudioClose && timelineSession.map { $0.revision != originalTimelineRevision } == true
+        unsavedArrangement.withLock { $0 = edited }
+    }
+
+    override nonisolated var isDocumentEdited: Bool {
+        super.isDocumentEdited || pendingCapture.active || (fileType != Self.projectType && unsavedArrangement.withLock { $0 })
+    }
+
+    override nonisolated var hasUnautosavedChanges: Bool {
+        super.hasUnautosavedChanges || (needsNewerWaveformRecovery.withLock { $0 } && projectSnapshot.withLock { $0 == nil })
+    }
+
+    override nonisolated var autosavingFileType: String? {
+        projectSnapshot.withLock { $0 != nil } ? Self.projectType : WaveformRecovery.type
+    }
+
+    override nonisolated func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] {
+        let types = super.writableTypes(for: saveOperation).filter { $0 != WaveformRecovery.type }
+        if saveOperation == .autosaveElsewhereOperation, !projectSnapshot.withLock({ $0 != nil }) {
+            return types + [WaveformRecovery.type]
+        }
+        return projectSnapshot.withLock { $0 != nil } ? types + [Self.projectType] : types
+    }
+
+    // A recovery package is always a separate working copy, including for untitled sounds.
+    override class var autosavesDrafts: Bool { false }
+
+    override class var autosavesInPlace: Bool { false }
+
+    override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
+
+    override func canAsynchronouslyWrite(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
+
+    override nonisolated func read(from url: URL, ofType typeName: String) throws {
+        let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        if typeName == WaveformRecovery.type || (directory && FileManager.default.fileExists(atPath: url.appending(path: WaveformRecovery.manifestName).path)) {
+            // Identify recovery packages before regular projects. Both are directories, but only
+            // recovery packages restore a single waveform and its editor location.
+            let (restored, encoded) = try recovery.read(from: url)
+            projectSnapshot.withLock { $0 = nil }
+            snapshot.withLock { $0 = restored.audio }
+            documentEncoder.withLock { $0 = restored.encoder }
+            encodedSources.withLock { $0 = (encoded, nil) }
+            reopenedWaveform.withLock { $0 = (restored.documentType, restored.location, url.standardizedFileURL) }
+            return
+        }
+        if typeName == Self.projectType || directory {
+            let project = try TimelineArchive.read(from: url)
+            reopenedWaveform.withLock { $0 = nil }
+            projectSnapshot.withLock { $0 = project }
+            documentEncoder.withLock { $0 = nil }
+            encodedSources.withLock { $0 = (nil, nil) }
+            return
+        }
+        let original = OriginalAudioFile(url)
+        var loaded = try AudioFiles.read(url)
+        loaded.namedRanges = WaveformRangeMetadata.read(from: url, audio: loaded)
+        let codec = try? AudioFiles.inferredEncoding(url, clip: loaded)
+        let options = (try? EncoderSettings.source(at: url, clip: loaded)) ?? codec.map { EncoderSettings(encoding: $0) }
+        // Keep the native encoded file as a save candidate only after confirming the path still
+        // names the audio just decoded.
+        try original?.verifyOpenedPath()
+        let revision = original.flatMap { file in options.map { SavedAudioRevision(file, clip: loaded, settings: $0) } }
+        reopenedWaveform.withLock { $0 = nil }
+        encodedSources.withLock { $0 = (revision, nil) }
+        documentEncoder.withLock { $0 = options }
+        projectSnapshot.withLock { $0 = nil }
+        snapshot.withLock { $0 = loaded }
+    }
+
+    nonisolated func restoreLayeredEncoder(saved: LayeredSoundRecovery?, original: URL?) throws {
+        if let saved {
+            documentEncoder.withLock { $0 = saved.encoder }
+            return
+        }
+        guard let original, FileManager.default.fileExists(atPath: original.path),
+              let project = projectSnapshot.withLock({ $0 }), let source = project.originalSound else { return }
+        var format = try AudioClip.silence(frames: 0, sampleRate: project.sampleRate, channels: source.channels)
+        format.sourceFormat = source.format
+        let options = try? EncoderSettings.source(at: original, clip: format)
+        documentEncoder.withLock { $0 = options }
+    }
+
+    override nonisolated func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                                    originalContentsURL originalURL: URL?) throws {
+        if typeName == Self.projectType, try previewSave.writeIfPrepared(saveOperation, to: url) { return }
+        if typeName == Self.projectType, saveOperation == .autosaveElsewhereOperation, fileType != Self.projectType,
+           let project = projectSnapshot.withLock({ $0 }) {
+            let info = LayeredSoundRecovery(documentType: fileType ?? "com.microsoft.waveform-audio", encoder: documentEncoder.withLock { $0 })
+            try TimelineArchive.write(project, to: url, soundRecovery: info)
+            return
+        }
+        try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalURL)
+    }
+
+    override nonisolated func write(to url: URL, ofType typeName: String) throws {
+        if typeName == WaveformRecovery.type {
+            guard let write = activeRecovery.withLock({ $0 }) else { throw CocoaError(.fileWriteUnknown) }
+            // The captured clip and all of its storage are immutable. AppKit can
+            // accept subsequent edits while its worker writes this revision.
+            unblockUserInteraction()
+            try write(url)
+            return
+        }
+        if typeName == Self.projectType {
+            guard let project = projectSnapshot.withLock({ $0 }) else { throw CocoaError(.fileWriteUnknown) }
+            try TimelineArchive.write(project, to: url)
+            return
+        }
+        let request = activeAudioWrite.withLock { $0 }
+        let clip: AudioClip
+        if let request { clip = request.clip }
+        else {
+            guard !projectSnapshot.withLock({ $0 != nil }) else { throw CocoaError(.fileWriteUnknown) }
+            clip = snapshot.withLock { $0 }
+        }
+        let destination = request?.destination ?? url
+        let approved = approvedCueSheetTargets.withLock { $0.values.contains(destination.standardizedFileURL) }
+        let options = try request?.settings
+            ?? saveSettings(for: typeName, audio: clip, url: url, defaults: .standard)
+        // Attach named ranges to the staged file before publication. If metadata cannot be written,
+        // the previous destination remains usable.
+        let prepareToPublish: (URL) throws -> Void = { staged in
+            try WaveformRangeMetadata.write(clip, to: staged, replacing: destination)
+            request?.capture?(staged)
+        }
+        if let original = request?.copy {
+            if !approved, try original.file.discReplacementNeedsConsent(at: destination, encoding: options.encoding) {
+                throw AudioFiles.CueSheetReplacementRequiresConfirmation()
+            }
+            try original.file.copy(to: url, encoding: options.encoding, patch: original.patch, beforePublishing: prepareToPublish)
+            return
+        }
+        try AudioFiles.write(clip, to: url, allowingCueSheetReplacement: approved, settings: options, beforePublishing: prepareToPublish)
+    }
+
+    private nonisolated func saveSettings(for type: String, audio: AudioClip, url: URL, defaults: UserDefaults) throws -> EncoderSettings {
+        let encoding = try Self.encoding(for: type, source: audio.sourceFormat) ?? AudioFiles.inferredEncoding(url, clip: audio)
+        if let saved = documentEncoder.withLock({ $0 }),
+           saved.encoding == encoding || (type == "com.apple.m4a-audio" && [.aac, .alac].contains(saved.encoding))
+            || ((type == "org.xiph.ogg-vorbis" || type == "org.xiph.ogg-audio" || type == "org.videolan.ogg-audio")
+                && saved.encoding == .opus && url.pathExtension.lowercased() == "ogg") {
+            return saved
+        }
+        let newEncoding: AudioEncoding = type == "com.apple.m4a-audio" ? (defaults.string(forKey: "newM4AEncoding") == "alac" ? .alac : .aac) : encoding
+        var options = EncoderSettings.defaults(for: newEncoding, in: defaults)
+        // Tags and cues belong to the document. Exclusion choices apply only when exporting a copy.
+        options.includeTags = true
+        options.includeArtwork = true
+        options.includeCues = true
+        return options
+    }
+
+    nonisolated static func encoding(for type: String, source: AudioClip.SourceFormat?) -> AudioEncoding? {
+        switch type {
+        case "com.microsoft.waveform-audio": .wave
+        case "public.aiff-audio": .aiff
+        case "org.xiph.flac": .flac
+        case "public.mp3": .mp3
+        case "com.apple.m4a-audio": source?.formatID == kAudioFormatAppleLossless ? .alac : .aac
+        case "org.xiph.ogg-audio", "org.videolan.ogg-audio": source?.formatID == kAudioFormatOpus ? .opus : .vorbis
+        case "org.xiph.ogg-vorbis": .vorbis
+        case "org.xiph.opus": .opus
+        default: nil
+        }
+    }
+
+    override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        let savesDocument = saveOperation == .saveOperation || saveOperation == .saveAsOperation
+        if typeName == Self.projectType {
+            do { try TimelineArchive.checkPackageDestination(url, originalSound: fileType == Self.projectType ? nil : fileURL) }
+            catch { completionHandler(error); return }
+            guard !savesDocument || !savingProjectPackage else {
+                completionHandler(TimelineFailure.invalid("A project save is already in progress.")); return
+            }
+            let point = savesDocument ? undoHistory.savePoint : nil
+            if savesDocument { savingProjectPackage = true }
+            let save: (Bool) -> Void = { ready in
+                guard ready else {
+                    self.savingProjectPackage = false
+                    completionHandler(CocoaError(.userCancelled))
+                    return
+                }
+                super.save(to: url, ofType: typeName, for: saveOperation) { [self] error in
+                    if savesDocument {
+                        previewSave.finish()
+                        savingProjectPackage = false
+                        if error == nil { undoHistory.markSaved(point) }
+                    }
+                    completionHandler(error)
+                }
+            }
+            if savesDocument, (timelineSession?.defaults ?? encoderDefaults).bool(forKey: ProjectListeningPreview.preferenceKey),
+               let contents = projectSnapshot.withLock({ $0 }), contents.duration > 0 {
+                previewSave.prepare(contents, in: timelineSession, completion: save)
+            } else { save(true) }
+            return
+        }
+        guard !savingAudio else {
+            completionHandler(TimelineFailure.invalid("An audio save is already in progress."))
+            return
+        }
+        if typeName == WaveformRecovery.type {
+            guard saveOperation == .autosaveElsewhereOperation, timelineSession == nil,
+                  fileURL?.standardizedFileURL != url.standardizedFileURL else {
+                completionHandler(CocoaError(.fileWriteUnsupportedScheme))
+                return
+            }
+            let audio = snapshot.withLock { $0 }
+            let type = fileType ?? "com.microsoft.waveform-audio"
+            let encoder = documentEncoder.withLock { $0 }
+            let contents = WaveformRecovery.Snapshot(audio: audio, documentType: type, encoder: encoder,
+                location: waveform.map { .init(position: $0.position, selection: $0.selection, channels: $0.playbackChannelScope) },
+                encoded: encoder.flatMap { encodedCopy(for: audio, settings: $0) })
+            let writer = writeWaveformRecovery
+            // Clear the pending flag for the captured revision. The completion handler can schedule
+            // a newer autosave when edits arrive during the write.
+            let previouslyPending = needsNewerWaveformRecovery.withLock { pending in
+                let previous = pending
+                pending = false
+                return previous
+            }
+            activeRecovery.withLock { $0 = { try writer(contents, $0) } }
+            savingAudio = true
+            super.save(to: url, ofType: typeName, for: saveOperation) { [self] error in
+                activeRecovery.withLock { $0 = nil }
+                savingAudio = false
+                if error != nil, previouslyPending { needsNewerWaveformRecovery.withLock { $0 = true } }
+                if needsNewerWaveformRecovery.withLock({ $0 }) { scheduleAutosaving() }
+                completionHandler(error)
+            }
+            return
+        }
+        if let timeline = timelineSession {
+            guard timeline.editingAvailable else {
+                completionHandler(TimelineFailure.invalid("Finish the current operation before saving the mix."))
+                return
+            }
+            let explicit = saveOperation == .saveOperation || saveOperation == .saveAsOperation || saveOperation == .saveToOperation
+            var suppressAfterSaving = false
+            if explicit, !reviewingAudioClose, (needsProjectDestination || fileType == Self.projectType), WarningPreference.layeredAudioSave.enabled(in: warningDefaults) {
+                let (choice, suppress) = mixSaveChoice(url)
+                switch choice {
+                case .mix: suppressAfterSaving = suppress
+                case .project:
+                    chooseProjectDestination { [self] error in
+                        if error == nil && suppress { WarningPreference.layeredAudioSave.setEnabled(false, in: warningDefaults) }
+                        completionHandler(error)
+                    }
+                    return
+                case .cancel:
+                    completionHandler(CocoaError(.userCancelled))
+                    return
+                }
+            }
+            let project = timeline.project, original = snapshot.withLock { $0 }
+            // Reuse the original waveform when opening the arrangement did not change it. A changed
+            // arrangement must be rendered as a mix.
+            let useWaveform = fileType != Self.projectType && timeline.revision == originalTimelineRevision
+            timeline.busy = true
+            savingAudio = true
+            Task {
+                do {
+                    let mix = useWaveform ? original : try await LayeredSound.mix(project, source: original)
+                    saveAudio(mix, to: url, typeName: typeName, operation: saveOperation) { [self] error in
+                        timeline.busy = false
+                        savingAudio = false
+                        if error == nil && explicit {
+                            savedAudioLayout = (url.standardizedFileURL, mix.channelCount)
+                            if suppressAfterSaving { WarningPreference.layeredAudioSave.setEnabled(false, in: warningDefaults) }
+                        }
+                        completionHandler(error)
+                    }
+                } catch { timeline.busy = false; savingAudio = false; completionHandler(error) }
+            }
+        } else {
+            let audio = snapshot.withLock { $0 }
+            let point = savesDocument ? undoHistory.savePoint : nil
+            savingAudio = true
+            saveAudio(audio, to: url, typeName: typeName, operation: saveOperation) { [self] error in
+                savingAudio = false
+                if savesDocument, error == nil { undoHistory.markSaved(point) }
+                completionHandler(error)
+            }
+        }
+    }
+
+    private func encodedCopy(for audio: AudioClip, settings options: EncoderSettings) -> EncodedDocumentCopy? {
+        encodedSources.withLock { sources -> EncodedDocumentCopy? in
+            let opened = sources.opened?.copy(for: audio, settings: options)
+            let saved = sources.saved?.copy(for: audio, settings: options)
+            if let opened, opened.patch == nil { return opened }
+            return saved ?? opened
+        }
+    }
+
+    private func saveAudio(_ audio: AudioClip, to url: URL, typeName: String, operation: NSDocument.SaveOperationType,
+                           completion handler: @escaping (Error?) -> Void) {
+        let options: EncoderSettings
+        do { options = try saveSettings(for: typeName, audio: audio, url: url, defaults: encoderDefaults) }
+        catch { handler(error); return }
+        let copy = encodedCopy(for: audio, settings: options)
+        let promotesRevision = operation == .saveOperation || operation == .saveAsOperation
+        let written = Mutex<OriginalAudioFile?>(nil)
+        let capture: (@Sendable (URL) -> Void)?
+        if promotesRevision {
+            capture = { staged in
+                let file = OriginalAudioFile(staged)
+                written.withLock { $0 = file }
+            }
+        } else { capture = nil }
+        activeAudioWrite.withLock { $0 = AudioWrite(clip: audio, settings: options, copy: copy, capture: capture, destination: url) }
+        let completion: (Error?) -> Void = { [self] error in
+            activeAudioWrite.withLock { $0 = nil }
+            if error == nil && promotesRevision {
+                needsNewerWaveformRecovery.withLock { $0 = false }
+                documentEncoder.withLock { $0 = options }
+                let saved = written.withLock { $0 }.map { SavedAudioRevision($0, clip: audio, settings: options) }
+                encodedSources.withLock { $0.saved = saved }
+            }
+            handler(error)
+        }
+        let explicit = operation == .saveOperation || operation == .saveAsOperation || operation == .saveToOperation
+        var notice: String?
+        if operation == .saveOperation, isDocumentEdited, url.standardizedFileURL == fileURL?.standardizedFileURL {
+            if copy == nil { notice = AudioFiles.overwriteNotice(audio, encoding: options.encoding, includeSourceCueSheet: false) }
+            if let timelineSession {
+                let channels = savedAudioLayout.flatMap { $0.url == url.standardizedFileURL ? $0.channels : nil }
+                    ?? timelineSession.project.originalSound?.channels ?? waveform?.clip.channelCount ?? audio.channelCount
+                if channels > 2 && channels > audio.channelCount {
+                    let change = "This file has " + channels.formatted() + " channels. Saving the project mix will replace it with " + audio.channelCount.formatted() + " channels."
+                    notice = [change, notice].compactMap { $0 }.joined(separator: " ")
+                }
+            }
+        }
+        // Present format and compatibility choices on explicit saves. Background saves must
+        // complete without prompting for these choices.
+        guard explicit, url.pathExtension.lowercased() == "flac" || notice != nil else {
+            super.save(to: url, ofType: typeName, for: operation, completionHandler: completion)
+            return
+        }
+        Task { @MainActor in
+            do {
+                let approved = try await confirmAudioReplacement(url, audio, options.encoding, notice, options, copy)
+                let request = UUID()
+                if approved { approvedCueSheetTargets.withLock { $0[request] = url.standardizedFileURL } }
+                super.save(to: url, ofType: typeName, for: operation) { [self] error in
+                    if approved { approvedCueSheetTargets.withLock { _ = $0.removeValue(forKey: request) } }
+                    completion(error)
+                }
+            } catch { completion(error) }
+        }
+    }
+
+    override func makeWindowControllers() {
+        let editor = makeWaveformEditor(snapshot.withLock { $0 }, displayName)
+        editor.undoManager = undoManager
+        editor.undoHistory = undoHistory
+        editor.dictation.onCaptureInOpenUndoGroup = { [weak self] in self?.pendingCapture.began(in: self?.undoManager) }
+        editor.onChange = { [weak self, history = LayeredSound.WaveformHistory()] clip in
+            guard let self else { return }
+            snapshot.withLock { $0 = clip }
+            // AppKit can mark the document autosaved when an earlier snapshot
+            // completes. Keep this later edit eligible for its own recovery write.
+            if activeRecovery.withLock({ $0 != nil }) { needsNewerWaveformRecovery.withLock { $0 = true } }
+            history.updateSavedProject(in: self, audio: clip)
+        }
+        editor.documentAllowsEdits = { [weak self, weak editor] in
+            guard let self, let editor, session === editor else { return false }
+            return !savingAudio || activeRecovery.withLock { $0 != nil }
+        }
+        if let location = reopenedWaveform.withLock({ $0?.location }) {
+            editor.restoreRecoveryLocation(location)
+        }
+        waveform = editor
+        addWindowController(DocumentWindow.controller(for: EditorView(session: editor), speech: editor.speech))
+        if let recovered = projectSnapshot.withLock({ $0 }) { _ = presentTimeline(loading: recovered) }
+        let initiallySaved = fileURL != nil && !isDocumentEdited && reopenedWaveform.withLock { $0 == nil }
+        undoHistory.connect(to: undoManager, initiallySaved: initiallySaved) { [weak self] in
+            guard let self else { return nil }
+            if let timelineSession {
+                return .timeline(timelineSession.project, position: timelineSession.currentPosition(), selection: timelineSession.selection)
+            }
+            return waveform.map { .waveform($0.clip, position: $0.position, selection: $0.selection) }
+        } allowsRestore: { [weak self] in
+            guard let self else { return false }
+            if let timelineSession { return timelineSession.editingAvailable && !timelineSession.captureStarting }
+            return session?.isBusy == false
+        }
+    }
+
+    func chooseProjectDestination(completion: @escaping @MainActor (Error?) -> Void = SoundDocument.presentProjectSaveError) {
+        guard !savingProjectCopy, canSaveAudioDocument, let url = projectDestination(displayName),
+              let timeline = timelineSession ?? presentTimeline() else { completion(CocoaError(.userCancelled)); return }
+        savingProjectCopy = true
+        timeline.busy = true
+        save(to: url, ofType: Self.projectType, for: .saveAsOperation) { [self] error in
+            savingProjectCopy = false
+            timeline.busy = false
+            if error != nil { timeline.finishTrackPresentation?() }
+            completion(error)
+        }
+    }
+
+    private static func presentProjectSaveError(_ error: Error?) {
+        guard let error, (error as? CocoaError)?.code != .userCancelled else { return }
+        NSApp.presentError(error)
+    }
+
+    func finishCaptureForClose() -> Task<Bool, Never>? {
+        if let timelineSession { return timelineSession.finishCaptureForClose() }
+        if let capture = WaveRecordingPanel.model(for: self)?.finishForClose() { return capture }
+        guard let editor = session else { return nil }
+        return editor.dictation.finishCaptureForClose(in: editor)
+    }
+
+    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        guard !previewSave.isPreparing else {
+            declineClose(withDelegate: delegate, selector: selector, contextInfo: contextInfo)
+            return
+        }
+        guard closeReply == nil, !savingAudio, !savingProjectCopy else {
+            declineClose(withDelegate: delegate, selector: selector, contextInfo: contextInfo)
+            return
+        }
+        let finish = finishCaptureForClose()
+        guard finish != nil || needsProjectDestination else {
+            super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+            return
+        }
+        closeReply = { [weak self] allowed in
+            self?.replyToClose(withDelegate: delegate, selector: selector, contextInfo: contextInfo, allow: allowed)
+        }
+        Task { @MainActor in
+            if let finish, !(await finish.value) { completeCloseReview(false); return }
+            if needsProjectDestination {
+                switch layeredCloseChoice() {
+                case .project:
+                    chooseProjectDestination { [self] error in
+                        if let error {
+                            Self.presentProjectSaveError(error)
+                            completeCloseReview(false)
+                        } else { reviewAudioForClose() }
+                    }
+                    return
+                case .discardArrangement: break
+                case .cancel: completeCloseReview(false); return
+                }
+            }
+            reviewAudioForClose()
+        }
+    }
+
+    private func reviewAudioForClose() {
+        reviewingAudioClose = true
+        super.canClose(withDelegate: self, shouldClose: #selector(audioCloseDidFinish(_:shouldClose:contextInfo:)), contextInfo: nil)
+    }
+
+    @objc private func audioCloseDidFinish(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        completeCloseReview(shouldClose)
+    }
+
+    private func completeCloseReview(_ allowed: Bool) {
+        let reply = closeReply
+        closeReply = nil
+        reviewingAudioClose = false
+        reply?(allowed)
+    }
+
+    override func close() {
+        previewSave.cancel()
+        UndoHistoryWindows.close(self)
+        AnalysisWindows.close(self)
+        pendingCapture.clear()
+        dormantTimeline?.close()
+        timelineSession?.close()
+        waveform?.close()
+        super.close()
+    }
+
+    override nonisolated var fileType: String? {
+        get {
+            let type = super.fileType
+            if type == nil || type == WaveformRecovery.type {
+                return reopenedWaveform.withLock { $0?.type } ?? type
+            }
+            return type
+        }
+        set { super.fileType = newValue }
+    }
+
+    override nonisolated var fileURL: URL? {
+        get { super.fileURL }
+        set {
+            // Opening a recovery package directly creates an untitled waveform.
+            // AppKit supplies the original document URL on a normal recovery reopen.
+            if let newValue, reopenedWaveform.withLock({ $0?.url == newValue.standardizedFileURL }) { super.fileURL = nil }
+            else { super.fileURL = newValue }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                session?.displayName = displayName
+            }
+        }
+    }
+}
+
+@MainActor
+final class DocumentWindow: NSWindow {
+    private var documentToolbar: DocumentToolbar?
+    var automaticTiling = AutomaticWindowTiling.shared
+    private var hasOpened = false
+
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        super.order(place, relativeTo: otherWin)
+        guard place != .out, isVisible, !hasOpened, windowController?.document is NSDocument else { return }
+        hasOpened = true
+        automaticTiling.schedule(on: automaticTiling.affectedScreen(of: self))
+    }
+
+    override func close() {
+        let screen = automaticTiling.affectedScreen(of: self)
+        super.close()
+        automaticTiling.schedule(on: screen)
+    }
+    func display<Content: View>(_ content: Content, speech: EditorSpeech, waveform: Bool) {
+        let frame = self.frame
+        self.speech = speech
+        contentViewController = ShortcutSurface.hosting(content)
+        documentToolbar = DocumentToolbar(window: self, waveform: waveform)
+        setFrame(frame, display: false)
+    }
+
+    weak var speech: EditorSpeech?
+
+    // AppKit can consume a Command-modified key-up before it reaches the first responder.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyUp { speech?.finishSeek(.repeatingKey(event.keyCode)) }
+        super.sendEvent(event)
+    }
+
+    private var initialFocusSet = false
+    private(set) var initialControlTrackRequest: UUID?
+
+    override func becomeKey() {
+        super.becomeKey()
+        applyInitialFocus()
+        ApplicationActions.lastEditorWindow = self
+    }
+
+    func applyInitialFocus(in defaults: UserDefaults = .standard) {
+        // Choose the first accessible responder after the content exists, then preserve normal
+        // focus changes across window activation.
+        guard !initialFocusSet, let contentView else { return }
+        contentView.layoutSubtreeIfNeeded()
+        recalculateKeyViewLoop()
+        var editor: NSView?
+        var control: NSView?
+        var visited = Set<ObjectIdentifier>()
+        var next = contentView.nextKeyView
+        while let view = next, visited.insert(ObjectIdentifier(view)).inserted {
+            next = view.nextKeyView
+            guard view.isDescendant(of: contentView), view.canBecomeKeyView else { continue }
+            if let waveform = view as? WaveformInput {
+                if !waveform.overview { editor = waveform }
+            } else if let lane = view as? LaneResponder {
+                if lane.track.id == lane.session?.keyboardFocusTrack { editor = lane }
+            } else if control == nil {
+                control = view
+            }
+            if editor != nil && control != nil { break }
+        }
+
+        let prefersControl = defaults.string(forKey: "initialEditorFocus") == "first"
+        guard let target = prefersControl ? (control ?? editor) : (editor ?? control),
+              makeFirstResponder(target) else { return }
+        initialFocusSet = true
+        if prefersControl, target === control {
+            // A lane may still have a focus request queued from loading this project.
+            initialControlTrackRequest = (windowController?.document as? NSDocument)?.activeTimeline?.keyboardFocusRequest?.id
+        }
+    }
+
+    /// Return from analysis to the native editing responder without changing any edit targets.
+    func focusAudioEditor() -> Bool {
+        // An attached sheet owns the active focus loop. Restore editor focus only when normal
+        // document interaction is available.
+        guard let root = contentView, attachedSheet == nil else { return false }
+        let timeline = (windowController?.document as? NSDocument)?.activeTimeline
+        timeline?.closeBrowser(restoreEditorFocus: false)
+        root.layoutSubtreeIfNeeded()
+        let track = timeline?.keyboardFocusTrack ?? timeline?.selectedTrack?.id ?? timeline?.visibleTrackIDs.first ?? timeline?.project.tracks.first?.id
+        var views = [root]
+        while let view = views.popLast() {
+            if let waveform = view as? WaveformInput, !waveform.overview { return makeFirstResponder(waveform) }
+            if let lane = view as? LaneResponder, lane.track.id == track { return makeFirstResponder(lane) }
+            views.append(contentsOf: view.subviews)
+        }
+        // The requested lane may be outside the lazy track list's viewport or in a collapsed folder.
+        if let timeline, let track {
+            timeline.requestTrackFocus(track, preservingSelectionAnchor: true)
+            return true
+        }
+        return false
+    }
+
+    override func resignKey() {
+        speech?.cancelSeek()
+        super.resignKey()
+    }
+
+    static func controller<Content: View>(for content: Content, speech: EditorSpeech, waveform: Bool = true) -> NSWindowController {
+        let window = DocumentWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 580),
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        window.speech = speech
+        window.tabbingMode = .preferred
+        window.tabbingIdentifier = "AUdit Editors"
+        window.contentMinSize = NSSize(width: 420, height: 320)
+        window.contentViewController = ShortcutSurface.hosting(content)
+        window.setContentSize(NSSize(width: 1000, height: 580))
+        window.documentToolbar = DocumentToolbar(window: window, waveform: waveform)
+        let layout = waveform ? "WaveformDocument" : "MultitrackDocument"
+        if !window.setFrameUsingName(layout) { window.center() }
+        window.setFrameAutosaveName(layout)
+        return NSWindowController(window: window)
+    }
+}

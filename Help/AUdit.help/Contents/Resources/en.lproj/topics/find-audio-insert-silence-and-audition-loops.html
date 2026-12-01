@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Find audio, insert silence and audition loops</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
+<main>
+<h1 id="find-audio-insert-silence-and-audition-loops">Find audio, insert silence and audition loops</h1>
+<p>To find where sound comes in, choose <strong>Controls → Navigate → Find Audio…</strong> and set a level. Click <strong>Find</strong> to move the playhead to the first point on a selected channel that reaches it. Run Find again to go to the next one. To mark every return from silence in a range, select it and choose <strong>View → Markers → Auto Mark…</strong>. AUdit adds a marker after each gap that meets your silence setting and keeps the old named markers.</p>
+<figure><a href="../images/find-audio.png" class="screenshot-link" aria-label="View full size. Find Audio from Playhead with a threshold of minus 40 and the Find button."><img src="../images/find-audio.png" alt="Find Audio from Playhead with a threshold of minus 40 and the Find button." loading="lazy" decoding="async" /></a></figure>
+<p>Use <strong>Tools → Generate → Insert Silence…</strong> to put a gap at the playhead. AUdit selects the new gap. You can do this in an empty sound. Effects need audio in the selection and a channel count they support. Use <strong>Controls → Cancel Audio Processing</strong> to stop a waveform job and keep the last edit.</p>
+<p>Use the preview that matches what you want to hear:</p>
+<ul>
+<li>To hear a join before you cut, mark the audio and click <strong>Preview Cut</strong>. You can also press <strong>Option+P</strong> or find it under <strong>Controls → Playback Ranges</strong> or in the waveform context menu. With <strong>Close gap after Cut or Delete</strong> on, you hear the two sides joined. With it off, you hear silence on the affected tracks or channels. The waveform plays the chosen channels once. A project plays the proposed edit in the full mix. The brackets stay put. You need audio on at least one side.</li>
+<li>To hear a loop join, set <strong>Play 1</strong>, <strong>Play 2</strong> or <strong>Play 3</strong> to <strong>Loop point (audition the join)</strong> under <strong>Settings → Transport</strong>. <strong>Unselected audio</strong> plays across a gap. <strong>Intro, loop selection, end</strong> plays the lead-in and tail once, with as many repeats in the middle as you set. Set <strong>Loop passes</strong> to zero to repeat until you stop. Use the same Play command to stop.</li>
+</ul>
+<p><strong>Settings → Transport</strong> has separate controls for the skip step and the bracket preview length. Turn off <strong>Use bracket preview duration on both sides of a cut</strong> to set different times before and after a cut. In <strong>Settings → Editing</strong>, choose a zero-crossing radius and reference channel if you use bracket snapping. The first selected channel is the default. Leave snapping off to keep the frame where you set a bracket.</p>
+</main>
+</body>
+</html>

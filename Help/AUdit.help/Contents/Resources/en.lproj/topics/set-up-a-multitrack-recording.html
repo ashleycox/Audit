@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Set up a multitrack recording</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#record-audio">Record audio</a></nav>
+<main>
+<h1 id="set-up-a-multitrack-recording">Set up a multitrack recording</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#add-an-overdub-or-record-a-remote-guest">Add an overdub or record a remote guest</a></li>
+    <li><a href="#diagnose-a-recording">Diagnose a recording</a></li>
+  </ul>
+</nav>
+<p>For a two-person interview, give each mic its own mono track. Use a stereo track for an instrument with two outputs you want to edit as a pair. Look for <strong>Recording</strong>, <strong>Selection</strong>, <strong>Tracks</strong> and <strong>Mix</strong> in the project window.</p>
+<ol>
+<li>
+<p>Plug in the interface and microphones. Open <strong>AUdit → Settings… → Multitrack &amp; Templates</strong>. Choose <strong>Empty project</strong> and <strong>Project sample rate → 48000 Hz</strong> before you create the project. In <strong>Audio Devices &amp; Monitoring</strong>, set <strong>Input monitoring</strong> to your headphone output and channel pair. Set the <strong>Playback</strong> output. Use <strong>Test Left</strong> and <strong>Test Right</strong> to check both sides.</p>
+</li>
+<li>
+<p>Choose <strong>File → New → New Project</strong>. Choose <strong>File → New → Mono Track</strong> twice. An empty project shows <strong>Tracks</strong>. One track shows a lane. With two tracks, each row has controls and a <strong>Track Actions</strong> menu.</p>
+</li>
+<li>
+<p>On the first row, click the settings button or choose <strong>Track Actions → Track Settings…</strong>. Enter “Host” in <strong>Name</strong>. Pick your interface under <strong>Recording → Source</strong>. Set <strong>First channel</strong> and <strong>Channel count</strong> to <strong>1</strong>. Turn on <strong>Arm for recording</strong>. To hear the input, turn on <strong>Monitor input through track effects</strong>. Choose <strong>Done</strong>. If you can see the row’s record button, check that it shows the track is armed.</p>
+<p>The image shows a stereo pair from Mac audio. Choose one channel of your interface for each microphone.</p>
+<figure><a href="../images/track-inspector.png" class="screenshot-link" aria-label="View full size. Track Settings with the Recording group highlighted. Source, First channel, Channel count and Arm for recording are visible."><img src="../images/track-inspector.png" alt="Track Settings with the Recording group highlighted. Source, First channel, Channel count and Arm for recording are visible." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Name the second track “Guest”. Use the same interface. Set <strong>First channel</strong> to <strong>2</strong> and <strong>Channel count</strong> to <strong>1</strong>. Using channel 1 for both tracks records the same mic twice. For a stereo instrument on inputs 3 and 4, add a <strong>Stereo Track</strong> and choose channel 3 with a count of 2.</p>
+</li>
+<li>
+<p>Choose <strong>Recording → Check Armed Inputs</strong>. Grant mic access if asked. Speak into each mic in turn. Read the peak on its track row. You can also select the track and use <strong>Tools → Read Aloud → Read Channel Levels</strong>. If it clips, turn the gain down on the interface. Track gain acts on the mix. Choose <strong>Finish Input Check</strong>.</p>
+</li>
+<li>
+<p>For a lead-in, set <strong>Settings → Recording → Count-in</strong>, <strong>Tempo</strong> and <strong>Pre-roll (seconds)</strong>. Four beats at 120 BPM give you two seconds. Pre-roll plays as much audio as there is before the start. For text and a log of the take, turn on <strong>Live captions and history while recording</strong> in <strong>Settings → Analysis</strong>. Select the armed track you want AUdit to analyse.</p>
+</li>
+<li>
+<p>Put the playhead where the take should start. An empty project starts at frame zero. For an exact frame, use <strong>Controls → Navigate → Go to Position…</strong>. Click <strong>Record Armed Tracks</strong> or press <strong>F9</strong>. After the count-in, the status changes to <strong>Recording</strong>. AUdit records both inputs at once, each on its own track. Arm the tracks you want to record. Select the tracks you want to edit.</p>
+</li>
+<li>
+<p>Click <strong>Finish Recording</strong> or press <strong>F9</strong> again. AUdit adds the clips to their tracks, marks the take and puts the playhead at its start. Disarm the tracks and play the take. Use <strong>Solo</strong> on each track in turn to check that it has its own microphone. Clear Solo to hear both. Choose <strong>File → Save Project As…</strong> to keep the tracks, routes and mix. Use <strong>Export Audio… → Entire project</strong> to make a listening copy.</p>
+</li>
+<li>
+<p>To use this setup again, enter a unique <strong>Template name</strong> under <strong>Multitrack &amp; Templates</strong>. Choose <strong>Save Current Project as Template</strong>. A project made from the template starts with the same routes and settings. Its tracks are empty and disarmed. Arm the inputs you need for the new take.</p>
+</li>
+</ol>
+<h2 id="add-an-overdub-or-record-a-remote-guest">Add an overdub or record a remote guest</h2>
+<ul>
+<li><strong>Overdub to a backing track.</strong> Use <strong>File → Import → Import and Create…</strong> to bring in the backing audio. Add a track and arm just that track. Set the playhead where you want to come in. Set pre-roll if you want to hear the lead-in, then record. The backing plays while AUdit captures the new clip. Overlapping clips on one track can play together. Use a new track to hear each take on its own with Solo.</li>
+<li><strong>Record a guitar through an effect.</strong> Choose the hardware input, arm the guitar track and turn on monitoring. Add the processor in <strong>Track Effects…</strong>. Use headphones or an isolated output. During <strong>Check Armed Inputs</strong>, choose <strong>Recording → [track and plug-in name] → Open Live Editor…</strong> or <strong>Live Parameters…</strong>. Hear your changes as you make them. The take keeps the dry input. The project uses those settings when you play the take. If you hear two copies of the signal, turn off software monitoring when using direct monitoring on your interface.</li>
+<li><strong>Record a microphone and a call separately.</strong> Give the mic its own hardware-input track. Start sound in the call app. Choose <strong>Recording → Refresh Inputs</strong> and pick that app as the source for a second track. Pick <strong>Mac audio</strong> to capture all Mac sound. Arm and check both tracks. Grant system-audio access if macOS asks. Hardware inputs support software monitoring. Check that the guest’s feed is separate before recording the interview.</li>
+<li><strong>Record from two interfaces.</strong> Pick the device and channels for each track in Track Settings. AUdit looks for a rate both devices support, corrects drift on secondary clocks and tries to put the old rates back when you stop. If AUdit reports a clash, check both devices and close other apps that use them as needed. Check each track’s route. If you reconnect a device, choose <strong>Refresh Inputs</strong>.</li>
+<li><strong>Align repeatable interface latency.</strong> Record a sharp sound against a known event on the timeline. Measure how far the take is off, in frames. In <strong>Settings → Recording → Input timing correction</strong>, pick the device and rate. Enter a positive number for a late take or a negative number for an early take. Press Return to save it. Record a short pass and check the result. The setting applies to that device at that rate. You can still recover the raw take.</li>
+</ul>
+<h2 id="diagnose-a-recording">Diagnose a recording</h2>
+<ul>
+<li><strong>Follow the lead-in without sound.</strong> Leave <strong>Settings → Recording → Show recording countdown</strong> on. Read the beats or pre-roll time and wait for <strong>Recording</strong>. Turn on <strong>Show live input warnings</strong> to see problems during a take. Warnings work with captions off.</li>
+<li><strong>Find a warning after the take.</strong> Choose <strong>Review Recording Warnings</strong> in the waveform or project window. Select a row to read its input, channel and time in the take. <strong>Go to Warning</strong> moves the playhead to the inserted audio while that spot is in the edit. For older takes, open <strong>Recording History…</strong> in the recoverable takes window.</li>
+<li><strong>Record is unavailable.</strong> Check that the right project is open and finish any running edit. Give each armed track an input in Track Settings. Clear <strong>Lock editing</strong>, turn on <strong>Arm for recording</strong> and choose <strong>Done</strong>. The track name button selects the track for edits.</li>
+<li><strong>The application is absent from Source.</strong> Play audio in that app and use <strong>Refresh Inputs</strong>. The list shows apps that are making sound. If a saved route says <strong>Unavailable input</strong>, reconnect the device or choose another one.</li>
+<li><strong>The input meter moves but the headphones are silent.</strong> Check the monitoring device and channel pair in Settings. Check <strong>Monitor input through track effects</strong>, mute, solo, track gain and master gain. Restore or bypass any missing effect on that path. An output dropout can cut the sound in your headphones while the take keeps recording. Stop and listen to the take to check it.</li>
+<li><strong>The headphones work but the captured level is wrong.</strong> Watch the input meter. Check the preamp and the selected first channel. Playback volume, pan, depth, monitoring effects and master gain affect what you hear. The raw take keeps the input level.</li>
+<li><strong>A take appears missing.</strong> Check the playhead and solo state. Choose <strong>Recording → Show Recorded Takes</strong> for the recovery folder. To hear and restore inputs, open <strong>Settings → Storage &amp; Recovery → Review Recoverable Takes…</strong>. A take that stops early can still have sound. If you recorded to a different drive, reconnect it and check <strong>Recording folder</strong>.</li>
+</ul>
+</main>
+</body>
+</html>

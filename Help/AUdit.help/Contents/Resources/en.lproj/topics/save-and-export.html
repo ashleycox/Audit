@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Save and export</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#save-export-and-share">Save, export and share</a></nav>
+<main>
+<h1 id="save-and-export">Save and export</h1>
+<p>Choose <strong>File → Save</strong> or press <strong>Command+S</strong> to save a sound. If you’ve added tracks to a sound file, the usual save writes the mix to that file. AUdit shows the file name and asks what you want to save.</p>
+<ul>
+<li><strong>Save Mix</strong> writes the mix to the sound file. You can still edit the tracks in the open window.</li>
+<li><strong>Save Project As…</strong> keeps the tracks, folders, effects and recording settings in a project. You can also choose <strong>File → Save Project As…</strong>. Later saves update the project package.</li>
+<li><strong>Cancel</strong> goes back to the editor.</li>
+</ul>
+<p>To skip this warning on this Mac, tick <strong>Don’t show again</strong> and finish the save. With the warning off, Command+S writes the mix. Use <strong>AUdit → Settings → General → Reset Warnings</strong> to bring back this warning and the VoiceOver shortcut warning.</p>
+<p>The mix has a left and a right channel. If the original has more than two channels, AUdit asks before it saves stereo over that file. It asks even if you saved the <strong>Save Mix</strong> choice. Choose <strong>Save Project As…</strong> to keep the sound file and your editable sources. A mono source can stay mono. Keep all tracks mono, centred and at the nearest depth. Bypass all track and master inserts.</p>
+<p>If you close a sound with tracks, <strong>Save Project…</strong> keeps them. <strong>Close Without Project</strong> goes to the usual audio save review if needed. <strong>Cancel</strong> goes back to editing.</p>
+<p>macOS saves recovery copies as you work. A waveform copy keeps full sample precision, named markers and ranges, tags and artwork, even for an MP3. It also keeps the playhead, brackets and target channels. You can edit during the save. Those edits go into the next copy.</p>
+<p>If macOS reopens a recovered sound, <strong>Command+S</strong> saves to the original file with its encoder settings. If you edited the MP3 samples, AUdit asks before it encodes them again. To keep named markers, choose <strong>File → Save As…</strong> and use a format such as WAV. An untitled sound asks for a filename. If you added tracks before the interruption, the copy opens with those tracks. Choose <strong>Save Mix</strong> to write the original sound file or <strong>Save Project As…</strong> to keep the tracks in their own project.</p>
+<p>Choose <strong>File → Save</strong> or press <strong>Command+S</strong> to save a project. Choose <strong>File → Save As…</strong> to make another copy. A project package holds the audio, clip positions, routing and effect settings. Unchanged recordings can keep their source sample width. Processed audio keeps the editor’s full precision.</p>
+<p>When you rename a track or change the mix, AUdit reuses the unchanged media. On the same APFS volume, it can clone the media without writing its samples again. If it cannot clone the media, it checks and copies them into the new package. You can move the whole package to another Mac.</p>
+<p>AUdit remembers the format of a file you open. If the audio, markers and file information still match, Save copies the opened file. If you change the text tags or cover art alone, AUdit updates them and checks that the encoded audio still matches before replacing the file. You can undo back to the opened sound and its original file information, then save to restore the original bytes, even after another save.</p>
+<p>After a sample edit, AUdit uses the current sample rate and channels. It keeps the source codec and sample format where it can, including integer or floating-point PCM and AAC or Apple Lossless in M4A. A normal save keeps the tags, front cover art and markers that the format supports.</p>
+<p>To save an earlier edit, see <a href="browse-and-restore-edit-history.html#browse-and-restore-edit-history">Browse and restore edit history</a>. Save one version to a new file if you need both.</p>
+<p>After a sample edit, AUdit must encode lossy formats again. For MP3 it reads the saved bitrate mode, target or variable quality when it can. For AAC it uses the closest supported rate to the saved or measured bitrate. Vorbis can give its nominal bitrate. For Opus and some MP3 files, AUdit uses the measured average as the target. A FLAC file has no record of its compression level. AUdit uses level 5 for an edit and keeps the source bit depth. The level affects the file size and time to save.</p>
+<p>If AUdit cannot find or read a project’s audio, it lists the affected clips. Choose <strong>Locate</strong> for each source. Pick the original sound or the CAF from the project. AUdit imports it at the project rate. It checks the channels, length and clip ranges. Once you find each source, save to put the audio back into the package. An older project may have the clip ranges but lack the source channel count and full length.</p>
+<p>Use a lossless format if you plan to save edits more than once. Each new MP3, AAC, Vorbis or Opus encode changes the signal. WAV, AIFF and FLAC keep named document markers. Large WAV files use RF64. Markers keep their sample frames, even past 4,294,967,295.</p>
+<p>In a FLAC disc image, the marker editor shows native track indexes or indexes from a text cue sheet for one file. Move an index or trim the sound, then save to update the disc layout. New named markers are document markers. The source sheet gives the disc track identities. AUdit keeps native catalog numbers, ISRCs and track flags. CD tracks must start on 588-sample sectors at 44.1 kHz. Text cue times use 75 sectors per second.</p>
+<p>Changes to tags or cover artwork keep the original embedded sheets, including text sheets for more than one file. AUdit asks before it writes over a file with a different sheet. It also asks if the disc layout cannot store your edit. The output format sets which tags and channel layouts the file can keep. AUdit prepares the audio before it replaces a file. It reports formats it cannot encode and files it fails to write.</p>
+<p>To save several versions at once, choose <strong>File → Export Audio…</strong> and check the formats you need. See <a href="export-one-or-more-formats.html#export-one-or-more-formats">Export one or more formats</a>.</p>
+<figure><a href="../images/export-formats.png" class="screenshot-link" aria-label="View full size. Export Audio format list with WAV and FLAC checked for the same delivery."><img src="../images/export-formats.png" alt="Export Audio format list with WAV and FLAC checked for the same delivery." loading="lazy" decoding="async" /></a></figure>
+</main>
+</body>
+</html>

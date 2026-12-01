@@ -1,0 +1,22 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+# Keep local Xcode build, archive, test and coverage output outside source changes.
+DerivedData/
+build/
+*.xcarchive
+*.xcresult
+*.profraw
+
+# Keep developer-specific instructions, signing settings and key material local.
+/AGENTS.md
+/Configuration/Signing.local.xcconfig
+*.cer
+*.p12
+*.p8
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.certSigningRequest

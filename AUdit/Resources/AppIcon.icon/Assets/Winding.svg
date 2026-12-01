@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(512 512) scale(1.14) translate(-515 -499)">
+    <defs>
+      <linearGradient id="oxide" x2="0" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#FFC07A"/>
+        <stop offset="1" stop-color="#BE683E"/>
+      </linearGradient>
+    </defs>
+    <!-- The even-odd path clears the centre of the tape pack so the hub layer can show through. -->
+    <path fill="url(#oxide)" fill-rule="evenodd" d="
+      M706 437a242 242 0 1 1-484 0 242 242 0 1 1 484 0Z
+      M535 437a71 71 0 1 1-142 0 71 71 0 1 1 142 0Z"/>
+    <g fill="none" stroke="#9D5F35" stroke-width="6" opacity=".54">
+      <circle cx="464" cy="437" r="146"/>
+      <circle cx="464" cy="437" r="179"/>
+    </g>
+  </g>
+</svg>

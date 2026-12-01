@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Processing effects</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="processing-effects">Processing effects</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#level-and-channel-processing">Level and channel processing</a></li>
+    <li><a href="#time-pitch-and-rate">Time, pitch and rate</a></li>
+    <li><a href="#voice-modulation-and-spectral-effects">Voice, modulation and spectral effects</a></li>
+  </ul>
+</nav>
+<p>Mark the passage, then choose <strong>Effects → Processing</strong>. Effects with controls can have presets.</p>
+<h2 id="level-and-channel-processing">Level and channel processing</h2>
+<ul>
+<li>
+<p><strong>Dynamics</strong> uses a curve to map input samples to output samples. Set <strong>Input amplitude (%)</strong> and <strong>Output amplitude (%)</strong> from −100 to +100 at each point. A straight diagonal passes the sound as it is. Flatten the outside parts to soften peaks. Keep zero input at zero output to avoid a DC offset.</p>
+</li>
+<li>
+<p><strong>Compressor/Expander</strong> has four <strong>Mode</strong> choices. <strong>Ratio above threshold</strong> acts on sound above <strong>Threshold (dBFS)</strong>. Set <strong>Ratio (below 1 expands)</strong> from 0.25 to 20. It uses Compressor’s <strong>Knee (dB)</strong> and <strong>Detector</strong> options. <strong>Multiply loud audio</strong> and <strong>Multiply quiet audio</strong> apply <strong>Threshold multiplier (dB)</strong> to the chosen side of the threshold. In those two modes, use <strong>Anticipate attack</strong> to look ahead and <strong>Smooth gain changes</strong> for softer transitions.</p>
+<p>In all three modes, set <strong>Attack (ms)</strong> and <strong>Release (ms)</strong> for the timing. <strong>Output gain (dB)</strong> sets the level of the processed sound. Use <strong>Processed mix (%)</strong> to blend in the original. <strong>Sample peak limiter</strong> caps samples at <strong>Threshold (dBFS)</strong>. <strong>Release (ms)</strong> sets the recovery. Set 0 to update the gain at each frame. The <strong>Hard limit at -6dB</strong> preset caps peaks at −6 dBFS. In any mode, use <strong>Process channels independently</strong> for separate gain per channel. Keep them linked to hold their balance.</p>
+</li>
+<li>
+<p><strong>Multiband Compressor</strong> splits the sound. Set <strong>Number of bands</strong> to <strong>Three</strong> or <strong>Four</strong>. A crossover divides two bands. Enter <strong>Lower crossover (Hz)</strong>, <strong>Middle crossover (Hz)</strong> and, for four bands, <strong>Upper crossover (Hz)</strong> in ascending order. <strong>Synchronize band settings</strong> copies changes to the same controls in other bands. <strong>Process channels independently</strong> separates their detectors. Set <strong>Shared attack (ms)</strong> and <strong>Shared release (ms)</strong> to time all bands. Turn on <strong>Individual band timing</strong> to set each one. <strong>Processed mix (%)</strong> starts at 100%. Lower it to keep more of the input dynamics at the same crossover phase.</p>
+<p>Each <strong>band processing</strong> switch can bypass its band. Under <strong>Mode</strong>, compress loud sounds, expand quiet sounds, limit peaks or gate quiet sounds. Set <strong>Threshold (dBFS)</strong> for the point at which it acts. <strong>Ratio</strong> sets how much it compresses or expands. <strong>Knee (dB)</strong> softens the change and <strong>Gain (dB)</strong> sets that band’s output. <strong>Attack</strong> and <strong>Release</strong> set detector timing. To even out bass and keep consonants clear, process the low band, bypass the rest and compare with the source.</p>
+</li>
+<li>
+<p><strong>Multichannel Mixer</strong> sets a percentage for each <strong>Input n to output m</strong> route. At first, each input goes to its own output. Each output sums its routes. Set a route to zero to mute it or use a negative value to flip its polarity. To send input 1 to outputs 1 and 2, set both its routes to the same level. Clear routes you do not need. Check the peaks when you sum several signals.</p>
+</li>
+<li>
+<p><strong>Offset</strong> adds a fixed value to each sample. Set <strong>Shift (% of full scale)</strong> from −100% to +100% for all channels. Turn on <strong>Set each channel independently</strong> for separate shifts. <strong>Scan Offset</strong> measures each channel’s mean and fills in an equal shift in the other direction. Check the fields. Then preview and apply.</p>
+</li>
+<li>
+<p><strong>Interpolate</strong> draws a straight line from the first frame to the last in each selected channel. It has no settings. To fix one bad sample, select it with one good frame at each end. Preview and apply. All detail between the ends of the range will be replaced.</p>
+</li>
+</ul>
+<h2 id="time-pitch-and-rate">Time, pitch and rate</h2>
+<ul>
+<li>
+<p><strong>Playback Rate</strong> changes the rate used to play the same samples. Set <strong>Interpret samples at (Hz)</strong> from 8,000 to 384,000. A higher rate plays them faster and at a higher pitch. Use it to fix a file with the wrong rate.</p>
+</li>
+<li>
+<p><strong>Resample</strong> sets a new <strong>Output sample rate (Hz)</strong> from 8,000 to 384,000. It works out new samples to keep the timing and pitch. Both effects change the whole waveform. To set a rate just for export, use <strong>Encoder Settings…</strong>.</p>
+</li>
+<li>
+<p><strong>Pitch</strong> offers <strong>Semitones and cents</strong> or <strong>Percentage</strong> under <strong>Set pitch by</strong>. Set <strong>Pitch shift (semitones)</strong> from −24 to +24 and <strong>Fine tune (cents)</strong> from −100 to +100. There are 100 cents in a semitone. For a ratio, set <strong>Pitch scale (%)</strong> from 25 to 400. At 200 the pitch doubles. Turn on <strong>Preserve tempo</strong> to hold the length. With it on, <strong>Use adjustable FFT synthesis</strong> shows the FFT window and overlap. With Preserve tempo off, the length also changes.</p>
+<figure><a href="../images/pitch.png" class="screenshot-link" aria-label="View full size. Pitch effect with Preserve tempo checked and a semitone shift and fine tuning available."><img src="../images/pitch.png" alt="Pitch effect with Preserve tempo checked and a semitone shift and fine tuning available." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p><strong>Time</strong> changes tempo or length. Use <strong>Set tempo by → Percentage</strong> for <strong>Tempo (% of original)</strong> from 25 to 400. At 200 it plays twice as fast. Choose <strong>Target duration</strong> to set <strong>Target duration (s)</strong>. Choose <strong>Tempo in BPM</strong> to enter <strong>Original tempo (BPM)</strong> and <strong>New tempo (BPM)</strong>.</p>
+<p>Turn off <strong>Preserve pitch</strong> to change pitch and speed together. With it on, <strong>Time-stretch algorithm → Apple time-pitch</strong> uses the system effect. <strong>Similarity</strong> matches overlapping pieces of waveform. <strong>Similarity window (ms)</strong> sets the piece’s length. <strong>Similarity search (ms)</strong> sets how far to look for a match, and <strong>Similarity overlap (%)</strong> sets how much the pieces share. <strong>Frequency-domain</strong> uses the FFT window and overlap. <strong>Oscillator synthesis</strong> changes how the effect rebuilds phase. <strong>Separate transients, noise and tonal components</strong> handles those parts on their own. For a big change, listen to speech and sharp beats before you apply it.</p>
+</li>
+<li>
+<p><strong>Doppler</strong> changes pitch and speed together over time. Set each <strong>Position (%)</strong> in the source and <strong>Speed (%)</strong> from 25 to 200. A speed above 100 raises pitch and takes less time to play those samples. To hear an approach and retreat, start fast and finish slow. The new length can differ from the source.</p>
+</li>
+</ul>
+<h2 id="voice-modulation-and-spectral-effects">Voice, modulation and spectral effects</h2>
+<ul>
+<li><strong>Voice Over</strong> mixes the clipboard with the marked background. Copy the speech and mark the background where the voice should start. Open the effect. <strong>Background level under voice (dB)</strong> sets how far the music drops. <strong>Foreground gain (dB)</strong> sets the voice level. <strong>Foreground silence threshold (dBFS)</strong> helps tell a word from room tone. <strong>Fade background down (s)</strong> and <strong>Fade background up (s)</strong> set the ramps. <strong>Silence allowed (s)</strong> keeps the music down during short gaps. If the voice runs longer, the result grows to fit. Use separate tracks if you plan to change the mix later.</li>
+<li><strong>Censor Tone</strong> masks or replaces a passage. Under <strong>Censor source</strong>, choose <strong>Tone</strong>, <strong>Buzz</strong>, <strong>Siren</strong>, <strong>Static</strong>, <strong>Gibberish</strong> (scrambled source), <strong>Clipboard</strong>, <strong>Ding</strong> or <strong>Ding dong</strong>. Tone, Buzz and Siren use <strong>Tone frequency (Hz)</strong> from 40 to 8,000 and below half the sample rate. Clipboard repeats the copied sound as needed. <strong>Censor level (dB)</strong> and <strong>Original level (dB)</strong> set the blend. <strong>Transition (ms)</strong> blends at the edges. To hide a word, mark the full word and set the original level to −160 dB. Preview both edges, since the blend can keep some of the word.</li>
+<li><strong>Mechanize</strong> changes the sample gain with a wave. Under <strong>Modulating waveform → Sine</strong>, <strong>Triangle</strong>, <strong>Square</strong> or <strong>Clipboard</strong>, pick the source. Set <strong>Modulation frequency (Hz)</strong> for a built-in wave. Clipboard repeats the sound you copied. Use <strong>Modulation mix (%)</strong> from 0 to 100 to blend it with the source.</li>
+<li><strong>Flanger</strong> adds a short delay that moves. <strong>Fixed delay (ms)</strong> sets the base and <strong>Sweep depth (ms)</strong> sets how far the delay moves. <strong>Sweep rate (Hz)</strong> sets the pace. Under <strong>Delay modulator</strong>, choose sine or triangle. <strong>Feedback (%)</strong> sends delayed sound back through the effect. A negative value flips its polarity. <strong>Flanger level (%)</strong> sets the delayed level. Turn on <strong>Set source level independently</strong> to set <strong>Source level (%)</strong>. <strong>Opposite stereo modulation</strong> offsets the sweep on the other side. <strong>Tremolo depth (%)</strong> moves the level up and down. It shows <strong>Tremolo frequency (Hz)</strong> and <strong>Tremolo waveform</strong> (sine or triangle).</li>
+<li><strong>Frequency Blend</strong> mixes a change in the spectrum with the source. Set the input band with <strong>From (Hz)</strong> and <strong>To (Hz)</strong>. <strong>Pitch shift (%)</strong> can move the result outside that band. <strong>Frequency sustain (%)</strong> sets how much earlier sound stays at its measured pitch. <strong>Feedback (dB)</strong> sends some of the shifted sound through the shift again, even when it falls outside the input band. <strong>Wet gain (dB)</strong> sets the level of the changed signal. <strong>Dry gain (dB)</strong> sets the level of the whole source. <strong>FFT window (samples)</strong> and <strong>Window overlap</strong> set detail and update rate. They start at 1,024 samples and 50%. Try a small pitch shift and low wet gain, then listen to how the notes end as you raise sustain.</li>
+</ul>
+</main>
+</body>
+</html>

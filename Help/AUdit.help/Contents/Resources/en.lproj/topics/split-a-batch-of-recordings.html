@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Split a batch of recordings</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="split-a-batch-of-recordings">Split a batch of recordings</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#set-up-the-batch">Set up the batch</a></li>
+    <li><a href="#review-and-listen-to-cuts">Review and listen to cuts</a></li>
+    <li><a href="#save-the-pieces">Save the pieces</a></li>
+    <li><a href="#reuse-split-settings">Reuse split settings</a></li>
+  </ul>
+</nav>
+<p>Choose <strong>Tools → Batch Split Audio…</strong> to split each recording into its own set of files. You can use it with no document open. It reads saved audio and markers, so save any changes you want to include before you start.</p>
+<h2 id="set-up-the-batch">Set up the batch</h2>
+<ol>
+<li>
+<p>Choose <strong>Add Folder…</strong> and pick a folder, or choose <strong>Add Files…</strong> and pick the recordings. To include folders within a folder, turn on <strong>Include subfolders</strong> before you choose it. AUdit skips hidden items, symbolic links and packages. To drop a file, select its row in <strong>Input files</strong> and choose <strong>Remove</strong>.</p>
+<figure><a href="../images/batch-split.png" class="screenshot-link" aria-label="View full size. Split Batch with two demo sounds, four pieces per file, and Snap cuts to silence turned on."><img src="../images/batch-split.png" alt="Split Batch with two demo sounds, four pieces per file, and Snap cuts to silence turned on." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Choose a method under <strong>Split by</strong>.</p>
+<ul>
+<li><strong>Number of pieces</strong> aims for equal lengths within each file. Set <strong>Pieces per file</strong> to a whole number of 2 or more. It starts at 30. With silence snapping off, the lengths differ by at most one sample frame.</li>
+<li><strong>Fixed duration</strong> uses <strong>Seconds per piece</strong>. It starts at 60. AUdit rounds the time to the nearest frame. With silence snapping off, any audio left over forms a shorter last piece. A file needs enough audio for at least two pieces.</li>
+<li><strong>Existing markers</strong> uses the saved markers inside the file. The frame at each cut starts the next piece. If a file has no marker inside it, AUdit leaves it in place and lists it in the report.</li>
+</ul>
+</li>
+<li>
+<p>In <strong>Number of pieces</strong> or <strong>Fixed duration</strong>, turn on <strong>Snap cuts to silence</strong> to move cuts into quiet gaps. <strong>Maximum shift (seconds)</strong> starts at 2 and sets how far a cut can move in either direction. AUdit looks for a gap of 50 milliseconds or more at or below −40 dBFS on every channel. It needs quiet audio on both sides of the cut. AUdit keeps the cut order and the number of pieces. It uses the planned cut if no gap fits.</p>
+</li>
+<li>
+<p>Choose <strong>Output Names…</strong>. Enter the text after the recording name in <strong>Folder suffix</strong>. Enter the text before each piece number in <strong>Piece prefix</strong>. Each field takes 1 to 100 UTF-8 bytes. Leave out slashes, colons and control characters. Start the piece prefix with a character other than a period. Check the example and choose <strong>Apply Names</strong>, or choose <strong>Cancel</strong> to discard your changes.</p>
+</li>
+</ol>
+<p>With the defaults <strong>Parts</strong> and <strong>Part</strong>, <code>Interview.wav</code> gives you an <code>Interview Parts</code> folder with <code>Part 001.wav</code>, <code>Part 002.wav</code> and so on. AUdit adds a number if that folder name is taken.</p>
+<h2 id="review-and-listen-to-cuts">Review and listen to cuts</h2>
+<ol>
+<li>
+<p>Choose <strong>Preview Batch</strong>. Check <strong>Estimated output</strong> for the batch size. In <strong>Preview files</strong>, check the piece count, size estimate and whether AUdit can move each original to the Trash. This list also shows issues such as a short file or a file with no markers inside it. The final size can differ from the estimate, in particular for compressed files. Choose <strong>Cancel</strong> to stop AUdit while it checks the files.</p>
+<figure><a href="../images/batch-split-preview.png" class="screenshot-link" aria-label="View full size. Batch Preview showing two files and three cut points for the selected file. Cut 1, Listen to Cut and Move Cut are highlighted."><img src="../images/batch-split-preview.png" alt="Batch Preview showing two files and three cut points for the selected file. Cut 1, Listen to Cut and Move Cut are highlighted." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Select a file, then a row in <strong>Proposed cuts</strong>. In <strong>Existing markers</strong> mode, marker names appear beside the times. Choose <strong>Listen to Cut</strong> to hear up to two seconds on each side of the cut in the original. Use <strong>Stop Listening</strong> to end playback. Picking a new file or cut also stops it.</p>
+</li>
+<li>
+<p>To move a cut, select its row and choose <strong>Move Cut…</strong>. Check the cut number and range in the sheet. Under <strong>Units</strong>, choose <strong>Sample frames</strong> for an exact frame or <strong>Seconds</strong> for a time that AUdit rounds to a frame. Enter <strong>Cut position</strong> from the start of the file. Choose <strong>Move Cut</strong>, then use <strong>Listen to Cut</strong> to hear the change. Choose <strong>Cancel</strong> to close the sheet without a change.</p>
+</li>
+<li>
+<p>Choose <strong>Split to Folder…</strong> to use the cuts on screen. The pieces keep their markers on the original samples. <strong>Back to Setup</strong> drops the preview. If a file changed after the preview, AUdit flags it and leaves it in place. Return to setup to preview it again. You can also use <strong>Split to Folder…</strong> from setup to make and save the cuts in one go.</p>
+</li>
+</ol>
+<p>A cut must leave at least one frame in each piece beside it. <strong>Move Cut…</strong> is dimmed if both pieces are one frame long.</p>
+<h2 id="save-the-pieces">Save the pieces</h2>
+<p>Turn on <strong>Move originals to the Trash</strong> in setup or <strong>Batch Preview</strong> if you want AUdit to discard the originals. Choose a folder and confirm <strong>Split and Move Originals</strong>. Choose <strong>Cancel</strong> to return to the tool. The box starts off and clears at the end of a batch. AUdit moves an original at the end, once it saves and checks all that file’s pieces. Failed files, files open in AUdit and files the preview marks as ineligible stay in place.</p>
+<p><strong>Cancel</strong> stops the work left to do. AUdit keeps complete sets of pieces it has saved. If you cancel during the move to Trash, files already moved stay in the Trash.</p>
+<p>Check the piece counts and errors in <strong>Results</strong>. Select a recording with saved pieces and choose <strong>Show Parts in Finder</strong>. Choose <strong>Back to Setup</strong> to return to the input list. AUdit takes any files it moved to the Trash out of that list.</p>
+<p>To run a batch again after an error, choose <strong>Retry Failed Files</strong>. This uses the same split and name settings for files with split or export errors. A recording with all its pieces saved counts as complete, even if the move to Trash failed. To include files the batch did not reach, choose <strong>Back to Setup</strong> from <strong>Results</strong>.</p>
+<p>If a failed file had a cut you moved, AUdit opens a new preview for the retry. It keeps your moves when the file still matches the first preview. A changed or missing file shows <strong>Manual cut adjustments cleared</strong>. Check its cuts again. Choose <strong>Split to Folder…</strong> to pick a folder. Set <strong>Move originals to the Trash</strong> again if you want to move the originals.</p>
+<p>The pieces keep the original rate and channels. PCM WAV and AIFF, FLAC and Apple Lossless keep their formats. AUdit writes other readable formats as WAV. It keeps the tags, artwork and markers the format can store. Marker times start from the start of each piece. A FLAC disc cue sheet can lose its disc layout if a piece has only part of the disc.</p>
+<h2 id="reuse-split-settings">Reuse split settings</h2>
+<p>Choose <strong>Presets…</strong> to keep the split method, piece count or length, silence snapping and names. Enter a unique <strong>Preset name</strong> and choose <strong>Save Preset</strong>. To use it, choose it in <strong>Saved presets</strong> and select <strong>Load Preset</strong>.</p>
+<ul>
+<li>To rename a preset, select it and choose <strong>Rename Preset…</strong>. Enter a unique <strong>New preset name</strong> and choose <strong>Rename Preset</strong>. <strong>Cancel</strong> closes the form.</li>
+<li>To change the settings in a preset, make the changes in setup. Open <strong>Presets…</strong>, select the preset and choose <strong>Update Preset…</strong>. The command is available when the current settings are valid and differ from the preset. Choose <strong>Update Preset</strong> to save the new settings and output names under the same name. Choose <strong>Keep Preset</strong> to cancel.</li>
+<li>To take out a preset, select it and choose <strong>Delete Preset…</strong>, then <strong>Delete Preset</strong> to confirm. Choose <strong>Keep Preset</strong> to cancel.</li>
+</ul>
+<p>Choose <strong>Close</strong> to return to the batch. The current batch supplies the inputs, folder and Trash choice.</p>
+<p>With VoiceOver, move by control name and use VO–Space to activate a control. Interact with <strong>Input files</strong>, <strong>Preview files</strong>, <strong>Proposed cuts</strong>, <strong>Results</strong> and <strong>Saved presets</strong> to read their rows. AUdit reads the new cut position and gives a summary at the end of a preview or split.</p>
+<p>To set a key, search for <strong>Batch Split</strong> in <strong>AUdit → Keyboard Shortcuts…</strong>. The list has <strong>Batch Split Audio…</strong> and the controls for preview, names, presets, retries and confirmation. The menu command starts with no key.</p>
+</main>
+</body>
+</html>

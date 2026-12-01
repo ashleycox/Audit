@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Export one or more formats</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#save-export-and-share">Save, export and share</a></nav>
+<main>
+<h1 id="export-one-or-more-formats">Export one or more formats</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#build-file-and-folder-names">Build file and folder names</a></li>
+    <li><a href="#listen-to-an-encoded-preview">Listen to an encoded preview</a></li>
+    <li><a href="#choose-an-encoder-for-a-delivery">Choose an encoder for a delivery</a></li>
+    <li><a href="#review-a-delivery-and-resolve-an-unavailable-export-button">Review a delivery and resolve an unavailable Export button</a></li>
+    <li><a href="#verify-exported-files">Verify exported files</a></li>
+  </ul>
+</nav>
+<ol>
+<li>
+<p>Choose <strong>File → Export Audio…</strong>. For a project, choose <strong>Entire project</strong>, <strong>Selected tracks individually</strong> or <strong>Selected tracks as a mix</strong>. A mix follows mute and solo, and uses master processing. Separate tracks use their own gain and effects. AUdit includes muted tracks you select for separate export. It skips empty tracks.</p>
+<figure><a href="../images/export.png" class="screenshot-link" aria-label="View full size. Export Audio planner with WAV and FLAC selected and Verify Exported Files enabled."><img src="../images/export.png" alt="Export Audio planner with WAV and FLAC selected and Verify Exported Files enabled." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Choose the <strong>Time range</strong>.</p>
+<ul>
+<li><strong>Whole duration</strong> uses the whole sound or mix. For separate tracks, choose <strong>End all files at the project end frame</strong> to make files of the same length. AUdit fills the ends with silence or cuts effect tails at that frame.</li>
+<li><strong>Between brackets</strong> uses the marked frames and, in a waveform, the selected channels.</li>
+<li><strong>Between markers</strong> gives you <strong>Starting marker</strong> and <strong>Ending marker</strong>, or <strong>Export each consecutive marker interval</strong>. The start and end of the sound are in the list. Project cue times follow the audio to its current place in the timeline.</li>
+<li><strong>Named ranges</strong> lists saved ranges with boxes. Use <strong>Select All Ranges</strong> to check all of them. Use <strong>Clear Range Selection</strong> to start with none, then check the ones you want.</li>
+</ul>
+<p>Set brackets, markers or named ranges in the editor before you open Export.</p>
+</li>
+<li>
+<p>In <strong>Output formats</strong>, check the formats you want to save. Click a format name to change its settings for this job. For example, you can check WAV and FLAC and still highlight MP3 to see its options. AUdit writes only the checked formats.</p>
+</li>
+<li>
+<p>Choose the <strong>Output directory</strong> and type a <strong>Name template</strong>. The initial choices come from <strong>Default output folder</strong> and <strong>Default file and folder pattern</strong> in Files &amp; Export. A slash makes a folder. AUdit adds the file extension.</p>
+</li>
+<li>
+<p>Choose <strong>Review Outputs</strong>. Move through the list with the arrow keys. Check the paths, rate, layout, encoder options and conflicts. The review flags choices such as multichannel MP3. Use <strong>Read Export Summary</strong> to hear the source, range, formats, path and file counts. Use <strong>Edit Options</strong> to change a choice, then review again. Choose <strong>Export</strong> to write the files.</p>
+</li>
+</ol>
+<p>You can export healthy tracks while other media are offline. With a bracket, marker or named range, AUdit can skip offline regions outside the range on the same track. A track with depth can need earlier audio for reflections. A track or master plug-in can need audio beyond the range for a tail or look-ahead. If you must relink a source, the window names its track.</p>
+<p>For example, use <code>{format}/{track_name}</code> and check WAV and MP3. For a track called “Voice”, this gives <code>WAV/Voice.wav</code> and <code>MP3/Voice.mp3</code>. AAC and Apple Lossless both have the suffix <code>.m4a</code>. This pattern puts them in AAC and ALAC folders.</p>
+<h2 id="build-file-and-folder-names">Build file and folder names</h2>
+<ul>
+<li><strong><code>{format}</code></strong> uses the format, such as <code>WAV</code>, <code>MP3</code>, <code>AAC</code> or <code>ALAC</code>.</li>
+<li><strong><code>{project_name}</code></strong> uses the project or sound name without the file extension.</li>
+<li><strong><code>{track_name}</code></strong> uses the track name for a track export. For a whole sound or mix, it uses the document name. A marked waveform adds “Selection”. A mix of selected tracks adds “Selected Mix”.</li>
+<li><strong><code>{track_number}</code></strong> uses the track’s place in project order, starting at 1. A single mix or waveform uses 1.</li>
+<li><strong><code>{marker_name}</code> and <code>{marker_number}</code></strong> use the first marker’s name and its place in the list of intervals, starting at 1. Outside a marker range they use <code>Whole</code> and <code>1</code>.</li>
+<li><strong><code>{range_name}</code> and <code>{range_number}</code></strong> use the named range and its place in time order, starting at 1. Outside a named range they use <code>Whole</code> and <code>1</code>.</li>
+</ul>
+<p>The names start inside the output folder. Use <strong>Conflicting names</strong> to handle files on disk and duplicate names in the batch. <strong>Number</strong> adds a number at the end of a name. <strong>Skip</strong> leaves the existing file alone. <strong>Stop</strong> makes you fix the conflict before you can export. Use <strong>Refresh</strong> to check the folder again. If AUdit cannot find the saved folder, choose one. AUdit checks again when it puts the files in place so a file that appears while it encodes stays safe.</p>
+<p>AUdit checks the staged files before it puts them in place. If that step fails or you cancel, AUdit removes files this job wrote. The results list skipped files. Choose a finished path to show it in Finder.</p>
+<p>For one output at an exact path, choose <strong>Export One File As…</strong>. The Save panel lets you confirm if you want to replace a file. To save the marked span and channels of a waveform, choose <strong>File → Save Selection As</strong>. Use <strong>Encoder Settings…</strong> to change the options for that file.</p>
+<h2 id="listen-to-an-encoded-preview">Listen to an encoded preview</h2>
+<p>For AAC or MP3, choose <strong>Play Original</strong> or <strong>Play Encoded</strong> under encoder settings. Both use the current channels and rate and play up to the first eight seconds. <strong>Play Encoded</strong> encodes and then decodes that span. Switch while the sound plays to compare at the same point. For a job with more than one source or range, choose a <strong>Preview source</strong> first. Use <strong>Stop Preview</strong> to stop. You can also compare from <strong>Encoder Settings…</strong> when you save a waveform selection.</p>
+<h2 id="choose-an-encoder-for-a-delivery">Choose an encoder for a delivery</h2>
+<p>To set future defaults, open <strong>Settings → Files &amp; Export</strong> and choose a <strong>File type</strong>. To set one export, select the format’s name in <strong>File → Export Audio…</strong>. For a single file, such as <strong>Save Selection As…</strong>, choose <strong>Output encoding</strong> and <strong>Encoder Settings…</strong>. Make the change and choose <strong>Done</strong>. A change to the encoding loads the saved defaults for that format.</p>
+<ul>
+<li><strong>Sample rate</strong> sets frames per second. It starts at <strong>Match sound</strong>. WAV, AIFF, FLAC, Apple Lossless and Vorbis offer 8, 11.025, 12, 16, 22.05, 24, 32, 44.1, 48, 88.2, 96, 176.4 and 192 kHz. MP3 uses those rates up to 48 kHz. AAC uses them up to 96 kHz and adds 64 kHz. Opus shows <strong>Decoded sample rate</strong> as 48,000 Hz. For a 96 kHz sound going to an MP3 player, choose 44,100 or 48,000 Hz in the MP3 options.</li>
+<li><strong>Channels</strong> starts at <strong>Match sound</strong>. <strong>Mono</strong> mixes to one channel. <strong>Stereo</strong> makes a left and right pair. With two or more waveform inputs, Stereo shows the routing choices. Use <strong>Audition Stereo Routing</strong> for two inputs and <strong>Audition Stereo Downmix</strong> for more than two. Use <strong>Stop Downmix Audition</strong> to stop. A change to an option or range stops the preview. Check the channel choices again if you switch between the whole sound and a range that uses other channels.</li>
+<li><strong>Sample format</strong> starts at <strong>Match source</strong> for WAV, AIFF, FLAC and Apple Lossless. AUdit picks a depth the format can keep. New audio with no source depth starts at 24-bit integer. WAV and AIFF can store floating-point PCM. FLAC offers 8-, 16-, 20-, 24- and 32-bit integer PCM. Apple Lossless starts at 16 bits. Choose 32-bit float WAV for a float copy to use in another app, or 16-bit PCM when the recipient asks for it.</li>
+<li><strong>Dither when reducing integer precision</strong> starts off and shows for sample formats that support it. Use it when you lower integer bit depth, such as 24-bit to 16-bit PCM. It adds low-level triangular noise when it rounds the samples. Float outputs have no dither switch.</li>
+<li>FLAC <strong>Compression level</strong> starts at 5. Use 0 for the fastest encode, or up to 8 for more compression. The decoded samples are the same at each level for the same sample format.</li>
+<li><strong>MP3 mode</strong> starts at <strong>Variable quality</strong>, with <strong>Variable quality</strong> at 2. Lower values give higher quality from 0 to 9. <strong>Constant bitrate</strong> aims for a fixed rate. <strong>Average bitrate</strong> lets the rate vary around its target. Both show <strong>Target bitrate</strong>. For a service that needs a fixed rate, you can choose a constant 128 kbps.</li>
+<li><strong>Target bitrate</strong> starts at <strong>Automatic</strong>, or <strong>Use quality setting</strong> for Vorbis. MP3 offers 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256 and 320 kbps. AAC, Vorbis and Opus also list 384, 448 and 512. The encoder uses the target as a request. The result depends on the codec, channels and sample rate.</li>
+<li>AAC <strong>Encoder quality</strong> sets how much work the encoder does while it aims for the target bitrate. Choose <strong>Minimum</strong>, <strong>Low</strong>, <strong>Medium</strong>, <strong>High</strong> (the default) or <strong>Maximum</strong>. For Vorbis, set <strong>Target bitrate</strong> to <strong>Use quality setting</strong> to show <strong>Vorbis quality</strong>. It starts at 5.5 and goes from −1 to 10 in half steps. Higher values favour quality. Choose a target bitrate if the delivery calls for a nominal rate.</li>
+<li><strong>Include text tags</strong>, <strong>Include cover artwork</strong> and, where supported, <strong>Include markers</strong> start on. Turn off a label to leave that data out. For example, turn off <strong>Include cover artwork</strong> to send speech files without pictures. In Settings, <strong>Reset One Option</strong> lists the fields for the chosen codec. Pick a changed field to restore its factory value.</li>
+</ul>
+<h2 id="review-a-delivery-and-resolve-an-unavailable-export-button">Review a delivery and resolve an unavailable Export button</h2>
+<p>The planner starts with <strong>WAV</strong> checked, <strong>Whole duration</strong> and <strong>Conflicting names → Number</strong>. With the app’s default folder setting, a saved sound starts in its own folder. For an untitled sound, choose a folder. To reuse a folder, open <strong>Settings → Files &amp; Export</strong> and click <strong>Choose…</strong> by <strong>Default output folder</strong>. <strong>Reset</strong> takes you back to the app default. The factory <strong>Default file and folder pattern</strong> is <code>{format}/{track_name}</code>.</p>
+<p>To make a file for each chapter, place a named marker at each chapter start. Open <strong>Export Audio…</strong>, choose <strong>Between markers</strong> and turn on <strong>Export each consecutive marker interval</strong>. In <strong>Name template</strong>, enter <code>{project_name}/{marker_number} - {marker_name}</code>. Check a format and review the list. If the first marker comes after the start, the sound before it makes its own file. Add <code>{format}/</code> at the start of the template for a folder per codec.</p>
+<p>To make stems that line up, select the tracks in project order. Choose <strong>File → Export Selected Tracks…</strong>, set <strong>Whole duration</strong> and tick <strong>End all files at the project end frame</strong>. Use <code>{project_name}/{track_number} - {track_name}</code>. Choose a lossless format and check the output paths. The number is the track’s place in the project. For a combined submix with master processing, choose <strong>Selected tracks as a mix</strong>.</p>
+<p>In <strong>Review Outputs</strong>, use the status to find what needs a change.</p>
+<ul>
+<li><strong>Ready</strong> means AUdit can write the file. <strong>Numbered</strong> adds a suffix such as “ (2)”. <strong>Skipped</strong> leaves a file alone. <strong>Conflict</strong> blocks the export. Use <strong>Edit Options</strong> to change the naming rule or template. Use a path within your output folder. Use one slash between names. Leave off the first and last slash and the file extension.</li>
+<li><strong>Encoder settings need attention</strong> means the chosen options cannot encode this source. Choose <strong>Edit Options</strong> and highlight the format. Change the field named in the review. For example, choose <strong>Stereo</strong> or <strong>Mono</strong> for a multichannel MP3, or choose a rate that MP3 supports. FLAC, Vorbis and Opus take up to eight channels. If AUdit needs an offline recording, locate it in the project and try again.</li>
+<li>If a folder or filename changed outside AUdit, choose <strong>Refresh</strong>. If the folder is unavailable, choose <strong>Choose Folder…</strong>. The job needs at least one file it can write and no errors that block export.</li>
+<li><strong>Read Export Summary</strong> speaks the review with VoiceOver on or off. <strong>Cancel</strong> stops a job. When it finishes, activate an output path to show it in Finder or choose <strong>Share…</strong> beside a finished file. <strong>Close</strong> closes the planner.</li>
+</ul>
+<h2 id="verify-exported-files">Verify exported files</h2>
+<p>In <strong>Export Audio…</strong>, highlight a checked format and choose <strong>Delivery Specification…</strong>. Enter what you need to check. Leave a field blank to skip that check. AUdit tests the files it writes. Set the encoder options and adjust levels before you export.</p>
+<ul>
+<li><strong>Required sample rate (Hz)</strong> and <strong>Required channel count</strong> check the decoded rate and layout. For stereo at 48 kHz, enter 48000 and 2.</li>
+<li><strong>Target integrated loudness (LUFS)</strong> takes −70 to 0. Once you enter a target, <strong>Loudness tolerance (LU)</strong> takes 0 to 20. Leave it blank to allow up to 1 LU on either side of the target.</li>
+<li><strong>Maximum true peak (dBTP)</strong> takes −70 to +12. To keep the decoded true peak at or below −1 dBTP, enter −1.</li>
+</ul>
+<p>Choose <strong>Save Specification</strong> to save the values for that format and return to the planner. <strong>Reset Specification</strong> clears the fields. To clear the saved values, choose <strong>Save Specification</strong> after a reset. <strong>Back to Options</strong> leaves the saved values as they were.</p>
+<p>Turn on <strong>Verify Exported Files</strong> before you export. It starts off each time you open the planner. After the export, <strong>Verification Results</strong> shows the measured format, channels, length, integrated loudness and true peak. WAV, AIFF and FLAC can also show marker checks. AUdit checks that the file matches what you asked it to write. If a reading is missing, the report says why. If you stop the checks, AUdit keeps the files and the results so far.</p>
+<p>If a flag has a time, select the file and choose <strong>Play Flagged Passage</strong>. You hear that spot in the exported sound. Choose <strong>Stop Flagged Passage</strong> to stop. Choose <strong>Go to Source Passage</strong> to go to the same spot in the document. This needs the original source and its export mapping. Choose <strong>Back to Options</strong> to return to the planner. Choose <strong>Verification Results</strong> to read the report again.</p>
+</main>
+</body>
+</html>

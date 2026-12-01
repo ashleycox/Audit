@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "defaultOptions": {
+    "targetForVariableExpansion": {
+      "containerPath": "container:AUdit.xcodeproj",
+      "identifier": "D3CBA0E221E777B9502A8317",
+      "name": "AUdit"
+    }
+  },
+  "configurations": [
+    {
+      "id": "F46D5594-156A-4D2A-BD4C-47054B62B3D0",
+      "name": "Interactive Mac",
+      "options": {}
+    }
+  ],
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:AUdit.xcodeproj",
+        "identifier": "13015523C28BAAD4EFD1A713",
+        "name": "AUditTests"
+      },
+      "skippedTests": ["AudioPerformanceBenchmarks"],
+      "parallelizable": false
+    },
+    {
+      "target": {
+        "containerPath": "container:AUdit.xcodeproj",
+        "identifier": "BF809904E699ACDED95D532B",
+        "name": "AUditUITests"
+      },
+      "parallelizable": false
+    }
+  ]
+}

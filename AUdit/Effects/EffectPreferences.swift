@@ -1,0 +1,51 @@
+import Foundation
+
+struct EffectPreviewOptions: Sendable {
+    let seconds: Double
+    let position: String
+    let loop: Bool
+
+    init(defaults: UserDefaults = .standard) {
+        seconds = TransportPreferences.seconds("effectPreviewSeconds", fallback: 8, defaults: defaults)
+        position = defaults.string(forKey: "effectPreviewPosition") ?? "start"
+        loop = defaults.bool(forKey: "effectPreviewLoop")
+    }
+
+    func range(count: Int, rate: Double, playhead: Int, maximumSeconds: Double? = nil) -> Range<Int> {
+        let length = limit(count: count, rate: rate, maximumSeconds: maximumSeconds).count
+        // A playhead near the end can shorten the excerpt while preserving its requested
+        // start.
+        let start = switch position {
+        case "end": count - length
+        case "playhead": min(max(0, playhead), max(0, count - 1))
+        default: 0
+        }
+        return start..<(start + min(length, count - start))
+    }
+
+    func limit(count: Int, rate: Double, maximumSeconds: Double? = nil) -> Range<Int> {
+        let duration = min(seconds, maximumSeconds ?? seconds)
+        return 0..<min(count, max(1, Int(exactly: (duration * rate).rounded(.down)) ?? Int.max))
+    }
+}
+
+enum EffectPreferences {
+    static func initial(_ effect: EffectDefinition, channels: Int, named: String? = nil, defaults: UserDefaults) -> [String: Double] {
+        let choice = defaults.string(forKey: "effect.start." + effect.title) ?? "last"
+        let name = named ?? (choice.hasPrefix("preset.") ? String(choice.dropFirst(7)) : nil)
+        var values: [String: Double] = [:]
+        if let name {
+            values = EffectPresetStore.userPresets(for: effect, defaults: defaults)[name] ?? EffectPresetStore.factory(for: effect)[name] ?? [:]
+        } else if choice == "last" {
+            values = defaults.dictionary(forKey: "effect.last." + effect.title) as? [String: Double] ?? [:]
+        }
+        // Overlay saved values on the current defaults. Older presets may omit a control and
+        // still need its default for the current channel count.
+        return effect.defaults(channels: channels).merging(values) { _, saved in saved }
+    }
+
+    static func vendorEditor(_ descriptor: PluginDescriptor, defaults: UserDefaults = .standard) -> Bool {
+        let choice = defaults.string(forKey: "plugin.editor." + descriptor.id) ?? "default"
+        return choice == "default" ? (defaults.string(forKey: "pluginEditor") ?? "vendor") == "vendor" : choice == "vendor"
+    }
+}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Apply and compare effects</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="apply-and-compare-effects">Apply and compare effects</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#change-volume-peak-normalise-and-noise-reduction">Change Volume, Peak Normalise and Noise Reduction</a></li>
+    <li><a href="#edit-curves-and-inspect-measurements">Edit curves and inspect measurements</a></li>
+  </ul>
+</nav>
+<p>Mark the passage and pick the channels you want to change. In a project, choose the tracks too. Open an effect and check <strong>Apply to</strong>. The sheet names the track you’re measuring, and AUdit uses the same settings on every valid target.</p>
+<p>An empty range or locked track can block an effect. Check that the channel count fits the effect. A two-channel effect needs a stereo target. In a project, Copy Noise Profile needs one selected track. Playback Rate and Resample need the full waveform and all channels. If you have marked a part or one side, choose <strong>Select All and Continue</strong>.</p>
+<figure><a href="../images/change-volume.png" class="screenshot-link" aria-label="View full size. Change Volume on both channels with gain set to minus 3 dB and the audition buttons highlighted."><img src="../images/change-volume.png" alt="Change Volume on both channels with gain set to minus 3 dB and the audition buttons highlighted." loading="lazy" decoding="async" /></a></figure>
+<ul>
+<li>Choose <strong>Preview</strong> to hear the result or <strong>Play Original</strong> to hear the source. <strong>Switch A/B</strong> keeps the preview at the same time as you switch. Use <strong>Stop Preview</strong> or <strong>Stop Original</strong> to stop. If you change a setting while you listen, AUdit updates the preview.</li>
+<li>Choose <strong>Measure A/B</strong> to compare duration, peak and RMS for each channel. When the audio supports the measurement, AUdit also shows integrated loudness. The readings use the preview and context settings and come from the unadjusted levels. Turn on <strong>Match preview loudness</strong> to hear the two versions at a similar level. AUdit uses integrated loudness or RMS and checks peak headroom. When you click <strong>Apply</strong>, AUdit uses the effect’s own gain.</li>
+<li>When you edit one side, use <strong>Preview with other channels</strong> to hear the rest at its source time, even during the tail. In a project, turn on <strong>Preview with project mix</strong> to hear the other tracks too.</li>
+<li>In <strong>Settings → Effects &amp; Plug-ins</strong>, set the preview length (eight seconds at first), start (selection start, playhead or end) and loop. Some effects need to read the full range, follow a curve, change its length or make a tail before a short preview can play.</li>
+<li>Scroll to see all the controls. Move a slider or type a number in its field. Sliders with a wide range use the same space for each frequency ratio. This gives you more room to set low frequencies. Use pop-ups and checkboxes to pick a mode and show its fields. <strong>Apply</strong> makes one undoable edit. <strong>Cancel</strong> closes the sheet. To stop a waveform render, use <strong>Controls → Cancel Audio Processing</strong> when available.</li>
+<li>Pick a saved setting in <strong>Presets</strong>. <strong>Default</strong>, where shown, loads the named factory preset. <strong>Reset Parameters</strong> restores starting values. Enter a <strong>Preset name</strong> and choose <strong>Save Preset</strong> to store its values and curves. <strong>Remove Preset</strong> removes one you saved. In Settings, choose last applied values, factory values or a named preset as the start for each effect. A waveform toolbar effect button’s context menu can open a preset.</li>
+</ul>
+<h2 id="change-volume-peak-normalise-and-noise-reduction">Change Volume, Peak Normalise and Noise Reduction</h2>
+<p><strong>Change Volume…</strong> raises or lowers all target samples by the same gain, from −60 to +24 dB. <strong>Amplitude</strong> shows the same change as a percentage. About −6.02 dB halves amplitude, +6.02 dB doubles it and 0 dB keeps it. After a boost, preview a loud passage and check the peaks.</p>
+<p><strong>Peak Normalise…</strong> shows the largest sample magnitude in <strong>Highest sample peak</strong>. Set <strong>Peak target (dBFS)</strong> from −36 to 0. Use −1 to leave 1 dB of sample headroom. Linked channels get the same gain and keep their balance. <strong>Normalise each channel independently</strong> brings each channel’s own peak to the target. Expand <strong>Peak ranking by channel</strong> to see each channel’s peak and its first peak time. Use <strong>Copy Time</strong> or <strong>Copy Maximum</strong> from the row.</p>
+<p><strong>Noise Reduction…</strong> finds a noise level for each part of the spectrum and takes it out of the sound. For steady hiss, mark a short sample of the room with no speech. Choose <strong>Effects → Copy Noise Profile</strong>. Then mark the part to clean and open <strong>Noise Reduction…</strong>. You can copy from another waveform. An ordinary audio copy can also supply the reference.</p>
+<p>Set <strong>Noise profile</strong> to match the sound.</p>
+<ul>
+<li><strong>Clipboard</strong> uses the sound you copied. The next copy takes its place.</li>
+<li><strong>Current spectrum</strong> reads one window in the passage. Use <strong>Analysis position in selection (%)</strong> to place the window over noise alone.</li>
+<li><strong>Moving average</strong> tracks changes in the background. Set <strong>Averaging time (s)</strong> from 0.01 to 10. A long time lags behind fast changes.</li>
+<li><strong>Custom shape</strong> uses a curve of <strong>Noise level (dBFS)</strong>. Turn on <strong>Limit spectral peaks to the shape</strong> to cap peaks at that curve. You can type its points as described below.</li>
+</ul>
+<p>Set <strong>Noise profile scale (%)</strong> from 0 to 400. Start low. Check that words stay clear. <strong>FFT window (samples)</strong> and <strong>Window overlap</strong> set the frequency detail and the time between measurements.</p>
+<p>In subtraction modes, <strong>Maximum attenuation (dB)</strong> caps the cut per frequency. It ranges from 0 to 80 and starts at about 32 dB. <strong>Spectral recovery (ms)</strong> sets how fast the gain comes back when the cut eases. Set 0 to bring it back at once, or set up to 500 ms. Try a short recovery when the effect leaves brief tones in steady hiss.</p>
+<p>With several target channels, <strong>Link channel attenuation</strong> uses one gain per frequency to keep the balance. In subtraction, the least cut wins among channels with sound at that frequency. Peak limiting uses the strongest cut to enforce the curve in all channels. Channels start out independent.</p>
+<p>Choose <strong>Play Removed Noise</strong> to check whether the effect takes out speech or music. Turn on <strong>Output the removed noise</strong> to write that sound with <strong>Apply</strong>. The other audition then reads <strong>Play Reduced Audio</strong>. Leave <strong>Output the removed noise</strong> off to keep the cleaned sound.</p>
+<h2 id="edit-curves-and-inspect-measurements">Edit curves and inspect measurements</h2>
+<p>Use the graph to add or drag points. You can also pick a numbered <strong>Point</strong> and type its two values. <strong>Shape Volume</strong>, <strong>Stereo Pan</strong> and <strong>Doppler</strong> place points from 0% to 100% of the time range. <strong>Dynamics</strong> maps signed input to signed output. <strong>Spectrum Filter</strong> and custom <strong>Noise Reduction</strong> use a log scale for frequency.</p>
+<p>Keep the points in order from left to right. <strong>Add Point</strong> inserts one between its neighbours. Choose <strong>Remove Point</strong> to remove the current one where allowed. Keep at least two. Time and signed-amplitude curves have fixed ends. On spectral curves, open <strong>Graph range</strong> and set <strong>Minimum (dB)</strong> and <strong>Maximum (dB)</strong> to change the view. VoiceOver calls them <strong>Minimum displayed level</strong> and <strong>Maximum displayed level</strong>. Use <strong>Reset Invalid Curve</strong> if stored points cannot be read.</p>
+<p>Expand <strong>Inspect Input Spectrum</strong> in Noise Reduction, Spectrum Filter, Multiband Compressor or Parametric EQ. Pick <strong>Analysis channel</strong> if there is more than one. Set <strong>Analysis position (%)</strong> and enter <strong>Measure frequency (Hz)</strong>. Read the closest FFT bin’s level and frequency. In Current spectrum noise mode, the noise profile position sets the window.</p>
+<p>Choose an FFT window of 256, 512, 1,024, 2,048, 4,096, 8,192 or 16,384 samples. A large window tells close frequencies apart and covers more time. Choose an overlap of 50%, 75%, 87.5% or 93.75%. A larger overlap takes more readings over the same time.</p>
+<p>In Equalizer or Parametric EQ, open <strong>Inspect EQ Gain</strong>. Enter <strong>Measure at (Hz)</strong> up to half the sample rate to read the expected gain. To check the real audio, open <strong>Compare EQ Bands in Audio</strong>. Choose the <strong>Comparison channel</strong> and <strong>Window position in selection (%)</strong>. The readout shows the time range and the change in energy by band. It flags very quiet bands below the measurement floor. In Fade In and Fade Out, <strong>Inspect Fade Gain</strong> gives the frame and gain in percent at the chosen spot.</p>
+</main>
+</body>
+</html>

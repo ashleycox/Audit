@@ -1,0 +1,258 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import AUdit
+
+@MainActor struct TrackHeaderInterfaceTests {
+    @Test func accessibilityActivatesOneTrackWithoutLeavingItsHeader() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let window = fixture.window(size: .init(width: 1080, height: 450))
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let track = fixture.session.project.tracks[1]
+        let selection = fixture.session.selection
+        content.layoutSubtreeIfNeeded()
+        await Task.yield()
+        let responder = window.firstResponder
+        // Find the header and toggle through the accessibility tree, then invoke the toggle's accessibility
+        // action. The test exercises what VoiceOver can activate while preserving the responder.
+        let group = try #require(element("track.header.\(track.id)", in: window))
+        #expect(AUditControlString(group, "AXRole") == "AXGroup")
+        #expect(AUditControlString(group, "AXDescription") == "\(track.name) track controls")
+        let toggle = try #require(element("track.select.\(track.id)", in: group))
+        #expect(element("track.actions.\(track.id)", in: group) != nil)
+        #expect(AUditActivateControl(toggle, #selector(NSAccessibilityProtocol.accessibilityPerformPress)))
+        await Task.yield()
+        content.layoutSubtreeIfNeeded()
+        #expect(fixture.session.selectedTracks == Set(fixture.session.project.tracks.map(\.id)))
+        #expect(fixture.session.keyboardFocusRequest == nil)
+        #expect(window.firstResponder === responder)
+        #expect(fixture.session.selection == selection)
+        let updatedGroup = try #require(element("track.header.\(track.id)", in: window))
+        #expect(element("track.select.\(track.id)", in: updatedGroup) != nil)
+    }
+
+    @Test func theHeaderGearOpensTheControlsSheetOnlyWhenAvailable() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let window = fixture.window(size: .init(width: 1080, height: 450))
+        defer { window.close() }
+        let command = EditorCommand.configureTimelineTrackHeaders
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let gear = try #require(element(command.rawValue, in: window))
+        #expect(AUditControlEnabled(gear))
+        #expect(AUditActivateControl(gear, #selector(NSAccessibilityProtocol.accessibilityPerformPress)))
+        #expect(fixture.session.trackDialog == .headerControls)
+        fixture.session.trackDialog = nil
+        fixture.session.busy = true
+        await Task.yield()
+        content.layoutSubtreeIfNeeded()
+        let disabledGear = try #require(element(command.rawValue, in: window))
+        #expect(!AUditControlEnabled(disabledGear))
+        #expect(!fixture.session.perform(command))
+        #expect(fixture.session.trackDialog == nil)
+    }
+
+    @Test func changingAHeaderOptionHidesOnlyTheInlineControl() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let window = fixture.window(size: .init(width: 1080, height: 450))
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let track = fixture.session.project.tracks[0].id
+        content.layoutSubtreeIfNeeded()
+        let group = try #require(element("track.header.\(track)", in: window))
+        #expect(element("track.muteTracks.\(track)", in: group) != nil)
+
+        // Open the separate controls sheet before hiding one inline header option. The change should leave
+        // that action available in the sheet.
+        let controls = fixture.controlsWindow()
+        defer { controls.close() }
+        controls.contentView?.layoutSubtreeIfNeeded()
+        let mute = try #require(element("trackHeader.mute", in: controls))
+        #expect(AUditActivateControl(mute, #selector(NSAccessibilityProtocol.accessibilityPerformPress)))
+        #expect(fixture.defaults.object(forKey: "trackHeader.mute") as? Bool == false)
+        await Task.yield()
+        content.layoutSubtreeIfNeeded()
+
+        let updated = try #require(element("track.header.\(track)", in: window))
+        #expect(element("track.muteTracks.\(track)", in: updated) == nil)
+        #expect(element("track.actions.\(track)", in: updated) != nil)
+        #expect(fixture.session.project.tracks[0].muted == false)
+    }
+
+    @Test func captureTrackHeadersAtDocumentSizes() async throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        let fixture = try Fixture(music: true)
+        defer { fixture.close() }
+        let initialSize = NSSize(width: 1080, height: 450)
+        let window = fixture.window(size: initialSize)
+        defer { window.close() }
+        let tracks = fixture.session.project.tracks
+        for (name, size, appearance) in [
+            ("timeline", initialSize, NSAppearance.Name.aqua),
+            ("track-headers-minimum-light", NSSize(width: 420, height: 320), .aqua),
+            ("track-headers-minimum-dark", NSSize(width: 420, height: 320), .darkAqua),
+            ("track-headers-minimum-extra-large", NSSize(width: 420, height: 320), .accessibilityHighContrastAqua),
+            ("track-headers-full-screen-size", NSSize(width: 1728, height: 1117), .accessibilityHighContrastDarkAqua),
+        ] {
+            if name.hasSuffix("extra-large") || name.hasSuffix("full-screen-size") {
+                fixture.defaults.set(EditorDisplay.TextSize.extraLarge.rawValue, forKey: EditorDisplay.Key.textSize)
+                fixture.session.trackLevels = [fixture.session.project.tracks[0].id: 0.5]
+            }
+            window.setContentSize(size)
+            window.appearance = NSAppearance(named: appearance)
+            for track in size.width > 420 ? tracks : Array(tracks.prefix(1)) {
+                try await waitForWaveform(in: window, track: track, visible: fixture.session.visibleRange)
+            }
+            try captureQualityWindow(window, name: name, appearance: appearance, includesTitlebar: true)
+        }
+        fixture.defaults.removeObject(forKey: EditorDisplay.Key.textSize)
+        fixture.session.trackLevels = [:]
+        fixture.session.trackHeadersVisible = false
+        window.setContentSize(.init(width: 740, height: 470))
+        window.appearance = NSAppearance(named: .darkAqua)
+        try await waitForWaveform(in: window, track: tracks[0], visible: fixture.session.visibleRange)
+        try captureQualityWindow(window, name: "track-headers-collapsed-dark", appearance: .darkAqua)
+
+        fixture.session.trackHeadersVisible = true
+        fixture.session.busy = true
+        try await waitForWaveform(in: window, track: tracks[0], visible: fixture.session.visibleRange)
+        try captureQualityWindow(window, name: "track-headers-busy-dark", appearance: .darkAqua)
+        fixture.session.busy = false
+
+        #expect(fixture.session.openBrowser())
+        window.setContentSize(.init(width: 1110, height: 575))
+        window.appearance = NSAppearance(named: .aqua)
+        for track in tracks {
+            try await waitForWaveform(in: window, track: track, visible: fixture.session.visibleRange)
+        }
+        try captureQualityWindow(window, name: "timeline-browser", appearance: .aqua, includesTitlebar: true)
+
+        let controls = fixture.controlsWindow()
+        defer { controls.close() }
+        for (name, appearance) in [("track-header-controls", NSAppearance.Name.aqua), ("track-header-controls-dark", .darkAqua)] {
+            try captureQualityWindow(controls, name: name, appearance: appearance)
+        }
+    }
+
+    private func element(_ identifier: String, in root: AnyObject) -> AnyObject? {
+        var queue = [root]
+        var visited: [ObjectIdentifier: AnyObject] = [:]
+        while let item = queue.popLast() {
+            let key = ObjectIdentifier(item)
+            guard visited[key] == nil else { continue }
+            visited[key] = item
+            if AUditControlString(item, "AXIdentifier") == identifier { return item }
+            queue.append(contentsOf: AUditControlChildren(item).map { $0 as AnyObject })
+        }
+        return nil
+    }
+
+    private func waitForWaveform(in window: NSWindow, track: TimelineTrack, visible: Range<Int>) async throws {
+        let content = try #require(window.contentView)
+        let region = try #require(track.regions.first)
+        func lane(in view: NSView) -> LaneResponder? {
+            if let input = view as? LaneResponder, input.track.id == track.id { return input }
+            return view.subviews.lazy.compactMap { lane(in: $0) }.first
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        repeat {
+            await Task.yield()
+            content.layoutSubtreeIfNeeded()
+            guard let input = lane(in: content), input.bounds.width > 10,
+                  let bitmap = content.bitmapImageRepForCachingDisplay(in: content.convert(input.bounds, from: input)) else { continue }
+            content.cacheDisplay(in: content.convert(input.bounds, from: input), to: bitmap)
+            let first = (region.start + region.source.count / 5 - visible.lowerBound) * bitmap.pixelsWide / visible.count
+            let last = (region.start + region.source.count * 2 / 5 - visible.lowerBound) * bitmap.pixelsWide / visible.count
+            let columns = (first..<last).clamped(to: 0..<bitmap.pixelsWide)
+            if timelineWaveformIsDrawn(bitmap, in: input, channels: 2, columns: columns) { return }
+        } while ContinuousClock.now < deadline
+        Issue.record("The FM waveform did not render offscreen.")
+    }
+
+    @MainActor private struct Fixture {
+        let domain = UUID().uuidString
+        let defaults: UserDefaults
+        let session: TimelineSession
+
+        init(music: Bool = false) throws {
+            defaults = try #require(UserDefaults(suiteName: domain))
+            session = TimelineSession(speech: .init(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                      defaults: defaults, transport: SilentTimelinePlayback())
+            let keys = UUID(), bass = UUID()
+            let rate = 8000
+            let length = music ? 26 * rate : 26
+            let bar = music ? 4 * rate : 4
+            var keysAudio = try AudioClip(samples: music ? Self.fmStereo(rate: rate, frames: length, bass: false)
+                                                          : [Array(repeating: 0, count: length)], sampleRate: Double(rate))
+            if music {
+                keysAudio.cuePoints = [.init(frame: 0, name: "Intro"), .init(frame: bar, name: "Melody"),
+                                        .init(frame: 2 * bar, name: "Break")]
+            }
+            let bassAudio = try AudioClip(samples: music ? Self.fmStereo(rate: rate, frames: length, bass: true)
+                                                         : [Array(repeating: 0, count: length)], sampleRate: Double(rate))
+            let tracks = [
+                TimelineTrack(name: "FM keys", regions: [
+                    TimelineRegion(asset: keys, name: "Intro and melody", start: 0, source: 0..<(3 * bar)),
+                    TimelineRegion(asset: keys, name: "Reprise", start: 4 * bar, source: (4 * bar)..<length),
+                ], format: .stereo),
+                TimelineTrack(name: "FM bass", regions: [
+                    TimelineRegion(asset: bass, name: "Bass entry", start: bar, source: bar..<(3 * bar)),
+                    TimelineRegion(asset: bass, name: "Bass reprise", start: 4 * bar, source: (4 * bar)..<length),
+                ], format: .stereo),
+            ]
+            session.load(.init(sampleRate: Double(rate), tracks: tracks, assets: [keys: keysAudio, bass: bassAudio]))
+            session.selection = (bar + bar / 2)..<(3 * bar - bar / 2)
+            session.visibleRange = 0..<length
+        }
+
+        func close() {
+            session.close()
+            defaults.removePersistentDomain(forName: domain)
+        }
+
+        func window(size: NSSize) -> NSWindow {
+            let view = TimelineView(session: session)
+                .defaultAppStorage(defaults)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let window = NSWindow(contentViewController: ShortcutSurface.hosting(view, sizing: []))
+            window.title = "audit-demo.auditproject"
+            window.identifier = .init("AUdit.Surface.Multitrack")
+            window.isReleasedWhenClosed = false
+            window.setContentSize(size)
+            return window
+        }
+
+        func controlsWindow() -> NSWindow {
+            let controls = TrackHeaderControls()
+                .defaultAppStorage(defaults)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let host = ShortcutSurface.hosting(controls)
+            let window = NSWindow(contentViewController: host)
+            window.isReleasedWhenClosed = false
+            window.setContentSize(host.view.fittingSize)
+            return window
+        }
+
+        private static func fmStereo(rate: Int, frames: Int, bass: Bool) -> [[Float]] {
+            let melody = [261.63, 329.63, 392.00, 440.00, 392.00, 329.63, 293.66, 392.00]
+            let roots = [65.41, 65.41, 73.42, 73.42, 82.41, 82.41, 73.42, 98.00]
+            return [0.0, 0.8].map { detune in
+                (0..<frames).map { frame in
+                    let time = Double(frame) / Double(rate)
+                    let beat = Int(time * 2)
+                    let withinBeat = time - Double(beat) * 0.5
+                    let notes = bass ? roots : melody
+                    let freq = notes[beat % notes.count] + detune
+                    let phase = 2 * Double.pi * freq * withinBeat
+                    let envelope = min(1, 120 * withinBeat) * exp(-(bass ? 7 : 4) * withinBeat)
+                    let accent = beat.isMultiple(of: 4) ? 0.78 : (beat.isMultiple(of: 2) ? 0.5 : 0.32)
+                    return Float(envelope * accent * sin(phase + 2.2 * sin(phase * (bass ? 2 : 1.5))))
+                }
+            }
+        }
+    }
+}

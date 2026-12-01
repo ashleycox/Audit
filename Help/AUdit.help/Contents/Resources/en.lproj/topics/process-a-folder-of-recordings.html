@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Process a folder of recordings</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="process-a-folder-of-recordings">Process a folder of recordings</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#run-a-saved-recipe-from-terminal">Run a saved recipe from Terminal</a></li>
+  </ul>
+</nav>
+<p>Save any edits you want to include, then open <strong>Tools → Batch Processing</strong>. It reads the saved files from disk.</p>
+<ol>
+<li>
+<p>Choose <strong>Add Files…</strong> or <strong>Add Folder…</strong>. To scan folders within a folder, turn on <strong>Include subfolders</strong> before you choose it. AUdit sorts the paths and adds each one once. It skips hidden items, symbolic links and packages. To take a file out of the list, select it and choose <strong>Remove</strong>.</p>
+<figure><a href="../images/batch-processing.png" class="screenshot-link" aria-label="View full size. Batch Processing with two demo sounds in Input files and Add Step below the list."><img src="../images/batch-processing.png" alt="Batch Processing with two demo sounds in Input files and Add Step below the list." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Choose <strong>Output encoding</strong>. Open <strong>Encoder Settings…</strong> to set the rate, channel layout and codec options for this batch. Leave <strong>Processing steps</strong> blank to change just the format. For example, add a folder of lossless files and choose MP3 to make listening copies.</p>
+</li>
+<li>
+<p>For a built-in effect, choose <strong>Add Step → Effect…</strong>. Pick the effect in <strong>Operation</strong> and set its values. Choose <strong>Apply</strong> to add it or <strong>Cancel</strong> to close the step editor. For an effect that uses clipboard audio, copy the reference before you open Batch Processing. This applies to clipboard noise reduction, modulation, censorship and voice effects.</p>
+</li>
+<li>
+<p>To cut, keep or mute a stretch of audio, choose <strong>Add Step → Edit…</strong>. <strong>Keep Time Range</strong>, <strong>Delete Time Range</strong> and <strong>Silence Time Range</strong> use <strong>Start (seconds)</strong> and <strong>Duration (seconds)</strong>. Keep saves just that part. Delete closes the gap. Silence keeps the same timing. <strong>Prepend Silence</strong> and <strong>Append Silence</strong> use just the duration. You can enter 0 to 604,800 seconds. AUdit rounds to frames and stops at the end of the file.</p>
+</li>
+<li>
+<p>To test a file or limit a step, choose <strong>Add Step → Condition…</strong>. <strong>Skip File If Shorter Than</strong> and <strong>Skip File If Longer Than</strong> use <strong>Duration (seconds)</strong>. <strong>Apply Next Step Only to Mono</strong>, <strong>Apply Next Step Only to Stereo</strong> and <strong>Apply Next Step Above Sample Rate</strong> control the next effect or edit. Set <strong>Sample rate (Hz)</strong> for the rate check. Put an effect or edit right after the condition. Each check uses the sound as it is at that point in the list. Put a length check before a trim to test the original length.</p>
+</li>
+<li>
+<p>Select a step and choose <strong>Edit…</strong>, <strong>Remove</strong>, <strong>Move Up</strong> or <strong>Move Down</strong>. For example, put the stereo check first, then Channel Mixer, then Peak Normalise. That runs Channel Mixer on stereo files and normalises all the files.</p>
+</li>
+<li>
+<p>To keep the steps for another batch, choose <strong>Save Recipe…</strong>. The JSON file keeps the step order, values, output format and encoder options. <strong>Load Recipe…</strong> fills in those choices and leaves the input list as it is. If an older recipe names only the format, the window uses your current encoder defaults.</p>
+</li>
+<li>
+<p>Choose <strong>Process to Folder…</strong> and pick the output folder. AUdit checks each file it writes and adds a number to the name if needed. Activate a completed filename in the results to show it in Finder. If a file fails, the report names it. AUdit can still finish the rest of the batch. <strong>Cancel</strong> stops the work left to do and keeps completed files.</p>
+</li>
+</ol>
+<h2 id="run-a-saved-recipe-from-terminal">Run a saved recipe from Terminal</h2>
+<p>Run the executable inside AUdit.app. Replace each path with the path on your Mac. Give at least one input file or folder. Create the output folder before you run the command.</p>
+<pre><code class="language-sh">&quot;/path/to/AUdit.app/Contents/MacOS/AUdit&quot; --batch --recipe &quot;/path/to/Recipe.json&quot; --output &quot;/path/to/Outputs&quot; --recursive &quot;/path/to/Recordings&quot;
+</code></pre>
+<p>Use <strong>--recursive</strong> to scan subfolders. For an effect that needs clipboard audio, give <strong>--clipboard</strong> followed by the reference file. To pass a filename that starts with a dash, put <strong>--</strong> before it to end the options. Run <strong>--batch --help</strong> to see the syntax.</p>
+<p>The command prints the paths it writes. Status 0 includes files you chose to skip. A status of 1 means one or more inputs failed. A status of 2 means an argument or job error. With an older recipe that leaves out encoder options, the command uses the original encoder defaults.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,111 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.07059,0.33333,0.40000,1.00000",
+      "extended-srgb:0.06667,0.13725,0.23137,1.00000"
+    ]
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.06275,0.19608,0.23529,1.00000",
+          "extended-srgb:0.04314,0.08235,0.15294,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Spindle",
+      "layers": [
+        {
+          "image-name": "Hub.svg",
+          "name": "Spindle collar",
+          "fill": {
+            "linear-gradient": [
+              "extended-srgb:0.92549,0.95686,0.91373,1.00000",
+              "extended-srgb:0.51765,0.65882,0.67451,1.00000"
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.24
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      }
+    },
+    {
+      "name": "Machined reel",
+      "layers": [
+        {
+          "image-name": "Flange.svg",
+          "name": "Three-window flange",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.47
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.14
+      }
+    },
+    {
+      "name": "Magnetic tape",
+      "layers": [
+        {
+          "image-name": "Winding.svg",
+          "name": "Oxide winding"
+        },
+        {
+          "image-name": "Splice.svg",
+          "name": "Spliced leader tip",
+          "fill": {
+            "linear-gradient": [
+              "extended-srgb:1.00000,0.94510,0.77647,1.00000",
+              "extended-srgb:0.96078,0.82745,0.58039,1.00000"
+            ]
+          }
+        },
+        {
+          "image-name": "Leader.svg",
+          "name": "Unspooling leader",
+          "fill": {
+            "linear-gradient": [
+              "extended-srgb:1.00000,0.84314,0.59608,1.00000",
+              "extended-srgb:0.94902,0.44706,0.21176,1.00000"
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.28
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

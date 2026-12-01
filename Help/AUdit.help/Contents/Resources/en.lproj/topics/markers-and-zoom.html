@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Markers and zoom</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
+<main>
+<h1 id="markers-and-zoom">Markers and zoom</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#find-a-marker-or-select-between-two">Find a marker or select between two</a></li>
+    <li><a href="#change-what-you-see">Change what you see</a></li>
+    <li><a href="#work-at-the-pointer">Work at the pointer</a></li>
+    <li><a href="#inspect-frequencies-in-a-waveform">Inspect frequencies in a waveform</a></li>
+  </ul>
+</nav>
+<p>To mark a point you want to find again, click the waveform and choose <strong>View → Markers → Add Marker at Playhead</strong>. Use <strong>Add Marker at Selection Start</strong> or <strong>Add Marker at Selection Finish</strong> to mark a bracket. While you listen, press <strong>M</strong> or <strong>Control+Q</strong> to drop a marker without pausing. To hear VoiceOver announce new markers, go to <strong>Settings → Accessibility</strong>, choose <strong>Playing</strong> and turn on <strong>Markers added</strong>.</p>
+<p>To give a mark a name, choose <strong>Add or Move Marker…</strong>. Set <strong>Units</strong>, <strong>Position</strong> and <strong>Marker name</strong>. Click <strong>Apply</strong>. At an existing marker, the same sheet lets you rename it or move it to a free frame. Undo reverses the change.</p>
+<figure><a href="../images/marker-list.png" class="screenshot-link" aria-label="View full size. Waveform Markers shows the selected Break marker and the buttons below it."><img src="../images/marker-list.png" alt="Waveform Markers shows the selected Break marker and the buttons below it." loading="lazy" decoding="async" /></a></figure>
+<h2 id="find-a-marker-or-select-between-two">Find a marker or select between two</h2>
+<p>Click a flag or name below the ruler to seek to the marker. Double-click to edit it. The small view of the full file shows a tick for each mark.</p>
+<p>If the names crowd together, choose <strong>View → Markers → Markers…</strong>. Type a name, time or frame in <strong>Search Markers</strong>. Click a row or press Return to move to the list. Use <strong>Go to Marker</strong>, <strong>Rename or Move Marker…</strong>, <strong>Delete Marker</strong>, <strong>Set Selection Start</strong> or <strong>Set Selection Finish</strong>. Undo restores a deleted mark. With VoiceOver, the rows read out the name, time and frame. Click <strong>Close</strong> or press <strong>Escape</strong> to go back to the waveform.</p>
+<ul>
+<li><strong>Go to Previous Marker</strong> and <strong>Go to Next Marker</strong> move the playhead and keep the brackets. <strong>Rename Last Marker…</strong> names the last mark you dropped. <strong>Audition Around Marker</strong> plays on both sides of the nearest marker or the row selected in the list. <strong>Bracket preview (seconds)</strong> sets the time on each side. At a file edge, you hear as much audio as fits.</li>
+<li>Choose <strong>Edit → Selection → Select Between Markers…</strong>. Pick a <strong>Start marker</strong> and a later <strong>Finish marker</strong>. Each choice shows the name, time and frame. Check <strong>Duration</strong>, then click <strong>Apply</strong>. The playhead, view and channels stay put. Use <strong>Play Selection</strong> to check it by ear or <strong>Zoom to Selection</strong> for a closer look.</li>
+<li><strong>Select Previous Marker Interval</strong> and <strong>Select Next Marker Interval</strong> move both brackets to the next span in that direction. The start and end of the sound count as edges. Use <strong>Move Start to Previous Marker</strong>, <strong>Move Start to Next Marker</strong>, <strong>Move Finish to Previous Marker</strong> or <strong>Move Finish to Next Marker</strong> to move just one edge. If the start goes past the finish, the finish moves to the end of the file. If the finish moves before the start, the start moves to the beginning.</li>
+<li>Use <strong>Auto Mark…</strong> to find where sound comes back after silence in the selection. Set <strong>Audio threshold (dBFS)</strong> and <strong>Minimum silence between markers (seconds)</strong>, then click <strong>Add Markers</strong>. A lower threshold finds softer sound. A longer gap lets you skip short pauses within a song or sentence. Listen at the marks before you split or export by marker.</li>
+</ul>
+<h2 id="change-what-you-see">Change what you see</h2>
+<ul>
+<li>Use <strong>View → Zoom → Zoom In</strong> or <strong>Zoom Out</strong>. In the editor, <strong>Up</strong> and <strong>Down</strong> do the same thing. <strong>Show Entire File</strong> fits the sound in the window. <strong>Zoom to Selection</strong> or <strong>Zoom to Preview Range</strong> fits the chosen span. <strong>Previous Zoom</strong> goes back one view.</li>
+<li><strong>Zoom 1:1</strong> shows about one frame per point. <strong>Zoom 10:1</strong> shows about ten points per frame. Choose <strong>Show One Second</strong>, <strong>Show Ten Seconds</strong>, <strong>Show One Minute</strong> or <strong>Show One Hour</strong> for a set span. To use your own span, choose <strong>Specify Zoom…</strong> and enter a positive number in <strong>Visible seconds</strong>. <strong>Recall Custom Zoom</strong> uses your last number.</li>
+<li><strong>Increase Amplitude Scale</strong>, <strong>Decrease Amplitude Scale</strong> and <strong>Reset Amplitude Scale</strong> change the height of the wave. Use them to see quiet samples. The gain stays the same.</li>
+<li><strong>Scroll View Backward</strong> and <strong>Scroll View Forward</strong> move the view by half its width. <strong>Controls → Navigate → Seek One Page Backward</strong> or <strong>Seek One Page Forward</strong> moves the playhead by the whole view.</li>
+</ul>
+<h2 id="work-at-the-pointer">Work at the pointer</h2>
+<p>In the waveform’s context menu, <strong>Play from Here</strong>, <strong>Set Start Here</strong> and <strong>Set Finish Here</strong> use the pointer. Cut, Copy, Paste, Delete Selection, Play Selection, Preview Cut, Peak Normalise, Change Volume and Noise Reduction use the current edit target. The menu also has the fine nudge and zero-crossing commands. On a project track, it has the four fine nudges. The analysis commands open the pane or work on the selection. Secondary-drag to get playback and zoom commands for that span. With the classic mouse option on, use Control-click to open the menu.</p>
+<h2 id="inspect-frequencies-in-a-waveform">Inspect frequencies in a waveform</h2>
+<p>Choose <strong>View → Show Spectrogram</strong> to see frequencies in hertz below the waveform. Time runs from left to right, and a brighter patch means a higher level. Both panes share the playhead, brackets and time range. The spectrogram starts hidden and follows the first selected channel when you show it.</p>
+<p>To view another channel, choose <strong>View → Spectrogram Channel…</strong>. Pick a channel or <strong>Follow Edit Channels</strong>, then click <strong>Set Channel</strong>. Click <strong>Cancel</strong> to keep the current view. Drag the divider to give either pane more room. You can also use <strong>Increase Spectrogram Height</strong>, <strong>Decrease Spectrogram Height</strong> or <strong>Reset Spectrogram Height</strong> in <strong>View → Spectrogram Height</strong>.</p>
+<figure><a href="../images/spectrogram.png" class="screenshot-link" aria-label="View full size. A stereo waveform above a spectrogram of the same music. The lower pane shows how its frequencies change."><img src="../images/spectrogram.png" alt="A stereo waveform above a spectrogram of the same music. The lower pane shows how its frequencies change." loading="lazy" decoding="async" /></a></figure>
+<p>Click a point to see its time and frequency. Double-click it or choose <strong>View → Inspect Spectrogram…</strong> to type a <strong>Sample frame</strong> and <strong>Frequency (Hz)</strong>. Read the channel, time, nearest measured frequency and level in dBFS. <strong>Show Point</strong> marks it and scrolls to it if needed. Click <strong>Close</strong> to leave the sheet. Zoom in to look at a click or other brief sound. Zoomed out, the plot shows a set of sample windows.</p>
+<p>Drag across to set the time brackets and clear any frequency range. Drag across and up or down to mark a box in time and frequency. For exact bounds, open <strong>Edit → Selection → Set Spectral Selection…</strong>. Enter <strong>Start frame</strong>, <strong>Finish frame</strong>, <strong>Low frequency (Hz)</strong> and <strong>High frequency (Hz)</strong>, then click <strong>Set Selection</strong>. These time bounds also set the waveform brackets. You can still move the edit brackets on their own. <strong>Clear Spectral Selection</strong> clears the frequency range and keeps the brackets.</p>
+<p>To reduce a hum, select its band and time span in the affected channel. Choose <strong>Effects → Attenuate Spectral Selection…</strong>. The span must cover at least three frames. Set <strong>Attenuation (dB)</strong> from 0.1 to 60 dB. It starts at 18 dB. Play <strong>Original</strong>, <strong>Processed</strong> and <strong>Removed Signal</strong> to hear what will change. The preview pauses the document and plays just that channel. It uses your effect preview settings and lasts up to 30 seconds. Click <strong>Stop</strong> to stop the preview, <strong>Cancel</strong> to close the sheet or <strong>Apply</strong> to process the span. AUdit fades in and out at the edges of the selected span. It leaves the other channels and frames intact. Use <strong>Edit → Undo</strong> to restore the sound.</p>
+</main>
+</body>
+</html>

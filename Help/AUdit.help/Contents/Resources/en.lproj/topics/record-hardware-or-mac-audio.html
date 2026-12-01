@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Record hardware or Mac audio</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#record-audio">Record audio</a></nav>
+<main>
+<h1 id="record-hardware-or-mac-audio">Record hardware or Mac audio</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#insert-a-waveform-take-or-record-over-a-selection">Insert a waveform take or record over a selection</a></li>
+    <li><a href="#punch-in-a-dictation-correction">Punch in a dictation correction</a></li>
+    <li><a href="#capture-several-inputs-and-monitor-through-effects">Capture several inputs and monitor through effects</a></li>
+  </ul>
+</nav>
+<h2 id="insert-a-waveform-take-or-record-over-a-selection">Insert a waveform take or record over a selection</h2>
+<ol>
+<li>In a waveform, choose <strong>Controls → Record…</strong>. Pick a source and channel, then click <strong>Start Recording</strong>. Click <strong>Stop and Insert</strong> to place the take at the starting playhead.</li>
+<li>To record over a passage, mark it first. Choose <strong>Controls → Record in Selection…</strong> or press <strong>Control+F9</strong>. Check <strong>Maximum duration</strong> in the input chooser. After the take, click <strong>Stop and Replace</strong>. If you stop early, the rest of the range keeps its audio.</li>
+<li>Click <strong>Pause</strong> or <strong>Resume</strong> to stop or start writing. You can also use <strong>Controls → Pause or Resume Recording</strong> (<strong>Control+F7</strong>). <strong>Controls → Stop Recording</strong> (<strong>Control+F8</strong>) ends the take. When live captions are on, click <strong>Set Recording Marker</strong> to add a marker to the take history.</li>
+</ol>
+<figure><a href="../images/record-audio.png" class="screenshot-link" aria-label="View full size. Record Audio sheet set to Mac audio, showing the channel and stereo pair controls and Start Recording."><img src="../images/record-audio.png" alt="Record Audio sheet set to Mac audio, showing the channel and stereo pair controls and Start Recording." loading="lazy" decoding="async" /></a></figure>
+<p>The input meter shows the highest sample since its last update. Use Accessibility settings to choose announcements for recording, pause, resume, stop and clipping.</p>
+<h2 id="punch-in-a-dictation-correction">Punch in a dictation correction</h2>
+<p>Choose <strong>Controls → Record Dictation</strong>. On first use, pick a source and channel. The next take uses that input. Choose <strong>Dictation Input</strong> to change it.</p>
+<p>While playing, use Record Dictation to stop playback and write over the sound at the point you heard. You can record past the marked range or the end of the file. AUdit changes just the selected channels.</p>
+<p>Press Space or choose a playback control to end the take and listen. <strong>Stop Recording</strong> leaves the playhead at the end of the take. To make a correction, go back to the spot and use Record Dictation again. Each take is one undoable edit.</p>
+<p>If you close the waveform or choose <strong>Quit AUdit</strong>, AUdit ends the take before the save prompt. If that fails, the waveform stays open with an error. Look for the raw take in <strong>Review Recoverable Takes</strong>. In <strong>Settings → Transport</strong>, you can set the waveform Record button to use dictation. You can assign keys to Record Dictation and Dictation Input.</p>
+<h2 id="capture-several-inputs-and-monitor-through-effects">Capture several inputs and monitor through effects</h2>
+<p>Start with an open sound or a new project. Add one track for each source and arm it. For each track, pick a hardware channel or stereo pair, an app that’s playing audio, or the Mac mix. You can use more than one interface in the same take. Allow microphone or system audio access when macOS asks. Check the armed inputs and start recording. Press Record again to finish.</p>
+<p>If you close the project window or quit during a take, AUdit finishes recording and adds the clips to their tracks before asking you to save. If you’ve already pressed Stop, AUdit waits for the take to finish. Cancel the save prompt to keep the project and take open. If AUdit can’t finish the take, it leaves the window open and shows an error. <strong>Show Recorded Takes</strong> opens the recording folder in Finder. The default is AUdit’s Recorded Takes folder in Application Support.</p>
+<p>Turn on monitoring on a guitar track to hear its effects and record the dry input. Use headphones or an isolated output to avoid feedback. The device, buffer, route and effect delay all affect when you hear the sound.</p>
+<p>The monitor mix follows track mute, solo, gain, pan, depth and each insert’s channels. Backing tracks and live inputs share the master gain and effects. While you check inputs or record, open a live effect editor from <strong>Recording</strong>. It changes the effect you hear. The project keeps those changes when you stop.</p>
+<p>For interfaces at different rates, AUdit picks a common rate and corrects drift on secondary clocks. When you stop, it asks for the old rates back. A device in use by another app keeps its current rate.</p>
+</main>
+</body>
+</html>

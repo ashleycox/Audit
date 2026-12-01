@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Expression Evaluator</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#generate-audio">Generate audio</a></nav>
+<main>
+<h1 id="expression-evaluator">Expression Evaluator</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#formula-reference">Formula reference</a></li>
+  </ul>
+</nav>
+<p>Open <strong>Tools → Expression Evaluator</strong> to generate audio or change a selection with a formula. AUdit runs the formula for each sample. To make a new sound, choose <strong>Destination → New Sound</strong>. Set <strong>Duration (seconds)</strong> up to 24 hours, <strong>Sample rate (Hz)</strong> from 1 to 384,000 and <strong>Channels</strong> from 1 to 32. To change a passage, mark it in an open waveform, choose that waveform as the destination and check its edit channels.</p>
+<ol>
+<li>
+<p>Enter a <strong>Formula</strong> or choose <strong>Load Preset → Sine Tone</strong>, <strong>White Noise</strong> or <strong>Half Volume</strong>. <strong>x</strong> (Constant x), <strong>y</strong> (Constant y) and <strong>Frequency f</strong> start at 0, 0.25 and 440. To make a one-second 440 Hz sine at quarter amplitude, choose New Sound and set its length, rate and channel count. Use <code>y*sin(2*pi*f*t)</code>.</p>
+<figure><a href="../images/expression.png" class="screenshot-link" aria-label="View full size. Expression Evaluator set to New Sound with the sine formula and its amplitude and frequency constants."><img src="../images/expression.png" alt="Expression Evaluator set to New Sound with the sine formula and its amplitude and frequency constants." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>To read a span in another open document, mark that source audio. Use <strong>Insert Source</strong> to add a numbered expression such as <code>wave2(n)</code>. It reads from the start of that document’s marked range. If you need more channels than the source has, AUdit uses its last channel for each extra channel.</p>
+</li>
+<li>
+<p>Choose <strong>Preview</strong> to hear up to the first five seconds. Choose <strong>Stop Preview</strong> to stop. <strong>Create Sound</strong> opens the new sound. <strong>Apply to Selection</strong> replaces the marked sound in the destination. You can undo that edit. If AUdit finds a formula error or a nonfinite sample, read the error and fix the formula.</p>
+</li>
+<li>
+<p>To keep the formula, enter a <strong>Preset name</strong> and choose <strong>Save Preset</strong>. Use <strong>Delete Preset</strong> to remove a formula with that name. You can change x, y and f when you use the formula again.</p>
+</li>
+</ol>
+<h2 id="formula-reference">Formula reference</h2>
+<ul>
+<li><strong>n</strong> is the frame in the marked destination, starting at 0. <strong>N</strong> is the length in frames. <strong>t</strong> is the time in the document, in seconds. <strong>T</strong> is the time per frame, and <strong>sr</strong> is the sample rate. <strong>ch</strong> is the channel, starting at 1. <strong>pi</strong> is π. Use the case shown. For example, <code>n</code> and <code>N</code> have different meanings.</li>
+<li><strong>wave(index)</strong> reads the destination at the nearest frame. At a frame the formula has already processed, it reads the result of the formula. <strong>wave2(index)</strong> and other numbered sources read the marked audio in their source. An index outside the range returns zero. To feed earlier samples back in and create echoes 0.1 seconds apart, try <code>wave(n)+0.25*wave(n-0.1*sr)</code> on a passage with room for the echoes to fade.</li>
+<li>Use <strong>+</strong>, <strong>−</strong> (type a hyphen), <strong>*</strong>, <strong>/</strong>, <strong>%</strong> and <strong>^</strong> to add, subtract, multiply, divide, take a remainder or raise to a power. <strong>&lt;</strong> and <strong>&gt;</strong> compare values and give zero or one. Use parentheses to group terms. Use radians with <strong>sin</strong>, <strong>cos</strong>, <strong>tan</strong>, <strong>asin</strong>, <strong>acos</strong>, <strong>atan</strong>, <strong>sinh</strong>, <strong>cosh</strong> and <strong>tanh</strong>.</li>
+<li><strong>abs</strong> gives the absolute value. <strong>sqrt</strong> gives the square root. <strong>exp</strong> gives the natural exponential. <strong>log</strong> gives log base ten and <strong>ln</strong> gives the natural log. <strong>sgn</strong> gives the sign. <strong>int</strong> rounds towards zero.</li>
+<li><strong>step(v)</strong> gives 0 for a negative v and 1 in other cases. <strong>limit(v)</strong> keeps v between −1 and +1. <strong>rand(v)</strong> picks a random number from 0 up to but excluding 1 and multiplies it by v. <strong>db(v)</strong> changes an amplitude magnitude to decibels. <strong>idb(v)</strong> changes dB back to a multiplier. For example, <code>wave(n)*idb(-3)</code> turns the samples down by 3 dB.</li>
+</ul>
+</main>
+</body>
+</html>

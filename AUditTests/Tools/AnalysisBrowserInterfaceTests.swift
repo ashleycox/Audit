@@ -1,0 +1,248 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import AUdit
+
+@MainActor struct AnalysisBrowserInterfaceTests {
+    @MainActor private final class Browser {
+        let document = SoundDocument()
+        let editor: EditorSession
+        let model: AnalysisWorkspace
+        let preview = SilentPlayback()
+        let defaults: UserDefaults
+        let domain = UUID().uuidString
+        let window: NSWindow
+
+        init() throws {
+            defaults = try #require(UserDefaults(suiteName: domain))
+            let clip = try AudioClip(samples: [[Float](repeating: 0.2, count: 8000)], sampleRate: 8000)
+            editor = EditorSession(clip: clip, displayName: "Interview",
+                                   speech: .init(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                   defaults: defaults, audio: SilentPlayback())
+            document.waveform = editor
+            model = AnalysisWorkspace(document: document, defaults: defaults, transport: preview)
+            window = NSWindow(contentViewController: ShortcutSurface.hosting(AnalysisBrowser(model: model).defaultAppStorage(defaults)))
+            window.isReleasedWhenClosed = false
+            window.setContentSize(.init(width: 580, height: 460))
+        }
+
+        func close() {
+            model.cancel()
+            model.stopPreview()
+            window.close()
+            document.close()
+            defaults.removePersistentDomain(forName: domain)
+        }
+
+        func action(_ identifier: String, _ verb: String = "Activate") throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let actions = InterfaceShortcuts().controls(in: window)
+            return try #require(actions.first {
+                ShortcutTarget(id: $0.target.id)?.title.hasSuffix(" › " + identifier + " — " + verb) == true
+            }, "Missing \(identifier) (\(verb)).")
+        }
+
+        func snapshot(_ name: String, revealCaptionBounds: Bool = false) throws {
+            guard let folder = ProcessInfo.processInfo.environment["AUDIT_ANALYSIS_PREVIEWS"] else { return }
+            for (width, height) in [(580, 460), (1200, 860)] {
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    window.appearance = NSAppearance(named: appearance)
+                    window.setContentSize(.init(width: width, height: height))
+                    let view = try #require(window.contentView)
+                    view.layoutSubtreeIfNeeded()
+                    if revealCaptionBounds { scrollCaptionControlsIntoView(in: view) }
+                    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let drawingAppearance = window.effectiveAppearance
+                    let image = NSImage(size: view.bounds.size, flipped: false) { rect in
+                        drawingAppearance.performAsCurrentDrawingAppearance {
+                            NSColor.windowBackgroundColor.setFill()
+                            rect.fill()
+                            bitmap.draw(in: rect)
+                        }
+                        return true
+                    }
+                    let data = try #require(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
+                    try data.write(to: URL(filePath: folder).appending(path: "\(name)-\(width)-\(appearance.rawValue).png"))
+                }
+            }
+        }
+
+        private func scrollCaptionControlsIntoView(in root: NSView) {
+            var views = [root]
+            while let view = views.popLast() {
+                if let scroll = view as? NSScrollView, let document = scroll.documentView,
+                   document.bounds.height > scroll.documentVisibleRect.height {
+                    let end = document.isFlipped ? document.bounds.maxY - 1 : document.bounds.minY
+                    document.scrollToVisible(.init(x: document.bounds.midX, y: end, width: 1, height: 1))
+                    root.layoutSubtreeIfNeeded()
+                    return
+                }
+                views.append(contentsOf: view.subviews.reversed())
+            }
+        }
+    }
+
+    @Test func typingASemanticTopicPreservesTheLiteralFilterAndSelectedFinding() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let row = AudioLandmark(kind: .transcript, range: 20..<2000, text: "The train is running late.")
+        browser.defaults.set(1, forKey: "analysis.topicSimilarity")
+        let other = AudioLandmark(kind: .transcript, range: 2300..<4000, text: "The train leaves at six.")
+        browser.model.editCaptions([row, other])
+        browser.model.query = "train"
+        _ = try browser.action("analysis.method")
+        browser.model.method = .topic
+        let original = browser.model.selectedID
+        // Focus the topic field through its assignable action and type through AppKit. This distinguishes the
+        // topic entry from the literal results filter and verifies that the selected finding survives.
+        try #require(try browser.action("analysis.topic", "Focus").perform())
+        let field = try #require(browser.window.firstResponder as? NSTextView)
+        field.insertText("running late", replacementRange: field.selectedRange())
+        await Task.yield()
+        #expect(browser.model.query == "train")
+        #expect(browser.model.selectedID == original)
+        #expect(browser.model.visible.contains { $0.id == row.id })
+        try browser.snapshot("topic")
+        try #require(try browser.action("analysis.run").perform())
+        await browser.model.waitForOperation()
+        #expect(browser.model.visible.map(\.kind) == [.topic])
+        #expect(browser.model.selected?.range == row.range)
+    }
+
+    @Test func clearingEmptyResultsRestoresActionsForTheSelectedFinding() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let row = AudioLandmark(kind: .transcript, range: 200..<1800, text: "Welcome")
+        browser.model.editCaptions([row])
+        browser.model.kind = .sound
+        browser.model.query = "train"
+        #expect(try !browser.action("analysis.selectRange").perform())
+        try browser.snapshot("filtered")
+        try #require(try browser.action("analysis.clearFilters").perform())
+        await Task.yield()
+        #expect(browser.model.query.isEmpty && browser.model.kind == nil)
+        _ = try browser.action("analysis.brackets")
+        _ = try browser.action("analysis.cues")
+        try #require(try browser.action("analysis.selectRange").perform())
+        #expect(browser.editor.selection == row.range)
+        try #require(try browser.action("analysis.addCue").perform())
+        #expect(browser.editor.clip.cuePoints == [.init(frame: 200, name: row.text)])
+    }
+
+    @Test func aContextualTrackChangePreservesTheRequestedChannelInAnOpenBrowser() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let session = TimelineSession(speech: browser.editor.speech, defaults: browser.defaults)
+        let first = TimelineTrack(name: "Presenter", retainedEnd: 8000, format: .stereo)
+        let second = TimelineTrack(name: "Guest microphone in the recording booth", retainedEnd: 8000, format: .stereo)
+        session.load(.init(sampleRate: 8000, tracks: [first, second], assets: [:]))
+        browser.document.timelineSession = session
+        browser.model.track = first.id
+        browser.model.synchronize()
+        _ = try browser.action("analysis.source")
+        session.selectTrack(second.id)
+        session.passageChannel = .right
+        AnalysisEditorTarget(browser.model.source).configure(browser.model)
+        await Task.yield()
+        _ = try browser.action("analysis.channel")
+        #expect(browser.model.track == second.id && browser.model.channel == 1)
+        try browser.snapshot("project-source")
+    }
+
+    @Test func measuringFromAnEmptyMeasurementsTabHonoursItsRangeControl() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        // Open Measurements before collecting any results, with a collapsed selection and Marked Only
+        // enabled. The visible control must become available when the restriction is cleared.
+        browser.model.tab = .measurements
+        browser.editor.select(0..<0)
+        browser.model.markedOnly = true
+        #expect(try !browser.action("analysis.measureQuality").perform())
+        try #require(try browser.action("analysis.markedOnly").perform())
+        await Task.yield()
+        try #require(try browser.action("analysis.measureQuality").perform())
+        await browser.model.waitForOperation()
+        #expect(browser.model.tab == .measurements && browser.model.results.quality != nil)
+    }
+
+    @Test func captionsAcquireAnEditableSelectionWhenRowsArriveOrAreReplaced() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        browser.model.editCaptions([.init(kind: .roomTone, range: 10..<600, text: "Room tone")])
+        browser.model.tab = .captions
+        _ = try browser.action("analysis.captionTranscribe")
+        _ = try browser.action("analysis.captionRecogniseSounds")
+        try browser.snapshot("empty-captions")
+        let first = AudioLandmark(kind: .transcript, range: 40..<250, text: "First")
+        let next = AudioLandmark(kind: .transcript, range: 300..<680, text: "Next")
+        for row in [first, next] {
+            browser.model.editCaptions([row])
+            await Task.yield()
+            try #require(try browser.action("caption.original", "Focus").perform())
+            let field = try #require(browser.window.firstResponder as? NSTextView)
+            #expect(field.string == row.text)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func captionBoundsFollowItsTrackThroughEditingAuditionAndArchive(trackScope: Bool) async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let asset = UUID()
+        let short = TimelineTrack(name: "Guest microphone", regions: [.init(asset: asset, name: "Guest", start: 0, source: 0..<4000)])
+        let long = TimelineTrack(name: "Presenter microphone", regions: [.init(asset: asset, name: "Presenter", start: 0, source: 0..<8000)])
+        let session = TimelineSession(speech: browser.editor.speech, defaults: browser.defaults)
+        session.load(.init(sampleRate: 8000, tracks: [short, long], assets: [asset: browser.editor.clip]))
+        browser.document.timelineSession = session
+        browser.defaults.set(0.0, forKey: "analysis.leadIn")
+        browser.defaults.set(0.0, forKey: "analysis.leadOut")
+        browser.model.track = trackScope ? short.id : nil
+        browser.model.synchronize()
+        let row = AudioLandmark(kind: .transcript, range: 1000..<2000, text: "Welcome to the studio.",
+                                sourceLabel: short.name, sourceTrack: trackScope ? nil : short.id)
+        let later = AudioLandmark(kind: .transcript, range: 5000..<7800, text: "Let's take a break.",
+                                  sourceLabel: long.name, sourceTrack: long.id)
+        browser.model.editCaptions(trackScope ? [row] : [row, later])
+        browser.model.tab = .captions
+        await Task.yield()
+
+        func setEnd(_ frame: Int) async throws {
+            try #require(try browser.action("caption.endFrame", "Focus").perform())
+            let field = try #require(browser.window.firstResponder as? NSTextView)
+            field.insertText(String(frame), replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+            await Task.yield()
+        }
+        let scope = trackScope ? "track" : "mix"
+        try await setEnd(4001)
+        #expect(try !browser.action("caption.setBounds").perform())
+        #expect(browser.model.results.captions.first?.range == row.range)
+        try browser.snapshot("caption-bounds-\(scope)-invalid", revealCaptionBounds: true)
+
+        try await setEnd(4000)
+        try browser.snapshot("caption-bounds-\(scope)-valid", revealCaptionBounds: true)
+        try #require(try browser.action("caption.setBounds").perform())
+        #expect(browser.model.results.captions.first?.range == 1000..<4000)
+        if !trackScope { #expect(browser.model.results.captions.last == later) }
+        await Task.yield()
+        try #require(try browser.action("caption.audition").perform())
+        await browser.model.waitForOperation()
+        #expect(browser.preview.isRunning)
+        #expect(browser.preview.clip.frameCount == 4000)
+        #expect(browser.preview.start..<browser.preview.finish == 1000..<4000)
+        browser.model.stopPreview()
+
+        let archive = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: archive) }
+        browser.model.archive(to: archive, saving: true)
+        await browser.model.waitForOperation()
+        try #require(browser.model.operationError == nil)
+        let reopened = AnalysisWorkspace(document: browser.document, defaults: browser.defaults, transport: SilentPlayback())
+        reopened.track = browser.model.track
+        reopened.synchronize()
+        reopened.archive(to: archive, saving: false)
+        await reopened.waitForOperation()
+        #expect(reopened.results.captions == browser.model.results.captions)
+        #expect(reopened.operationError == nil)
+    }
+}

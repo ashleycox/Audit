@@ -1,0 +1,17 @@
+// Use ad hoc signing for source builds until a developer selects their own team.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+
+// Library validation requires a development team to load the embedded libraries. Keep the
+// hardened runtime on for team-signed builds, and let ad hoc source builds exercise the codecs.
+AUDIT_RUNTIME_TEAM = $(DEVELOPMENT_TEAM:default=AdHoc)
+AUDIT_APP_HARDENED_RUNTIME_AdHoc = NO
+AUDIT_APP_HARDENED_RUNTIME = $(AUDIT_APP_HARDENED_RUNTIME_$(AUDIT_RUNTIME_TEAM):default=YES)
+
+// Developer ID builds check AUdit's signed GitHub feed. A source build can opt in and
+// substitute another feed with its corresponding public key in the ignored local file.
+AUDIT_UPDATE_FEED_URL = https:/$()/github.com/ashleycox/Audit/releases/latest/download/appcast.xml
+AUDIT_UPDATE_PUBLIC_KEY = ZV36B2QbzRC1ooK68lbsGVlcNLCntZ+FgKRDlrxVUew=
+AUDIT_ENABLE_DEV_UPDATES = NO
+
+#include? "Signing.local.xcconfig"

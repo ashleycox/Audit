@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Audio devices, recording defaults and recovery</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#record-audio">Record audio</a></nav>
+<main>
+<h1 id="audio-devices-recording-defaults-and-recovery">Audio devices, recording defaults and recovery</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#set-listening-destinations-and-input-timing">Set listening destinations and input timing</a></li>
+    <li><a href="#find-a-take-or-direct-storage-to-another-drive">Find a take or direct storage to another drive</a></li>
+    <li><a href="#restore-a-take-to-an-editable-timeline">Restore a take to an editable timeline</a></li>
+  </ul>
+</nav>
+<h2 id="set-listening-destinations-and-input-timing">Set listening destinations and input timing</h2>
+<p>In <strong>Settings → Audio Devices &amp; Monitoring</strong>, choose where to listen to <strong>Playback</strong> and <strong>Input monitoring</strong>. Pick a device and left and right channels for each, or follow the Mac’s output. Click <strong>Test Left</strong> and <strong>Test Right</strong> to check that you hear each side. The readout shows the device’s rate, buffer size and output delay when it reports them. Changing the hardware buffer affects other apps that use that device.</p>
+<figure><a href="../images/settings-devices.png" class="screenshot-link" aria-label="View full size. Audio Devices &amp; Monitoring with separate Playback and Input monitoring device and channel selectors highlighted."><img src="../images/settings-devices.png" alt="Audio Devices &amp; Monitoring with separate Playback and Input monitoring device and channel selectors highlighted." loading="lazy" decoding="async" /></a></figure>
+<p>Choose whether AUdit can fall back to Mac output if a device goes away. Playback pauses if it loses output. A take can still record dry input if the monitoring output goes away. The fallback takes effect the next time playback or monitoring starts.</p>
+<p>In <strong>Recording</strong>, pick the usual inputs and channels for recording and dictation. New tracks can start with the default input and hardware monitoring on. Existing tracks keep their routes.</p>
+<p>Set count-in beats and tempo for clicks before a take, or pre-roll to hear the audio leading up to it. Both start off. AUdit prepares permissions, devices and monitoring before the cue. The cue ends and capture starts on the same clock. Stop during the lead-in to cancel the take.</p>
+<p>To move a late input earlier, enter a positive timing correction in frames for that device and rate. Press Return to store the value. AUdit keeps the raw take with all its channels in the recording folder.</p>
+<h2 id="find-a-take-or-direct-storage-to-another-drive">Find a take or direct storage to another drive</h2>
+<p>Set a take-name prefix and recording folder. AUdit saves each take with a date and unique name under <strong>Recorded Takes</strong>. In <strong>Storage &amp; Recovery</strong>, set how much free space a take needs. You can also set how often macOS writes a recovery copy of the document.</p>
+<p>Open <strong>Review Recoverable Takes</strong> to see dates, lengths and disk use. Pick a take to play it or show its raw audio in Finder. You can archive a finished take and its routes. Keep all backups or set how long to keep them. On launch or review, AUdit checks archive files against the originals before moving an old backup to the Trash. A take stays in recovery until it has a verified archive.</p>
+<p>Small edits stay in memory. When AUdit needs more room, it writes to the Mac’s temporary folder. To use another drive, open <strong>Settings → Storage &amp; Recovery → Scratch folder</strong>, click <strong>Choose…</strong> and pick a folder. If you disconnect the drive, new work uses the Mac’s temporary folder until you reconnect it. Click <strong>Reset</strong> to restore the default.</p>
+<p>Opening a large PCM file can require a working copy at the same sample width when the file and scratch folder are on different drives. Use <strong>Recording folder</strong> to choose where AUdit keeps recoverable takes.</p>
+<h2 id="restore-a-take-to-an-editable-timeline">Restore a take to an editable timeline</h2>
+<ol>
+<li>Select a take and choose <strong>Restore to Project…</strong>. You can use audio from a take that stopped early if AUdit can read it. Choose a new or open project.</li>
+<li>Hear each input. Pick its track, <strong>New track</strong> or <strong>Skip input</strong>. AUdit finds tracks even if you renamed them.</li>
+<li>Click <strong>Restore</strong>. AUdit puts the inputs in time and applies their offsets. It converts the audio and frame counts to the project rate. When there is no measured start, it uses the saved frame. <strong>Undo</strong> removes the whole restore. The raw take stays in its folder.</li>
+</ol>
+</main>
+</body>
+</html>

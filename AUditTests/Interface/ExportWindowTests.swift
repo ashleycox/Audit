@@ -1,0 +1,333 @@
+import AppKit
+import Observation
+import SwiftUI
+import Testing
+@testable import AUdit
+
+@MainActor struct ExportWindowTests {
+    @Test(.timeLimit(.minutes(1)))
+    func deliveryShortcutRunsVerificationAuditionsTheOutputAndReturnsToItsSourceFrame() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let range = 2_000..<6_000
+        // Place one detectable peak inside the marked range, away from frame zero. Output verification then
+        // has to map the audition position back through the source range offset.
+        let signal = (0..<8_000).map { Float($0 == 4_000 ? 0.8 : 0) }
+        let audio = try AudioClip(samples: [signal], sampleRate: 48_000)
+        let document = SoundDocument()
+        let editor = EditorSession(clip: audio, displayName: "Voice",
+                                   speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                   defaults: defaults, audio: SilentPlayback())
+        document.waveform = editor
+        let player = SilentPlayback()
+        let preview = ExportPreviewPlayback(player: player)
+        let options = MultipleExportOptions(source: .waveform(audio, range, [0]), name: "Voice", initial: .marked,
+                                            folder: folder, defaults: defaults, previewPlayback: preview,
+                                            sourceNavigation: DeliverySourceNavigation(document: document))
+        options.saveDeliverySpecification(.init(maximumTruePeak: -10), for: .wave)
+        defer { options.close() }
+        var dismissed = false
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options) { dismissed = true }))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 660, height: 600))
+        let contents = try #require(window.contentView)
+        let controls = InterfaceShortcuts()
+        func action(_ label: String, verb: String = "Activate") throws -> InterfaceShortcuts.Action {
+            contents.layoutSubtreeIfNeeded()
+            let actions = controls.controls(in: window)
+            let delivery = actions.map(\.target.title).filter { $0.localizedCaseInsensitiveContains("Delivery") || $0.localizedCaseInsensitiveContains("peak") }
+            return try #require(actions.first { $0.target.title.hasSuffix(label + " — " + verb) },
+                                "Missing \(label) — \(verb). Delivery controls: \(delivery)")
+        }
+        let toggle = try action("Verify Exported Files")
+        #expect(DeliveryVerificationShortcuts.targets.contains(toggle.target))
+        #expect(toggle.perform())
+        #expect(options.verifyExportedFiles)
+        #expect(try action("Delivery Specification…").perform())
+        try capture(window, name: "delivery-specification-compact", size: .init(width: 520, height: 400), appearance: .darkAqua)
+        try capture(window, name: "delivery-specification-standard", size: .init(width: 660, height: 600), appearance: .aqua)
+        let peak = try action("Maximum true peak (dBTP)", verb: "Focus")
+        #expect(DeliveryVerificationShortcuts.targets.contains(peak.target))
+        #expect(try action("Save Specification").perform())
+        await options.waitForReview()
+        #expect(try action("Export").perform())
+        await options.job.operation?.value
+        let report = try #require(options.verificationResults.first)
+        #expect(report.sourceFrame == 4_000 && report.flaggedFrame == 2_000)
+        try capture(window, name: "delivery-results-compact", size: .init(width: 520, height: 400), appearance: .darkAqua)
+        try capture(window, name: "delivery-results-standard", size: .init(width: 660, height: 600), appearance: .aqua)
+        try capture(window, name: "delivery-results-large", size: .init(width: 1024, height: 720), appearance: .darkAqua)
+        let play = try action("Play Flagged Passage")
+        let stop = try action("Stop Flagged Passage")
+        #expect(DeliveryVerificationShortcuts.targets.contains(play.target))
+        #expect(!stop.perform())
+        let store = ShortcutStore(defaults: defaults)
+        let chord = ShortcutChord("f16", .option)
+        try store.assign(chord, to: play.target)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: chord.modifierFlags,
+            timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: chord.menuKey,
+            charactersIgnoringModifiers: chord.menuKey, isARepeat: false, keyCode: 106))
+        await withCheckedContinuation { completion in
+            player.didStart = { completion.resume() }
+            if !controls.handle(key, store: store, keyWindow: window) {
+                player.didStart = nil
+                completion.resume()
+            }
+        }
+        #expect(player.isRunning && player.clip.frameCount == range.count)
+        #expect(try action("Stop Flagged Passage").perform())
+        #expect(!player.isRunning)
+        #expect(try action("Go to Source Passage").perform())
+        #expect(editor.position == 4_000 && dismissed)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func codecPreviewShortcutSwitchesAtTheSameFrameWithoutAnOutputDirectory() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let signal = (0..<12_000).map { Float(sin(Double($0) * 0.1) * 0.3) }
+        let audio = try AudioClip(samples: [signal], sampleRate: 48_000)
+        let player = SilentPlayback()
+        let audition = ExportPreviewPlayback(player: player)
+        let options = MultipleExportOptions(source: .waveform(audio, 0..<0, [0]), name: "Interview", initial: .sound,
+                                            folder: nil, defaults: defaults, previewPlayback: audition)
+        defer { options.close() }
+        options.highlighted = .aac
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options, dismiss: {})))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 660, height: 600))
+        let contents = try #require(window.contentView)
+        let controls = InterfaceShortcuts()
+        func action(_ label: String) throws -> InterfaceShortcuts.Action {
+            contents.layoutSubtreeIfNeeded()
+            return try #require(controls.controls(in: window).first { $0.target.title.hasSuffix(label + " — Activate") })
+        }
+        func start(_ activate: () -> Bool) async throws {
+            try #require(activate())
+            await withCheckedContinuation { completion in
+                if audition.preparing {
+                    withObservationTracking { _ = audition.preparing } onChange: { completion.resume() }
+                } else {
+                    completion.resume()
+                }
+            }
+        }
+        let original = try action("Play Original")
+        try await start(original.perform)
+        try #require(player.isRunning && player.start == 0 && audition.mode == .original)
+        player.elapsedFrames = 650
+        let encoded = try action("Play Encoded")
+        let store = ShortcutStore(defaults: defaults)
+        let chord = ShortcutChord("f16", .option)
+        try store.assign(chord, to: encoded.target)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: chord.modifierFlags,
+            timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: chord.menuKey,
+            charactersIgnoringModifiers: chord.menuKey, isARepeat: false, keyCode: 106))
+        try await start { controls.handle(key, store: store, keyWindow: window) }
+        try #require(player.isRunning && audition.mode == .encoded)
+        #expect(player.start == 650)
+        #expect(options.job.operation == nil && options.folder == nil && options.selected == [.wave])
+        try capture(window, name: "aac-codec-preview-compact", size: .init(width: 520, height: 400), appearance: .darkAqua)
+        try capture(window, name: "aac-codec-preview-standard", size: .init(width: 660, height: 600), appearance: .aqua)
+        try capture(window, name: "aac-codec-preview-large", size: .init(width: 1200, height: 800), appearance: .darkAqua)
+        #expect(try action("Stop Preview").perform())
+        #expect(!player.isRunning && audition.mode == nil)
+    }
+
+    @Test func editingAnUncheckedFormatLeavesTheCheckedOutputsAlone() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let audio = try AudioClip(samples: [[0.25]], sampleRate: 48_000)
+        let options = MultipleExportOptions(source: .waveform(audio, 0..<1, [0]), name: "Interview", initial: .sound, folder: nil, defaults: defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options, dismiss: {})))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 660, height: 600))
+        let view = try #require(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        let controls = InterfaceShortcuts()
+        let edit = try #require(controls.controls(in: window).first { $0.target.title.contains("Edit MP3 settings") && $0.target.title.hasSuffix("Activate") })
+        #expect(edit.perform())
+        #expect(options.highlighted == .mp3 && options.selected == [.wave])
+        view.layoutSubtreeIfNeeded()
+        let include = try #require(controls.controls(in: window).first { $0.target.title.contains("Export AIFF") && $0.target.title.hasSuffix("Activate") })
+        #expect(include.perform())
+        #expect(options.selected == [.wave, .aiff])
+        #expect(options.highlighted == .mp3)
+        #expect(try options.plan.get().files.map(\.settings.encoding) == [.wave, .aiff])
+        let destination = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        options.folder = destination
+        await options.waitForReview()
+        view.layoutSubtreeIfNeeded()
+        let export = try #require(controls.controls(in: window).first { $0.target.title.hasSuffix("Export — Activate") })
+        #expect(export.perform())
+        await options.job.operation?.value
+        #expect(options.job.outputs.compactMap(\.file).map(\.lastPathComponent) == ["Interview.wav", "Interview.aiff"])
+        options.job.outputs = []
+        try capture(window, name: "compact", size: .init(width: 520, height: 400), appearance: .darkAqua)
+        try capture(window, name: "standard", size: .init(width: 660, height: 600), appearance: .aqua)
+        try capture(window, name: "large", size: .init(width: 1024, height: 720), appearance: .darkAqua)
+    }
+
+    @Test func outputReviewReadsTheDestinationAndNavigatesPastTheFourthRow() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let destination = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        var audio = try AudioClip(samples: [[Float](repeating: 0.25, count: 8)], sampleRate: 48_000)
+        audio.cuePoints = (1..<7).map { .init(frame: $0, name: "Verse \($0)") }
+        var spoken = ""
+        let options = MultipleExportOptions(source: .waveform(audio, 1..<6, [0]), name: "Interview", initial: .sound,
+                                            folder: destination, defaults: defaults, announce: { spoken = $0 })
+        options.interval = .init(time: .cues, eachInterval: true)
+        options.pattern = "{cue_number}-{cue_name}"
+        try Data([9]).write(to: destination.appending(path: "1-Beginning.wav"))
+        options.collision = .stop
+        await options.waitForReview()
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options, dismiss: {})))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 660, height: 600))
+        let view = try #require(window.contentView)
+        func action(_ name: String) throws -> InterfaceShortcuts.Action {
+            view.layoutSubtreeIfNeeded()
+            return try #require(InterfaceShortcuts().controls(in: window).first { $0.target.title.hasSuffix(name + " — Activate") }, "Missing \(name)")
+        }
+        #expect(try !action("Export").perform())
+        #expect(try action("Review Outputs").perform())
+        #expect(try action("Read Export Summary").perform())
+        #expect(spoken.contains(destination.path(percentEncoded: false)) && spoken.contains("1 conflict") && spoken.contains("WAV"))
+        func table(in view: NSView) -> NSTableView? {
+            if let list = view as? NSTableView { return list }
+            return view.subviews.lazy.compactMap(table(in:)).first
+        }
+        let list = try #require(table(in: view))
+        #expect(list.numberOfRows == 7)
+        list.selectRowIndexes(.init(integer: 3), byExtendingSelection: false)
+        let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: window.windowNumber, context: nil, characters: "\u{F701}",
+                                                 charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125))
+        list.keyDown(with: down)
+        #expect(list.selectedRow == 4)
+        try capture(window, name: "review-compact", size: .init(width: 520, height: 400), appearance: .darkAqua)
+        try capture(window, name: "review-standard", size: .init(width: 660, height: 600), appearance: .aqua)
+        try capture(window, name: "review-large", size: .init(width: 1200, height: 800), appearance: .darkAqua)
+        #expect(try action("Edit Options").perform())
+        options.collision = .skip
+        await options.waitForReview()
+        #expect(try action("Export").perform())
+        await options.job.operation?.value
+        #expect(options.job.outputs.count == 7 && options.job.outputs.compactMap(\.file).count == 6)
+        #expect(try Data(contentsOf: destination.appending(path: "1-Beginning.wav")) == Data([9]))
+    }
+
+    @Test func theStemWindowCanPadShortTracksToTheProjectEnd() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let asset = UUID()
+        var clip = try AudioClip(samples: [[0.25, 0.5]], sampleRate: 48_000)
+        clip.cuePoints = [.init(frame: 1, name: "Verse")]
+        let track = TimelineTrack(name: "Voice", regions: [.init(asset: asset, name: "Take", start: 0, source: 0..<2)], format: .mono)
+        // The project's retained length exceeds the actual voice clip by three frames. This makes the
+        // optional stem padding observable in the written file.
+        let project = TimelineProject(tracks: [track, .init(name: "Bed", retainedEnd: 5)], assets: [asset: clip])
+        let options = MultipleExportOptions(source: .timeline(project, [track.id], selection: 1..<3), name: "Session",
+                                            initial: .stems, folder: folder, defaults: defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options, dismiss: {})))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 660, height: 600))
+        let view = try #require(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        let pad = try #require(InterfaceShortcuts().controls(in: window).first { $0.target.title.hasSuffix("End all files at the project end frame — Activate") })
+        #expect(pad.perform())
+        await options.waitForReview()
+        #expect(options.interval.padStems)
+        #expect(options.reviewMessage.contains("common end at frame 5"))
+        try capture(window, name: "project-stems", size: .init(width: 660, height: 600), appearance: .aqua)
+        view.layoutSubtreeIfNeeded()
+        let export = try #require(InterfaceShortcuts().controls(in: window).first { $0.target.title.hasSuffix("Export — Activate") })
+        #expect(export.perform())
+        await options.job.operation?.value
+        let url = try #require(options.job.outputs.first?.file)
+        #expect(try AudioFiles.read(url).samples(channel: 0, in: 0..<5) == [0.25, 0.5, 0, 0, 0])
+        options.interval.time = .cues
+        try capture(window, name: "project-cues", size: .init(width: 520, height: 400), appearance: .darkAqua)
+    }
+
+    @Test func aMissingSavedFolderDoesNotRedirectTheExportToTheDocumentDirectory() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(Data([1, 2, 3]), forKey: "exportOutputFolder")
+        let audio = try AudioClip(samples: [[0.25]], sampleRate: 48_000)
+        let options = MultipleExportOptions(source: .waveform(audio, 0..<1, [0]), name: "Interview", initial: .sound,
+                                            folder: FileManager.default.temporaryDirectory, defaults: defaults)
+        await options.waitForReview()
+        #expect(options.folder == nil && options.review == nil && options.savedFolderUnavailable)
+        #expect(options.reviewMessage.contains("Choose a folder"))
+        options.start()
+        #expect(options.job.operation == nil)
+    }
+
+    @Test func switchingBetweenChannelsClearsThePreviousManualRoutesForEveryFormat() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let audio = try AudioClip(samples: [[0.1], [0.2], [0.3], [0.4]], sampleRate: 48_000)
+        let options = MultipleExportOptions(source: .waveform(audio, 0..<1, [1, 2, 3]), name: "Test", initial: .sound, folder: nil, defaults: defaults)
+        options.settings[.wave]?.stereoRouting = [.both, .left, .right, .off]
+        options.settings[.flac]?.stereoRouting = [.right, .right, .left, .left]
+        // Changing the export range here also changes the source channel set. Manual maps are indexed by that
+        // set and must be cleared for every format.
+        options.interval.time = .brackets
+        #expect(options.settings.values.allSatisfy { $0.stereoRouting == nil })
+    }
+
+    @Test func batchAndCueToolsExposeTheEncoderEditor() throws {
+        let audio = try AudioClip(samples: [[0.25, 0.5]], sampleRate: 48_000)
+        let views: [(String, NSViewController, NSSize)] = [
+            ("cue", ShortcutSurface.hosting(CueExportView(clip: audio, cues: [1], name: "Takes", job: ToolWork())), .init(width: 420, height: 300)),
+            ("batch", ShortcutSurface.hosting(FileProcessingView(merge: false, disc: false, profile: nil, job: ToolWork())), .init(width: 580, height: 520)),
+            ("compact-batch", ShortcutSurface.hosting(FileProcessingView(merge: false, disc: false, profile: nil, job: ToolWork())), .init(width: 420, height: 340)),
+            ("single-format", ShortcutSurface.hosting(ExportEncodingPicker(settings: .constant(.init(encoding: .flac))).padding()), .init(width: 420, height: 60))
+        ]
+        for (name, host, size) in views {
+            let window = NSWindow(contentViewController: host)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.setContentSize(size)
+            window.contentView?.layoutSubtreeIfNeeded()
+            #expect(InterfaceShortcuts().controls(in: window).contains { $0.target.title.contains("Encoder Settings") && $0.target.title.hasSuffix("Activate") })
+            try capture(window, name: name, size: size, appearance: .aqua)
+        }
+    }
+
+    private func capture(_ window: NSWindow, name: String, size: NSSize, appearance: NSAppearance.Name) throws {
+        guard let folder = ProcessInfo.processInfo.environment["AUDIT_EXPORT_PREVIEWS"] else { return }
+        window.appearance = NSAppearance(named: appearance)
+        window.setContentSize(size)
+        let view = try #require(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try data.write(to: URL(filePath: folder).appending(path: name + ".png"))
+    }
+}

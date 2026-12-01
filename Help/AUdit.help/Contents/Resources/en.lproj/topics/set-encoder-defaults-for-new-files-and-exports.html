@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Set encoder defaults for new files and exports</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#save-export-and-share">Save, export and share</a></nav>
+<main>
+<h1 id="set-encoder-defaults-for-new-files-and-exports">Set encoder defaults for new files and exports</h1>
+<ol>
+<li>
+<p>Open <strong>Settings → Files &amp; Export</strong>. Choose a <strong>File type</strong>.</p>
+</li>
+<li>
+<p>Set the options for that type. For example, choose <strong>MP3</strong>, <strong>Constant bitrate</strong> and <strong>128 kbps</strong>. New MP3 exports start at that rate. Choose <strong>WAV</strong> and <strong>24-bit PCM</strong> to set a WAV default.</p>
+<figure><a href="../images/settings-files.png" class="screenshot-link" aria-label="View full size. Files &amp; Export settings with the default encoder options and WAV file type highlighted."><img src="../images/settings-files.png" alt="Files &amp; Export settings with the default encoder options and WAV file type highlighted." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Choose <strong>Reset One Option</strong> and select a field to set it back to its factory value. The defaults apply to new files and later exports. An open file keeps its own save settings.</p>
+</li>
+</ol>
+<ul>
+<li><strong>WAV and AIFF</strong> support integer PCM at 8, 16, 24 or 32 bits, or 32- or 64-bit floating point.</li>
+<li><strong>FLAC</strong> has an integer bit depth and a compression level from 0 to 8.</li>
+<li><strong>Apple Lossless</strong> has integer depths of 16, 20, 24 and 32 bits.</li>
+<li><strong>MP3</strong> takes a variable quality of 0 (highest) to 9, or a target for constant or average bitrate.</li>
+<li><strong>AAC</strong> has a target bitrate and a quality setting.</li>
+<li><strong>Ogg Vorbis</strong> takes a quality from −1 to 10 or a nominal bitrate.</li>
+<li><strong>Opus</strong> takes a target bitrate and decodes at 48 kHz. With surround audio, Opus uses the source speaker positions. With independent inputs, AUdit keeps the channel order when you open and save the file. For players that need speaker channels, export a stereo copy.</li>
+</ul>
+<p>Where the format allows it, choose <strong>Match sound</strong>, a supported rate or a mono or stereo layout. Turn on <strong>Dither when reducing integer precision</strong> to add triangular dither when reducing the bit depth. Set <strong>Include text tags</strong> and <strong>Include cover artwork</strong> for what you want to keep. WAV, AIFF and FLAC also have <strong>Include markers</strong>.</p>
+<p>For a waveform with two or more inputs, choose <strong>Stereo</strong> for a left and right output. AUdit uses the speaker labels, sends centre dialogue to both sides and drops the low-frequency effects channel. Without labels it places the inputs on alternate sides. When more than one input goes to a side, AUdit scales their sum to leave room.</p>
+<p>For separate mics, turn on <strong>Assign input channels manually</strong>. Set each input to <strong>Left</strong>, <strong>Right</strong>, <strong>Both</strong> or <strong>Off</strong>. Choose <strong>Audition Stereo Downmix</strong> to hear up to eight seconds. The choice applies to the highlighted format. A saved project keeps the layouts of its source files.</p>
+<p>In the Save panel for a new file, <strong>MPEG-4 Audio</strong> can be AAC or Apple Lossless. To choose the codec, set <strong>Settings → Files &amp; Export → New M4A documents</strong>. An open M4A file keeps its own codec on save.</p>
+</main>
+</body>
+</html>

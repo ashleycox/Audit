@@ -1,0 +1,200 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import AUdit
+
+@MainActor struct QuickRecordingTests {
+    private let source = InputChoice(id: .device("Test interface"), name: "Test interface", channels: 4)
+
+    private func preset(name: String = "Interview", channel: Int = 0) -> QuickRecordingPreset {
+        .init(name: name, route: .init(source: source.id, firstChannel: channel, channels: 2), rate: 48_000)
+    }
+
+    @Test func presetCreationEditingAndDeletionPersistWithStableIDs() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var library = QuickRecordingPresets(in: defaults)
+        let first = preset(name: "  Interview  ", channel: 2)
+        let second = preset(name: "Studio")
+        try library.save(first, editing: false, in: defaults)
+        try library.save(second, editing: false, in: defaults)
+        #expect(QuickRecordingPresets(in: defaults).defaultPreset?.name == "Interview")
+        #expect(throws: TimelineFailure.self) { try library.save(preset(name: "studio"), editing: false, in: defaults) }
+
+        // Edit the persisted default preset to check that renaming it and changing its route and
+        // rate preserve its ID and selection.
+        var changed = try #require(library.defaultPreset)
+        changed.name = "Field recorder"
+        changed.route.firstChannel = 1
+        changed.rate = 44_100
+        try library.save(changed, editing: true, in: defaults)
+        #expect(changed.id == first.id)
+        #expect(QuickRecordingPresets(in: defaults).defaultPreset == changed)
+
+        library.select(second.id, in: defaults)
+        library.delete(second.id, in: defaults)
+        #expect(QuickRecordingPresets(in: defaults).defaultPreset == changed)
+        library.delete(first.id, in: defaults)
+        #expect(QuickRecordingPresets(in: defaults).entries.isEmpty)
+        #expect(throws: TimelineFailure.self) { try library.save(changed, editing: true, in: defaults) }
+    }
+
+    @Test func menuTargetsQuickTakeAndFinalizesOnlyOnce() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let capture = QuickCaptureFixture()
+        var opened: AudioClip?
+        let recorder = QuickRecorder(defaults: defaults, input: capture, speech: silentSpeech(defaults)) { clip, _ in opened = clip }
+        let controller = RecordingMenuController(defaults: defaults, recorder: recorder, documents: { [] })
+        let menu = NSMenu()
+        controller.menuNeedsUpdate(menu)
+        #expect(menu.item(withTitle: "Quick Record")?.isEnabled == true)
+        #expect(controller.dockMenu().item(withTitle: "Open Latest Take")?.isEnabled == true)
+
+        let configured = preset(channel: 2)
+        let start = try #require(recorder.start(configured))
+        #expect(await start.value)
+        #expect(await capture.preset == configured)
+        controller.menuNeedsUpdate(menu)
+        #expect(menu.item(withTitle: "Interview") != nil)
+        #expect(menu.item(withTitle: "Test interface, channels 3–4") != nil)
+        #expect(menu.item(withTitle: "Open Recording") != nil)
+        #expect(controller.dockMenu().item(withTitle: "Quick Record")?.isEnabled == false)
+        let pause = try #require(menu.item(withTitle: "Pause Recording"))
+        #expect(NSApp.sendAction(try #require(pause.action), to: pause.target, from: pause))
+        #expect(recorder.phase == .paused)
+        controller.menuNeedsUpdate(menu)
+        let cue = try #require(menu.item(withTitle: "Set Recording Marker"))
+        #expect(NSApp.sendAction(try #require(cue.action), to: cue.target, from: cue))
+
+        let stop = try #require(recorder.stop())
+        let quit = try #require(controller.finishForQuit())
+        #expect(await stop.value)
+        #expect(await quit.value)
+        #expect(await capture.finishes == 1)
+        #expect(await capture.paused)
+        #expect(await capture.cues == 1)
+        #expect(opened?.frameCount == 5)
+        #expect(opened?.cuePoints.map(\.frame) == [2])
+        #expect(recorder.phase == .idle)
+    }
+
+    @Test func quitWaitsForStandaloneCaptureWithoutOpeningAWindow() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let capture = QuickCaptureFixture()
+        let recorder = QuickRecorder(defaults: defaults, input: capture, speech: silentSpeech(defaults)) { _, _ in
+            // Fail if the completion callback opens a document while quitting. A standalone take can be finalized
+            // and recovered without changing the window set.
+            Issue.record("Quit tried to open a new window for an independently recoverable take.")
+        }
+        let start = try #require(recorder.start(preset()))
+        #expect(await start.value)
+        let review = RecordingQuitReview()
+        var continued = false
+        let quit = try #require(review.request(documents: { [] }, standalone: { recorder.stop(openWhenFinished: false) }) { continued = true })
+        #expect(!continued)
+        await quit.value
+        #expect(continued)
+        #expect(await capture.finishes == 1)
+        #expect(recorder.phase == .idle)
+    }
+
+    @Test func openLatestFindsCompletedAudioAfterAnInterruptionAndUsesItsSavedRoute() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let directory = URL.temporaryDirectory.appending(path: domain, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        defaults.set(try WorkingFolders.bookmark(for: directory), forKey: "takesFolder")
+        let root = try WorkingFolders.takes(in: defaults)
+        let arm = ArmedInput(track: UUID(), route: preset(channel: 1).route, name: "Interview")
+        let manifest = RecordingSession.TakeManifest(sampleRate: 48_000, routes: [arm], offsets: [1], startFrame: 0)
+        let raw = try AudioClip(samples: [[0, 0, 0], [0.25, 0.5, 0.25], [-0.5, -0.25, -0.5]], sampleRate: 48_000)
+        for (name, marker) in [("Interrupted", true), ("Still recording", false)] {
+            let folder = root.appending(path: name, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            try TimelinePCM.write(raw, to: folder.appending(path: "Take.caf"))
+            try JSONEncoder().encode(manifest).write(to: folder.appending(path: "Routes.json"))
+            if marker { try Data().write(to: folder.appending(path: "Interrupted")) }
+        }
+        var opened: (AudioClip, String)?
+        let recorder = QuickRecorder(defaults: defaults, speech: silentSpeech(defaults)) { opened = ($0, $1) }
+        await recorder.openLatest()?.value
+        let found = try #require(opened)
+        #expect(found.1 == "Interview")
+        #expect(found.0.channelCount == 2)
+        #expect(found.0.interleaved(0..<3) == [0.25, -0.5, 0.5, -0.25, 0.25, -0.5])
+    }
+
+    @Test func renderPresetEditorAndRecordingControlsOffscreen() async throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let choice = source
+        let draft = preset(channel: 2)
+        let editor = QuickRecordingPresetEditor(preset: draft, defaults: defaults, loadSources: { ([choice], choice.id) })
+        let recorder = QuickRecorder(defaults: defaults, input: QuickCaptureFixture(), speech: silentSpeech(defaults), open: { _, _ in })
+        let start = try #require(recorder.start(draft))
+        try #require(await start.value)
+        let controls = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {})
+        let icon = try #require(RecordingMenuController.applicationIcon)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(editor))
+        let status = NSWindow(contentViewController: ShortcutSurface.hosting(VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(nsImage: RecordingMenuController.statusImage(icon: icon, active: false))
+                Image(nsImage: RecordingMenuController.statusImage(icon: icon, active: true))
+            }.padding(.leading, 20)
+            controls
+        }.padding(.top, 12).background(Color(nsColor: .windowBackgroundColor))))
+        defer { window.close(); status.close() }
+        for window in [window, status] { window.isReleasedWhenClosed = false }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !InterfaceShortcuts().controls(in: window).contains(where: { $0.target.title.contains("First channel") }),
+              ContinuousClock.now < deadline {
+            window.contentView?.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            try captureQualityWindow(window, name: "recording-preset-\(appearance.rawValue)", appearance: appearance)
+            try captureQualityWindow(status, name: "quick-recording-\(appearance.rawValue)", appearance: appearance)
+        }
+        _ = await recorder.stop(openWhenFinished: false)?.value
+    }
+
+    private func silentSpeech(_ defaults: UserDefaults) -> EditorSpeech {
+        EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+    }
+}
+
+private actor QuickCaptureFixture: QuickRecordingCapture {
+    private(set) var preset: QuickRecordingPreset?
+    private(set) var paused = false
+    private(set) var cues = 0
+    private(set) var finishes = 0
+
+    func startQuick(_ preset: QuickRecordingPreset, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String? {
+        self.preset = preset
+        return "Test interface, channels 3–4"
+    }
+
+    func dictationProgress() -> (seconds: Double, peak: Float, failed: Bool) { (1.5, 0.2, false) }
+    func setPaused(_ paused: Bool) { self.paused = paused }
+    func markCaptionCue() { cues += 1 }
+
+    func finishQuick(interrupted: Bool) async throws -> CaptureResult {
+        finishes += 1
+        let audio = try AudioClip(samples: [[0, 0.25, 0.1, 0.2, 0], [0, 0.2, 0.2, 0.1, 0]], sampleRate: 48_000)
+        let marked = RecordingHistory.Entry(kind: .cue, range: 2..<3, text: "User cue", source: "Test interface", channelRange: 0..<2)
+        let history = RecordingHistory(sampleRate: 48_000, entries: cues == 0 ? [] : [marked])
+        return CaptureResult(takes: [.init(track: UUID(), audio: audio, inserts: [])], warning: nil,
+                             recoveryFolder: URL(filePath: "/tmp/Quick Recording Fixture"), origin: nil, masterInserts: [], history: history)
+    }
+
+    func discardActiveResources() {}
+}

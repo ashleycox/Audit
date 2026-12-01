@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Transport and playback ranges</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
+<main>
+<h1 id="transport-and-playback-ranges">Transport and playback ranges</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#move-the-playhead-and-audition-a-passage">Move the playhead and audition a passage</a></li>
+    <li><a href="#keep-a-separate-preview-range">Keep a separate preview range</a></li>
+    <li><a href="#measure-a-cut">Measure a cut</a></li>
+    <li><a href="#set-up-three-playback-buttons">Set up three playback buttons</a></li>
+    <li><a href="#control-the-listening-output">Control the listening output</a></li>
+  </ul>
+</nav>
+<p>Click <strong>Play</strong> to listen from the playhead. <strong>Play or Pause</strong> toggles playback. <strong>Pause</strong> leaves the playhead at the point you hear. Use <strong>Stop</strong> to stop the transport or <strong>Controls → Stop and Return</strong> to go back to where playback began. Use <strong>Rewind</strong> and <strong>Fast Forward</strong> to hear the sound as you move. To hear a mistake again, pause, wind back and play. The brackets stay put.</p>
+<figure><a href="../images/transport-controls.png" class="screenshot-link" aria-label="View full size. The transport row with Rewind, Play, Stop, Fast Forward and Record above the selection controls."><img src="../images/transport-controls.png" alt="The transport row with Rewind, Play, Stop, Fast Forward and Record above the selection controls." loading="lazy" decoding="async" /></a></figure>
+<p><strong>Decrease Playback Speed</strong> and <strong>Increase Playback Speed</strong> divide or multiply waveform play speed by 1.25. The range is 0.125× to 16×. <strong>Normal Playback Speed</strong> brings it back to 1×. Use an effect to change the speed of the file you deliver.</p>
+<p>For half speed in a waveform or project, use <strong>Controls → Slow Playback Forward</strong> or <strong>Slow Playback Backward</strong>. Playback goes on until you pause, stop or reach the edge. To play for as long as you hold a key, hold <strong>K</strong> and press <strong>L</strong> to go forward or <strong>J</strong> to go back. Release either key to pause. With <strong>K</strong> still down, press either direction to go on. Press and release <strong>K</strong> on its own for <strong>Play</strong>.</p>
+<h2 id="move-the-playhead-and-audition-a-passage">Move the playhead and audition a passage</h2>
+<p>Under <strong>Controls → Navigate</strong>, choose <strong>Go to Beginning</strong> or <strong>Go to End</strong> to move to a file edge. Choose <strong>Go to Selection Start</strong> or <strong>Go to Selection Finish</strong> to move to a bracket. <strong>Seek Backward</strong> and <strong>Seek Forward</strong> use your seek step. <strong>Skip Backward</strong> and <strong>Skip Forward</strong> use your skip step. <strong>Seek Backward by Time</strong> and <strong>Seek Forward by Time</strong> jump from a tenth of a second to an hour. <strong>Find Audio…</strong> goes to the next sound on a selected channel that meets <strong>Audio threshold (dBFS)</strong>. The threshold starts at −40 dBFS. Try a lower value if it skips soft speech.</p>
+<p>Under <strong>Controls → Playback Ranges</strong>, <strong>Play Selection</strong> plays from the start bracket to the finish. <strong>Preview Before Start</strong> and <strong>Preview Before Finish</strong> use <strong>Bracket preview (seconds)</strong> to play the lead-in to each edge. <strong>Play from Selection Finish</strong> plays from that bracket. <strong>Play from Pointer</strong> starts under the pointer. <strong>Preview Cut</strong> plays the cut with your current gap setting.</p>
+<p><strong>Play One Second Before Playhead</strong> (<strong>Option+[</strong>) and <strong>Play One Second After Playhead</strong> (<strong>Option+]</strong>) play forward on the chosen side. They play a shorter span near an edge. At the file start you can play after it. At the end you can play before it. <strong>Audition Around Playhead</strong> plays up to one second on each side in one pass. All of these keep the playhead and brackets in place. Use <strong>Stop</strong> to end a preview. Assign keys for <strong>Audition Around Playhead</strong> or <strong>Stop and Return</strong> in <strong>Keyboard Shortcuts…</strong>.</p>
+<h2 id="keep-a-separate-preview-range">Keep a separate preview range</h2>
+<p>In a waveform, click <strong>Draw Preview Range</strong> and drag to mark the part you want to hear. Your edit brackets stay in place. Or open <strong>Set Preview Range…</strong> and type <strong>Preview start</strong> and <strong>Preview finish</strong>, in frames or seconds. The finish is the first frame outside the range. You can also move the playhead and use <strong>Set Preview Start</strong> or <strong>Set Preview Finish</strong>. If one edge moves past the other, the range shrinks to that point.</p>
+<p>Once the range has audio, use <strong>Play Preview Range</strong> or <strong>View → Zoom → Zoom to Preview Range</strong>. <strong>Clear Preview Range</strong> removes it. Editing the waveform clears it too. You can hide the dashed line in <strong>Settings → Editing</strong> or bind any of these commands in <strong>Keyboard Shortcuts…</strong>.</p>
+<figure><a href="../images/preview-range.png" class="screenshot-link" aria-label="View full size. The dashed Preview Range overlaps a blue editing selection. Both ranges stay on screen."><img src="../images/preview-range.png" alt="The dashed Preview Range overlaps a blue editing selection. Both ranges stay on screen." loading="lazy" decoding="async" /></a></figure>
+<h2 id="measure-a-cut">Measure a cut</h2>
+<p>Choose <strong>Controls → Playback Ranges → Measure Preview Cut…</strong>. For a whole project use <strong>Edit → All Tracks → Measure Preview Cut in All Tracks…</strong>. The report uses your cut preview times and compares lengths, sample peaks and RMS levels. In a project it measures the mix. <strong>Possible abrupt join</strong> means the sample step at the cut reached the limit in <strong>Settings → Transport</strong>. If you turn on integrated loudness and the sound can be measured, the report shows it too. Close it to return to the edit.</p>
+<h2 id="set-up-three-playback-buttons">Set up three playback buttons</h2>
+<p>Set <strong>Play 1</strong>, <strong>Play 2</strong> and <strong>Play 3</strong> in <strong>Settings → Transport</strong>. They start with <strong>Entire file</strong>, <strong>Selection</strong> and <strong>Continue to end</strong>. Each plays one pass by default. Choose a region and set <strong>Loop passes</strong> to 1–999, or 0 to repeat until you stop. Use the same Play command again to stop.</p>
+<ul>
+<li><strong>Entire file</strong>, <strong>Selection</strong> and <strong>Visible range</strong> play those spans. <strong>View to end</strong> plays from the left edge of the view to the end of the file.</li>
+<li><strong>Continue to end</strong> plays from the playhead. <strong>Continue to finish</strong> goes to the finish bracket. If the playhead has reached that edge, it starts at the start bracket. <strong>From selection finish</strong> plays the rest after the far bracket.</li>
+<li><strong>Up to selection start</strong> or <strong>Up to selection finish</strong> plays the lead-in to that bracket. It uses the bracket preview length.</li>
+<li><strong>Unselected audio</strong> skips the selection. It uses the view if it contains the whole selection and has room beyond it. In other cases it uses the whole file. <strong>Loop point (audition the join)</strong> plays the end of the selection into its start.</li>
+<li><strong>Intro, loop selection, end</strong> plays the lead-in once, repeats the marked span, then plays the tail.</li>
+</ul>
+<h2 id="control-the-listening-output">Control the listening output</h2>
+<p>Open <strong>Controls → Playback Output…</strong> to set listening volume, balance and <strong>Playback channel mode</strong>. Choose <strong>Stereo</strong>, <strong>Mono</strong>, <strong>Left to Both</strong> or <strong>Right to Both</strong> for a stereo sound or mix. Use the last two choices to check one side in either ear. These settings affect what you hear. <strong>Restore Full Volume and Centre Balance</strong> resets both levels.</p>
+<p>Use <strong>Controls → Control Window</strong> for a floating waveform transport. If a waveform job gives you a <strong>Cancel processing</strong> button in the header, click it or choose <strong>Controls → Cancel Audio Processing</strong>. Commands that need the edited samples come back when the job ends.</p>
+</main>
+</body>
+</html>

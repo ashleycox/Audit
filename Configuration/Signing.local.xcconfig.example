@@ -1,0 +1,15 @@
+// Copy this file to Signing.local.xcconfig to use Xcode automatic signing.
+// Fill in the Team ID of the Apple developer account configured in Xcode.
+// Selecting a team enables the hardened runtime for the app.
+DEVELOPMENT_TEAM =
+CODE_SIGN_IDENTITY = Apple Development
+
+// Enable the update commands on ordinary source builds only when testing Sparkle.
+// To test your own feed, set AUDIT_UPDATE_FEED_URL and AUDIT_UPDATE_PUBLIC_KEY together.
+// In an xcconfig URL, write https:/$()/ so Xcode keeps both slashes.
+// AUDIT_ENABLE_DEV_UPDATES = YES
+
+// Installer packaging also uses the name or hash of your installed Developer ID Installer
+// identity and the name of your notarytool Keychain profile.
+AUDIT_INSTALLER_IDENTITY =
+AUDIT_NOTARY_PROFILE =

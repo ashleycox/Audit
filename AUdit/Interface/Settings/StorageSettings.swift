@@ -1,0 +1,194 @@
+import AppKit
+import SwiftUI
+
+struct WorkingFolderField: View {
+    let key: String
+    let title: String
+    @AppStorage private var bookmark: Data?
+    @State private var path = ""
+    @State private var saving = false
+    @State private var error: String?
+    init(_ title: String, key: String, defaults: UserDefaults) {
+        self.key = key
+        self.title = title
+        _bookmark = AppStorage(key, store: defaults)
+    }
+    var body: some View {
+        LabeledContent(title) {
+            VStack(alignment: .trailing) {
+                Text(bookmark == nil ? "Application default" : (path.isEmpty ? "Reading folder…" : path))
+                    .font(.callout).textSelection(.enabled)
+                HStack {
+                    Button("Choose…") {
+                        let panel = NSOpenPanel()
+                        panel.title = title
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            saving = true
+                            Task {
+                                defer { saving = false }
+                                do { bookmark = try await WorkingFolders.selectedFolderBookmark(url); error = nil }
+                                catch { self.error = error.localizedDescription }
+                            }
+                        }
+                    }.disabled(saving).accessibilityLabel("Choose " + title).accessibilityIdentifier(key + ".choose")
+                    Button("Reset") { bookmark = nil }.disabled(bookmark == nil || saving)
+                        .accessibilityLabel("Reset " + title).accessibilityIdentifier(key + ".reset")
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+        // Resolve a saved folder bookmark for display. The persisted bookmark is the
+        // capability used by storage code, while the path is a description for the user.
+        }.task(id: bookmark) {
+            path = ""
+            guard let bookmark else { return }
+            let resolved = (try? await WorkingFolders.displayPath(for: bookmark)) ?? "Unavailable folder"
+            if !Task.isCancelled { path = resolved }
+        }
+    }
+}
+
+struct StorageSettings: View {
+    let defaults: UserDefaults
+    @AppStorage("recoveryDelay") private var delay = 60
+    @AppStorage("minimumRecordingSpaceMB") private var minimum = 0
+    @AppStorage("archivedTakeRetention") private var days = 0
+    @State private var reviewing = false
+    @State private var scratchSpace = ""
+    @State private var recordingSpace = ""
+    @AppStorage("scratchFolder") private var scratchBookmark: Data?
+    @AppStorage("takesFolder") private var recordingBookmark: Data?
+    var body: some View {
+        Form {
+            Section("Working storage") {
+                WorkingFolderField("Scratch folder", key: "scratchFolder", defaults: defaults)
+                Text("AUdit uses the system temporary folder for larger edits and audio processing. Choose a folder on another drive to put temporary writes there. If it’s unavailable, new work uses the system folder. Reset restores the default.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !scratchSpace.isEmpty { LabeledContent("Scratch disk", value: scratchSpace) }
+                WorkingFolderField("Recording folder", key: "takesFolder", defaults: defaults)
+                if !recordingSpace.isEmpty { LabeledContent("Recording disk", value: recordingSpace) }
+                TextField("Minimum free space before recording (MB)", value: $minimum, format: .number)
+                    .onSubmit { minimum = min(1_000_000, max(0, minimum)) }
+            }
+            Section("Recovery") {
+                TextField("Document recovery interval (seconds)", value: $delay, format: .number)
+                    .onSubmit { delay = min(3600, max(5, delay)) }
+                    // Update the live NSDocumentController as well as the persisted value.
+                    // Autosave scheduling already in use should see the same supported
+                    // interval.
+                    .onChange(of: delay) { NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay))) }
+                Picker("Keep archived take backups", selection: $days) {
+                    Text("Indefinitely").tag(0)
+                    ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
+                }
+                Text("Only takes with a verified archive copy are eligible for automatic removal to the Trash.")
+                    .foregroundStyle(.secondary)
+                Button("Review Recoverable Takes…") { reviewing = true }
+            }
+        }.formStyle(.grouped)
+        .task(id: scratchBookmark) {
+            do { scratchSpace = try await WorkingFolders.space(bookmark: scratchBookmark, recording: false) }
+            catch { scratchSpace = error.localizedDescription }
+        }
+        .task(id: recordingBookmark) {
+            do { recordingSpace = try await WorkingFolders.space(bookmark: recordingBookmark, recording: true) }
+            catch { recordingSpace = error.localizedDescription }
+        }
+        .sheet(isPresented: $reviewing) { RecoveryBrowser(defaults: defaults) }
+    }
+}
+
+struct RecoveryBrowser: View {
+    let defaults: UserDefaults
+    @Environment(\.dismiss) var dismiss
+    @State private var takes: [RecoverableTake] = []
+    @State private var restoring: RecoverableTake?
+    @State private var history: RecoverableTake?
+    @State private var scanning = true
+    @State private var selected: URL?
+    @State private var message = ""
+    @State private var playing = false
+    @State private var loading = false
+    @State private var player = AudioTransport()
+    @State private var job: Task<Void, Never>?
+    private var current: RecoverableTake? { takes.first { $0.id == selected } }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Recoverable takes").font(.title2)
+            if scanning { Text("Reading the recording folder…") }
+            else if takes.isEmpty { Text("No takes found in the selected recording folder.") }
+            else {
+                let bytes = takes.reduce(Int64(0)) { $0 + Int64($1.bytes) }.formatted(.byteCount(style: .file))
+                Text(takes.count == 1 ? "1 take, \(bytes)" : "\(takes.count) takes, \(bytes)")
+            }
+            List(takes, selection: $selected) { take in
+                VStack(alignment: .leading) {
+                    Text(take.id.lastPathComponent)
+                    Text(take.date.formatted() + " · " + (take.seconds.map { Duration.seconds($0).formatted(.time(pattern: .minuteSecond)) } ?? "Duration unavailable"))
+                        .font(.caption)
+                    if !take.finished { Text("Unfinished recording").font(.caption).foregroundStyle(.secondary) }
+                }.tag(take.id)
+            }
+            .accessibilityLabel("Recoverable takes")
+            if current?.hasHistory == true {
+                Button("Recording History…") { stop(); history = current }
+                    .disabled(loading).accessibilityIdentifier("recovery.history")
+            }
+            HStack {
+                Button(playing ? "Stop" : "Audition") {
+                    if playing { stop() } else if let current {
+                        job = Task {
+                            do {
+                                playing = true
+                                let clip = try await TakeRecovery.audition(current)
+                                try Task.checkCancellation()
+                                try player.start(clip, at: 0, rate: 1, until: clip.frameCount)
+                                while player.isRunning { try await Task.sleep(for: .milliseconds(100)) }
+                                player.stop()
+                                playing = false
+                            } catch is CancellationError {} catch { message = error.localizedDescription; playing = false }
+                        }
+                    }
+                }.disabled(current == nil || loading).accessibilityIdentifier("recovery.audition")
+                Button("Restore to Project…") {
+                    stop()
+                    restoring = current
+                }.disabled(current == nil || loading).accessibilityIdentifier("recovery.restoreProject")
+                Button("Archive Take…") {
+                    guard let current else { return }
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    guard panel.runModal() == .OK, let parent = panel.url else { return }
+                    loading = true
+                    Task {
+                        do { try await TakeRecovery.archive(current, under: parent); message = "Archive verified." }
+                        catch { message = error.localizedDescription }
+                        loading = false
+                    }
+                }.disabled(current?.finished != true || loading || playing)
+                Button("Reveal in Finder") { if let current { NSWorkspace.shared.activateFileViewerSelecting([current.audio]) } }.disabled(current == nil)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            if !message.isEmpty { Text(message).textSelection(.enabled) }
+        }.padding(20).frame(minWidth: 540, minHeight: 340)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .shortcutScope("Recoverable Takes")
+        .sheet(item: $history) { take in RecordingHistorySheet(take: take) }
+        .sheet(item: $restoring) { take in RestoreTakeSheet(take: take) }
+        // Playback belongs to the selected archived take and the recovery window. Stop it
+        // when the selection or that window goes away.
+        .onChange(of: selected) { stop() }.onDisappear { stop() }
+        .task {
+            defer { scanning = false }
+            do {
+                takes = try await TakeRecovery.review(bookmark: defaults.data(forKey: "takesFolder"),
+                                                      days: defaults.integer(forKey: "archivedTakeRetention"))
+                selected = takes.first?.id
+            } catch { message = error.localizedDescription }
+        }
+    }
+    private func stop() { job?.cancel(); player.stop(); playing = false }
+}

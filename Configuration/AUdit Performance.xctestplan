@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "defaultOptions": {
+    "environmentVariableEntries": [
+      {
+        "key": "AUDIT_REQUIRE_BACKGROUND_HOST",
+        "value": "1"
+      },
+      {
+        "key": "AUDIT_RUN_AUDIO_BENCHMARK",
+        "value": "1"
+      }
+    ],
+    "targetForVariableExpansion": {
+      "containerPath": "container:AUdit.xcodeproj",
+      "identifier": "D3CBA0E221E777B9502A8317",
+      "name": "AUdit"
+    }
+  },
+  "configurations": [
+    {
+      "id": "0B31BADF-84F6-45A9-8FA1-DC7F237FE3E5",
+      "name": "Audio performance",
+      "options": {}
+    }
+  ],
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:AUdit.xcodeproj",
+        "identifier": "13015523C28BAAD4EFD1A713",
+        "name": "AUditTests"
+      },
+      "parallelizable": false,
+      "selectedTests": [
+        "AudioPerformanceBenchmarks"
+      ]
+    }
+  ]
+}

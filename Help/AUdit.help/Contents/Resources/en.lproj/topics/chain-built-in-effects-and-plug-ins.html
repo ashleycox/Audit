@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Chain built-in effects and plug-ins</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="chain-built-in-effects-and-plug-ins">Chain built-in effects and plug-ins</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#render-a-built-in-effect-chain">Render a built-in effect chain</a></li>
+    <li><a href="#choose-the-scope-of-a-plug-in-chain">Choose the scope of a plug-in chain</a></li>
+    <li><a href="#build-and-edit-an-insert-chain">Build and edit an insert chain</a></li>
+  </ul>
+</nav>
+<h2 id="render-a-built-in-effect-chain">Render a built-in effect chain</h2>
+<ol>
+<li>
+<p>Mark the sound. In a project, select the tracks too. Choose <strong>Effects → Effect Chain Editor…</strong>. Check <strong>Apply to</strong>. If a step needs a noise profile or a voice over the mix, copy the reference or voice first.</p>
+<figure><a href="../images/effect-chain.png" class="screenshot-link" aria-label="View full size. Effect Chain before adding a step. Add Effect and the chain preset controls are at the top."><img src="../images/effect-chain.png" alt="Effect Chain before adding a step. Add Effect and the chain preset controls are at the top." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Click <strong>Add Effect</strong> and pick an effect. Repeat to add more. They run from top to bottom. For example, put a high-pass filter before a compressor to stop low rumble from driving it. The list shows effects that fit the channels and keep the rate.</p>
+</li>
+<li>
+<p>Select a step to set its values, modes and curves. Use <strong>Bypass</strong> to skip it and keep its settings. <strong>Move Up</strong> and <strong>Move Down</strong> change the order. <strong>Remove</strong> deletes the step. Keep at least one valid step on for a processed preview or Apply.</p>
+</li>
+<li>
+<p>Use <strong>Preview</strong>, <strong>Stop Preview</strong>, <strong>Switch A/B</strong> and <strong>Match preview loudness</strong> as for a single effect. You can also preview with the other channels or project mix. To save the order, settings and bypasses, enter <strong>Chain name</strong> and choose <strong>Save Preset</strong>. Load it later from <strong>Presets</strong>.</p>
+</li>
+<li>
+<p>Choose <strong>Apply Chain</strong> to render the active steps in one undoable edit. Choose <strong>Cancel</strong> to close the sheet.</p>
+</li>
+</ol>
+<h2 id="choose-the-scope-of-a-plug-in-chain">Choose the scope of a plug-in chain</h2>
+<ul>
+<li><strong>Repair a passage.</strong> Mark it and choose <strong>Effects → Apply Plug-ins to Selection…</strong>. In a waveform, <strong>Effects → Plug-in Chain…</strong> opens the same sheet. Check <strong>Apply to</strong>. In a project, the edit acts on the chosen tracks and channels before the mix and track effects. Use <strong>Preview</strong>, <strong>Switch A/B</strong>, <strong>Match preview loudness</strong> or the context switch to check the sound. Choose <strong>Apply</strong> to commit. Undo restores the samples.</li>
+<li><strong>Keep an effect adjustable.</strong> Select one unlocked project track and choose <strong>Effects → Track Effects…</strong>. Check the title for the track name. In a project, <strong>Plug-in Chain…</strong> also opens the selected track’s chain. For the whole mix, use <strong>Effects → Master Plug-in Chain…</strong>. Save the project to keep the inserts. Mix export uses the track and master effects.</li>
+<li><strong>Change an effect while listening to live input.</strong> During an input check or take, open the live editor in the project’s <strong>Recording</strong> menu. It lists the track and master effects you can change. You hear the changes through the monitor. The project keeps them when monitoring stops.</li>
+</ul>
+<h2 id="build-and-edit-an-insert-chain">Build and edit an insert chain</h2>
+<ol>
+<li>Click <strong>Add Effect…</strong> and use <strong>Search audio effects</strong> to find a name or maker. <strong>Built-in Effects</strong> lists Apple High-pass Filter, Low-pass Filter, Parametric EQ, Dynamics Processor, Delay and Reverb. <strong>Installed Plug-ins</strong> lists other Audio Units and VST3 effects AUdit found. Click a name to add it, or <strong>Close</strong> to leave the picker.</li>
+<li>To scan another VST3 folder, click <strong>Add VST3 Folder…</strong> and choose the folder that holds the effects. Use <strong>Folders → Remove</strong> to stop scanning it. Settings also has a folder list and a rescan control. The list of effects and their controls depend on what is installed on your Mac.</li>
+<li>Select the insert. <strong>Open Plug-in Editor</strong> uses your editor choice. <strong>Parameters…</strong> shows labelled controls. Drag a slider or type a value if there is a field. A vendor editor has the controls the plug-in provides. In a vendor editor, choose <strong>Effects → Read Plug-in Display</strong> to read the text AUdit recognises on screen. You can select and copy it. To check an exact number, use the published parameter.</li>
+<li>Turn on the box by an insert to use it. Clear the box to skip it and keep its settings. Move or remove a row with <strong>Move Up</strong>, <strong>Move Down</strong> and <strong>Remove</strong>. Each stereo insert can use <strong>Process channels → Both Channels</strong>, <strong>Left Only</strong> or <strong>Right Only</strong>. Choose <strong>Apply</strong> to keep the chain.</li>
+<li>To set a VST3 shortcut, open its <strong>Parameters</strong> or <strong>Live Parameters</strong> window. Back in AUdit, open <strong>Keyboard Shortcuts</strong>. Find the control or plug-in. Assign <strong>Increase</strong>, <strong>Decrease</strong> or <strong>Focus</strong> to a published writable parameter. Each key press moves a continuous value by 1% of its range, or a stepped value by one step. <strong>Close Editor</strong> uses the document Close key until you give it its own key. The vendor’s accessible controls can also show up in Keyboard Shortcuts. For a vendor control without an accessible action, look for its match in <strong>Parameters…</strong>.</li>
+</ol>
+<p>If a plug-in is missing, expand <strong>Unavailable plug-ins</strong> above the tracks. It names the track or master insert. Playback skips it and keeps its settings. Restore it, then choose the project’s <strong>Mix → Recheck Project Plug-ins</strong>. To export without the plug-in, bypass the insert. Export needs the active effects on audible tracks and the master. Input monitoring needs its active effects too.</p>
+<p>Play the full project or export the whole mix to hear track and master tails. A preview or waveform plug-in repair ends at the marked edge. AUdit uses a reported tail when it has one. It can measure an Audio Unit past that length. When no length is reported, AUdit measures until it finds one second below −120 dBFS, then trims that silence. AUdit caps extra, unknown or infinite tails at 30 seconds per insert.</p>
+</main>
+</body>
+</html>

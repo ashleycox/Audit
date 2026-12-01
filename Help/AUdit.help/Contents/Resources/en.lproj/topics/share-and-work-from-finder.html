@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Share and work from Finder</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#save-export-and-share">Save, export and share</a></nav>
+<main>
+<h1 id="share-and-work-from-finder">Share and work from Finder</h1>
+<p>To see where an open sound or project is saved, choose <strong>File → Show Document in Finder</strong>. From Finder, use <strong>Open With → AUdit</strong> on a sound file or double-click a project.</p>
+<p>For a finished export, choose <strong>Share…</strong> beside the file in <strong>Export Audio…</strong> results. Pick a service from the macOS share picker.</p>
+<p>You can share sound before you save the edit.</p>
+<ol>
+<li>
+<p>Mark the audio. Choose <strong>File → Share → Share Selection…</strong>. A project selection uses the marked range and chosen tracks. To share the whole project mix, choose <strong>Share Project Mix…</strong>.</p>
+</li>
+<li>
+<p>Choose the format and settings, then choose <strong>Prepare</strong>.</p>
+<figure><a href="../images/share.png" class="screenshot-link" aria-label="View full size. The Share sheet for audio, with Output encoding, Encoder Settings and Prepare."><img src="../images/share.png" alt="The Share sheet for audio, with Output encoding, Encoder Settings and Prepare." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Check the file under <strong>Ready to share</strong> and choose <strong>Share…</strong>. If you change the encoder settings, prepare the file again.</p>
+</li>
+</ol>
+<p>For an editable copy of a project, choose <strong>Share Project Archive…</strong>. AUdit makes a ZIP with the project and its source audio. On the other Mac, open the ZIP and then open the <code>.auditproject</code> inside it.</p>
+<p>To start a batch from Finder, create a shortcut in the macOS Shortcuts app.</p>
+<ol>
+<li>Set the shortcut to receive <strong>Files</strong> from Finder and turn on <strong>Use as Quick Action</strong>.</li>
+<li>Add <strong>Process Audio Files in AUdit</strong> and pass <strong>Shortcut Input</strong> to <strong>Audio Files</strong>. If needed, turn on the shortcut in the Finder extensions in System Settings.</li>
+<li>Select one or more sounds in Finder. Run the shortcut from <strong>Quick Actions</strong>. AUdit opens <strong>Batch Processing</strong> with those sounds. Check the files, recipe and output folder before you start.</li>
+</ol>
+<p>To check a project in Finder, select its <code>.auditproject</code> and press Space for Quick Look. It shows the saved length, rate, track and clip counts, and missing media. With VoiceOver, interact with the track list for details. Finder can also show the timeline in the thumbnail.</p>
+<p>For sound in Quick Look, turn on <strong>Settings → Files &amp; Export → Include listening preview in saved projects</strong> and save the project. The package keeps up to the first eight seconds of the saved mix. Use <strong>Play Listening Preview</strong> and <strong>Stop Listening Preview</strong>. To take the sound out of the package, turn off the setting and save again.</p>
+</main>
+</body>
+</html>

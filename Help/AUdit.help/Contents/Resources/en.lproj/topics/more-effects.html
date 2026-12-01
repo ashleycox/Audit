@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>More Effects</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="more-effects">More Effects</h1>
+<p>Open <strong>Effects → More Effects</strong> after you mark the sound. Use <strong>Preview</strong> to check your changes before you apply them.</p>
+<ul>
+<li>
+<p><strong>Fade In</strong> and <strong>Fade Out</strong> move from <strong>Start level (dB)</strong> to <strong>End level (dB)</strong>. Both fields run from −160 to +24. At first, Fade In goes from silence to unity. Fade Out does the reverse. Under <strong>Interpolation → Linear amplitude</strong>, the sample gain changes by the same amount per frame. <strong>Linear decibels</strong> uses equal steps in dB. For a six-second fade out, mark the last six seconds and open Fade Out.</p>
+<figure><a href="../images/fade-in.png" class="screenshot-link" aria-label="View full size. Fade In with the start level set to minus 160 dB and the end level at 0 dB."><img src="../images/fade-in.png" alt="Fade In with the start level set to minus 160 dB and the end level at 0 dB." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p><strong>Invert</strong> flips the polarity of each target channel. To fix one side of a stereo sound, target that side first. <strong>Reverse</strong> plays the marked samples back to front. Both effects have preview and apply controls and no number fields.</p>
+</li>
+<li>
+<p><strong>Remove DC Offset</strong> takes out each channel’s average value to centre its waveform at zero. Set <strong>Track changes over (s, zero for whole selection)</strong> to 0 for one correction, or up to 60 seconds to follow changes in bias.</p>
+</li>
+<li>
+<p><strong>Low-pass Filter</strong> cuts sound above <strong>Cutoff (Hz)</strong>. <strong>High-pass Filter</strong> cuts below it. The cutoff is 3 dB down. Set it from 20 to 20,000 Hz, below half the sample rate. Choose a <strong>Filter slope</strong> of 6, 12, 24, 48, 60 or 120 dB per octave. Turn on <strong>Use second-order cascade filters</strong> to set <strong>Filter stages</strong> from 1 to 20. More stages make a steeper edge. <strong>Sweep cutoff over selection</strong> moves from the cutoff to <strong>Final cutoff (Hz)</strong>. To cut rumble, try a high-pass cutoff from 60 to 100 Hz. Listen for any loss of body in the voice.</p>
+</li>
+<li>
+<p><strong>Noise Gate</strong> turns down sound below <strong>Threshold (dBFS)</strong> (−80 to 0). <strong>Open time (ms)</strong> sets how fast full level returns. <strong>Close time (ms)</strong> sets how fast the cut takes hold. Set <strong>Hysteresis (dB)</strong> from 0 to 24. It lets the signal drop further before the gate closes. At 0 the gate opens and closes at the same level. <strong>Maximum reduction (%)</strong> sets the cut when closed. At 100% the gate can go silent. Use <strong>Ignore sounds shorter than (ms)</strong> to stop brief spikes from opening it. <strong>Ignore silence shorter than (ms)</strong> keeps it open through short gaps. Set the threshold between room noise and the quietest sounds in a word. Listen to word starts and ends.</p>
+</li>
+<li>
+<p><strong>Compressor</strong> cuts level above <strong>Threshold (dBFS)</strong> (−80 to 0). Set <strong>Compression ratio</strong> from 1 to 100. At 4:1, a rise of 4 dB above threshold gives about 1 dB at the output once the detector settles. <strong>Knee (dB)</strong> softens the change as the signal crosses the threshold. Set up to 24 dB, or 0 for a hard knee. <strong>Detector → Peak</strong> is the default and follows peaks. <strong>RMS</strong> follows average signal energy. <strong>Attack (ms)</strong> (0.1–500) sets how fast the gain reacts. <strong>Release (ms)</strong> (1–5,000) sets how fast it comes back. The loudest channel sets the gain for all, unless you turn on <strong>Process channels independently</strong>. <strong>Output gain (dB)</strong> goes from −24 to +24 and starts at 0. <strong>Processed mix (%)</strong> starts at 100%. Lower it to blend in the source.</p>
+</li>
+<li>
+<p><strong>Echo</strong> adds delayed repeats. Under <strong>Delay timing</strong>, choose <strong>Milliseconds</strong> for a <strong>Delay (ms)</strong> of 10 to 1,500. Choose <strong>Tempo</strong> to set <strong>Tempo (BPM)</strong> from 20 to 400 (120 at first) and <strong>Note length</strong> from a sixteenth to a whole note. The list includes dotted and triplet notes and starts at a quarter note. Set <strong>Echo level (%)</strong> for the repeats and <strong>Source level (%)</strong> for the direct sound. Both run from 0 to 200. Source starts at 100. Set <strong>Feedback (%)</strong> from −99 to +99 to feed the delay back into itself. A negative value flips its polarity. <strong>Number of echoes</strong> sets 1–128 repeats. The usual mode gives one echo at zero feedback. <strong>Apply echo level to each successive repeat</strong> compounds the level at each tap and uses feedback for decay. <strong>Alternate stereo channels</strong> sends repeats across the two sides. <strong>Generate tail</strong> gives the echoes time to ring out. Leave it off to keep the marked duration.</p>
+</li>
+<li>
+<p><strong>Reverb</strong> adds reflections. Set their level with <strong>Amount (%)</strong> and the direct sound with <strong>Source level (%)</strong> (0–200, starts at 100). Set <strong>Reverb time (s)</strong> from 0.05 to 20 seconds for the decay. <strong>Pre-delay (ms)</strong> sets the pause before the first reflections. It goes up to 500 ms and starts at 0. <strong>Delay scale (%)</strong> changes the space between delays, from 10 to 400. Higher values can sound like a larger room. <strong>High-frequency damping (Hz)</strong> sets where the repeated sound gets darker (500–20,000 Hz, starts at 6,000). For stereo, <strong>Stereo width (%)</strong> goes from mono at 0 to wide at 150. It starts at 100. <strong>Generate tail</strong> adds time for the decay and starts off. On a long range, set the preview to start at the end to hear the tail.</p>
+</li>
+<li>
+<p><strong>Stereo Pan</strong> applies a <strong>Balance (%)</strong> curve to each pair of selected channels. Use −100 for left, 0 for centre and +100 for right. <strong>Change volume only</strong> lowers the opposite side. Clear it to mix some of the opposite side into the chosen channel. Expand <strong>Show Input Balance</strong>. Choose a <strong>Stereo pair</strong> when offered and move <strong>Measure balance at position</strong> to check the source balance.</p>
+</li>
+<li>
+<p><strong>Reduce Centre</strong> cuts what left and right share, such as a vocal in the middle. Set <strong>Amount (%)</strong> for the basic cut. <strong>Mix cancellation with bandstop-filtered stereo</strong> adds the filtered original at <strong>Bandstop gain (dB)</strong> to the stereo difference at <strong>Cancellation gain (dB)</strong>. <strong>Bandstop from (Hz)</strong> and <strong>Bandstop to (Hz)</strong> set which part of the source it cuts. At an upper edge of half the sample rate, the filtered sound keeps only the frequencies below the lower edge. The effect can also change drums, bass and other sounds in the centre. Preview a sound you know.</p>
+</li>
+</ul>
+</main>
+</body>
+</html>

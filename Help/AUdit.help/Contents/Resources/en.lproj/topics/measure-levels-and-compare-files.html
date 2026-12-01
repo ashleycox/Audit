@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Measure levels and compare files</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#analyse-audio">Analyse audio</a></nav>
+<main>
+<h1 id="measure-levels-and-compare-files">Measure levels and compare files</h1>
+<p>Open <strong>Tools → Amplitude Statistics</strong> to check the open waveform, with its unsaved edits. Choose <strong>Analyse → Selection</strong> to use the marked span or <strong>Entire File</strong> to use the whole sound. With no marked audio, the tool selects <strong>Entire File</strong>. The tool uses the samples and range from when it opened. Read the section for each channel.</p>
+<figure><a href="../images/amplitude.png" class="screenshot-link" aria-label="View full size. Amplitude Statistics for the selected passage, with peak, first peak time and RMS rows for each channel."><img src="../images/amplitude.png" alt="Amplitude Statistics for the selected passage, with peak, first peak time and RMS rows for each channel." loading="lazy" decoding="async" /></a></figure>
+<ul>
+<li><strong>Peak</strong> shows the largest absolute sample level in dBFS. <strong>First peak at</strong> shows the first time and frame it reaches that value. <strong>RMS level</strong> measures sustained signal energy. Digital silence reads −∞ dBFS.</li>
+<li><strong>Minimum sample</strong> and <strong>Maximum sample</strong> show the most negative and positive samples. <strong>Mean / DC offset</strong> shows the signed average. If the mean stays away from zero, check it with Remove DC Offset or Offset.</li>
+<li><strong>Samples at or above full scale</strong> counts samples whose magnitude is 1 or more. <strong>Nonfinite samples</strong> shows up if the file has invalid sample values. The count alone shows how many samples hit full scale. Listen at the peak times to check for clipping.</li>
+</ul>
+<p>To compare saved audio, open <strong>Tools → Compare Files</strong>. Choose <strong>First file</strong> and <strong>Second file</strong>, then choose <strong>Compare</strong>. Check <strong>Sample rates</strong>, <strong>Channels</strong> and <strong>Lengths (frames)</strong> first. If the rates and channel counts match, read <strong>Different samples in common range</strong>, <strong>First difference</strong>, its <strong>Channel</strong> and <strong>Maximum absolute difference</strong>. Check each length for extra sound at the end.</p>
+<p>Use this after a lossless re-encode at the same rate, channel count and sample precision. The tool compares decoded samples, so names and text tags can differ. It checks samples when both files have the same rate and number of channels.</p>
+</main>
+</body>
+</html>

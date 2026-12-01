@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Join files, split chapters and read CDs</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="join-files-split-chapters-and-read-cds">Join files, split chapters and read CDs</h1>
+<p>To join two or more files, open <strong>Tools → File Merger</strong>.</p>
+<ol>
+<li>
+<p>Choose <strong>Add Files…</strong>. Select rows and use <strong>Move Up</strong>, <strong>Move Down</strong> or <strong>Remove</strong> to set the order. The first file sets the working sample rate and channel count.</p>
+</li>
+<li>
+<p>For a marker named after each input, turn on <strong>Add a marker at the start of each file</strong>.</p>
+<figure><a href="../images/file-merger.png" class="screenshot-link" aria-label="View full size. File Merger with two demo files in order and Add a marker at the start of each file checked."><img src="../images/file-merger.png" alt="File Merger with two demo files in order and Add a marker at the start of each file checked." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Choose <strong>Save Merged File…</strong> and give the output a name separate from the inputs. Choose a format. For join markers, choose WAV, AIFF or FLAC and turn on <strong>Include markers</strong>. To change the rate or layout, open <strong>Encoder Settings…</strong>. AUdit writes one new file.</p>
+</li>
+</ol>
+<p>To make a set of files from one waveform, place markers with <strong>View → Markers</strong>. Put at least one marker between the start and end of the sound.</p>
+<ol>
+<li>
+<p>Choose <strong>Tools → Split at Markers</strong>. Check the start and end times in <strong>Section</strong>.</p>
+<figure><a href="../images/split-markers.png" class="screenshot-link" aria-label="View full size. Split at Markers lists four sections with their times before exporting them as separate files."><img src="../images/split-markers.png" alt="Split at Markers lists four sections with their times before exporting them as separate files." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Choose <strong>Output encoding</strong> and set the options in <strong>Encoder Settings…</strong>. Choose <strong>Export Sections to Folder…</strong>. AUdit writes a numbered file for each span up to, between and after the internal markers. The frame at a boundary starts the next section.</p>
+</li>
+</ol>
+<p>The tool uses the audio and markers as they were when it opened. If you move a chapter marker, open the tool again. The source stays open for more edits.</p>
+<p>To read tracks from a CD, insert the disc. Open <strong>Tools → Read Audio CD Tracks</strong> and choose <strong>Refresh</strong>. Select <strong>Audio CD</strong> and choose <strong>Add CD Tracks…</strong> to pick the tracks you want. Choose <strong>Remove</strong> to drop a track. Use the steps, recipes or encoder settings you use in Batch Processing. Choose <strong>Process to Folder…</strong> to make one output file per track. If no CD appears, check that Finder shows the disc and choose <strong>Refresh</strong> again.</p>
+</main>
+</body>
+</html>

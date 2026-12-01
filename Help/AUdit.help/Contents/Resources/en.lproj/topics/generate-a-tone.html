@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Generate a tone</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#generate-audio">Generate audio</a></nav>
+<main>
+<h1 id="generate-a-tone">Generate a tone</h1>
+<p>Open a waveform or choose <strong>File → New → New Sound</strong>. Put the playhead where the tone should start and choose the edit channels. <strong>Tools → Generate → Tone…</strong> inserts at the playhead even when a selection is marked. Set <strong>Duration (seconds)</strong> to a length from one frame to 24 hours. AUdit rounds to the nearest frame. To fill a selection with a tone, choose <strong>Edit → Replace → Selection with Tone…</strong>. The sheet shows how many frames it will fill.</p>
+<ol>
+<li>
+<p>For a tuning tone, open <strong>Tools → Generate → Tone…</strong>. Set <strong>Duration (seconds)</strong> to 1 and <strong>Waveform</strong> to <strong>Sine</strong>. Set <strong>Frequency sweep</strong> to <strong>None</strong>, <strong>Frequency (Hz)</strong> to 440 and <strong>Amplitude (dBFS)</strong> to −12. Sine has one frequency. <strong>Triangle</strong> sounds brighter. <strong>Square</strong> has strong odd harmonics. <strong>Sawtooth</strong> has odd and even harmonics.</p>
+<figure><a href="../images/tone.png" class="screenshot-link" aria-label="View full size. Generate Tone set to a one-second sine wave at 440 Hz and minus 12 dBFS."><img src="../images/tone.png" alt="Generate Tone set to a one-second sine wave at 440 Hz and minus 12 dBFS." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>For a wave with unequal halves, choose <strong>Pulse</strong>. Set <strong>Pulse width (%)</strong> above 0 and below 100. At 50% both halves last the same time. To set each harmonic, choose <strong>Custom harmonics</strong>. Type 1–128 <strong>Harmonic weights</strong> with spaces between them, starting with the fundamental. Zero skips that part. Use at least one nonzero weight. With <code>1 0.5@90 0.25</code>, the second harmonic has half weight and a 90-degree phase shift. The third has quarter weight. AUdit skips parts at or above half the sample rate.</p>
+</li>
+<li>
+<p>To sweep up or down, choose <strong>Linear</strong> for equal hertz per second or <strong>Logarithmic</strong> for equal ratios per second. Set <strong>Start frequency (Hz)</strong> and <strong>End frequency (Hz)</strong> above zero and below half the sample rate. Set the end lower than the start for a downward sweep.</p>
+</li>
+<li>
+<p>Set <strong>Starting phase (degrees)</strong> to pick where to start in the wave cycle. Set <strong>Amplitude (dBFS)</strong> from −180 to 0. AUdit gives each target channel the same tone. Choose <strong>Insert</strong> or <strong>Replace</strong> and play the selected sound.</p>
+</li>
+</ol>
+<p><strong>Insert</strong> selects the tone and shifts later audio on the target channels. AUdit pads shorter channels with silence. <strong>Replace</strong> keeps the time of the audio that follows. <strong>Cancel</strong> closes the sheet. <strong>Edit → Undo</strong> reverses the edit. Set your defaults in <strong>AUdit → Settings… → Generators → Tone</strong>.</p>
+</main>
+</body>
+</html>

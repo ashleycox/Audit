@@ -1,0 +1,229 @@
+:root {
+    /* Use system colours for the page and tune link and panel contrast for each appearance. */
+    color-scheme: light dark;
+    color: CanvasText;
+    background: Canvas;
+    font: 100%/1.6 -apple-system, BlinkMacSystemFont, sans-serif;
+    --muted: #526072;
+    --link: #0056ab;
+    --visited: #65479e;
+    --line: #d4deea;
+    --panel: #f3f7fc;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --muted: #bac4d3;
+        --link: #8bc3ff;
+        --visited: #c6aafa;
+        --line: #414d5e;
+        --panel: #202936;
+    }
+}
+
+body {
+    max-width: 50rem;
+    margin: 0 auto;
+    padding: clamp(1rem, 4vw, 2.25rem) clamp(1rem, 4vw, 2.25rem) 2.5rem;
+    overflow-wrap: anywhere;
+}
+
+a {
+    color: var(--link);
+    text-decoration: underline;
+    text-decoration-thickness: 0.06em;
+    text-underline-offset: 0.15em;
+}
+
+a:visited {
+    color: var(--visited);
+}
+
+a:focus-visible {
+    /* Keep the keyboard focus outline outside the link so it stays clear of the text. */
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+    border-radius: 0.12rem;
+}
+
+.breadcrumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.65rem;
+    padding-bottom: 0.65rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.88rem;
+}
+
+.breadcrumbs a + a {
+    padding-inline-start: 0.65rem;
+    border-inline-start: 1px solid var(--line);
+}
+
+h1, h2, h3, h4, h5 {
+    line-height: 1.25;
+    scroll-margin-top: 1rem;
+}
+
+h1 {
+    margin: 0 0 1.15rem;
+    font-size: clamp(1.65rem, 5vw, 2.15rem);
+    letter-spacing: -0.025em;
+}
+
+h2 {
+    margin: 1.75em 0 0.5em;
+    font-size: 1.26rem;
+}
+
+h3, h4, h5 {
+    margin: 1.5em 0 0.5em;
+    font-size: 1.08rem;
+}
+
+p, ul, ol, pre, table {
+    margin: 0 0 1em;
+}
+
+ul, ol {
+    padding-inline-start: 1.5em;
+}
+
+li + li {
+    margin-top: 0.35em;
+}
+
+.contents {
+    columns: 2 20rem;
+    column-gap: 1rem;
+}
+
+.contents section,
+.topic-contents {
+    border: 1px solid var(--line);
+    border-radius: 0.65rem;
+    background: var(--panel);
+}
+
+.contents section {
+    break-inside: avoid;
+    margin-bottom: 1rem;
+    padding: 0.9rem 1rem;
+}
+
+.contents h2 {
+    margin: 0 0 0.4rem;
+    font-size: 1.06rem;
+}
+
+.contents ul, .topic-contents ul {
+    margin: 0;
+}
+
+.contents ul {
+    list-style: none;
+    padding: 0;
+}
+
+.contents li + li {
+    margin-top: 0;
+}
+
+.contents a {
+    display: block;
+    padding-block: 0.2rem;
+    line-height: 1.4;
+}
+
+.topic-contents {
+    margin: 0 0 1.25rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.92rem;
+}
+
+.topic-contents p {
+    margin-bottom: 0.25rem;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.topic-contents ul {
+    columns: 2 18rem;
+    column-gap: 1.5rem;
+}
+
+.topic-contents li {
+    break-inside: avoid;
+}
+
+figure {
+    margin: 1.125rem 0 1.5rem;
+}
+
+img {
+    max-width: 100%;
+    height: auto;
+}
+
+figure img {
+    display: block;
+    border-radius: 0.55rem;
+    box-shadow: 0 0 0 1px var(--line);
+}
+
+.screenshot-link {
+    /* The link wraps the screenshot and provides one keyboard focus target for the full-size image. */
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+}
+
+.screenshot-link img {
+    cursor: zoom-in;
+}
+
+.screenshot-link::after {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.82rem;
+    text-align: end;
+    text-decoration: underline;
+    content: "View full size";
+}
+
+pre, code {
+    font-family: ui-monospace, Menlo, monospace;
+}
+
+pre {
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--panel);
+    padding: 0.75rem;
+    white-space: pre-wrap;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.94rem;
+}
+
+th, td {
+    padding: 0.45em 0.65em;
+    border: 1px solid var(--line);
+    text-align: start;
+    vertical-align: top;
+}
+
+thead, tbody tr:nth-child(even) {
+    background: var(--panel);
+}
+
+@media (max-width: 30rem) {
+    th, td {
+        padding-inline: 0.4em;
+    }
+}

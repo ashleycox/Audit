@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Set playback speed and measure wow and flutter</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#analyse-audio">Analyse audio</a></nav>
+<main>
+<h1 id="set-playback-speed-and-measure-wow-and-flutter">Set playback speed and measure wow and flutter</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#choose-an-input-and-adjust-speed">Choose an input and adjust speed</a></li>
+    <li><a href="#capture-variation-over-time">Capture variation over time</a></li>
+    <li><a href="#compare-weighting-and-measurement-methods">Compare weighting and measurement methods</a></li>
+  </ul>
+</nav>
+<p>Play a steady test tone from a record or tape into a line input on your interface. For phono-level outputs, put a phono preamp between the turntable and interface. Choose <strong>Tools → Speed and Wow &amp; Flutter…</strong>. You can measure a hardware input with no document open. Allow microphone access if macOS asks.</p>
+<h2 id="choose-an-input-and-adjust-speed">Choose an input and adjust speed</h2>
+<ol>
+<li>Under <strong>Source</strong>, choose <strong>Input Device</strong>. Choose the <strong>Device</strong> and <strong>Input channel</strong> that carry the tone. Choose <strong>Refresh Inputs</strong> after you connect an interface.</li>
+<li>To use a project’s input route, open the tool from that project. Choose <strong>Source → Project Track</strong>, then choose a <strong>Track</strong>. Set its input in <strong>Track Settings… → Recording → Source</strong>. AUdit can use hardware, system audio and app audio. Allow system audio recording if macOS asks. You can use a disarmed track. The tool reads the input before track gain and effects. For a route with more than one channel, choose <strong>Input channel</strong>. Choose <strong>Refresh Inputs</strong> if you change the track’s route.</li>
+<li>Set <strong>Reference tone</strong> to the frequency on the test record or tape. Choose <strong>1 kHz</strong>, <strong>3 kHz</strong>, <strong>3.15 kHz</strong> (the default), <strong>6 kHz</strong>, <strong>10 kHz</strong> or <strong>Custom</strong>. For <strong>Custom</strong>, type a <strong>Custom frequency (Hz)</strong> of 200 to 50,000 Hz. It must be at or below 45% of the input sample rate.</li>
+<li>To see an RPM estimate, enter a <strong>Nominal speed (RPM)</strong> above 0 and up to 100,000. For 33⅓ RPM, enter 33.333333. AUdit scales that speed by the measured frequency divided by the test frequency. Leave the field blank to hide the RPM estimate.</li>
+<li>Play the tone and choose <strong>Start Live Reading</strong>. Read <strong>Live frequency</strong> in hertz. VoiceOver reads the value by name. Check <strong>Speed error</strong> and the <strong>Speed</strong> estimate if you entered an RPM. A positive error means the machine runs fast. Adjust the machine until the frequency is close to the reference and the error is close to zero. Choose <strong>Stop</strong> to free the input. Read the last value in <strong>Last live frequency</strong>.</li>
+</ol>
+<h2 id="capture-variation-over-time">Capture variation over time</h2>
+<ol>
+<li>
+<p>Set <strong>Measurement method</strong> and <strong>Weighting</strong>. They start at <strong>RMS</strong> and <strong>Standard 4 Hz weighting</strong>. When you pick a named method, AUdit sets its suggested tone and weighting. Change either to match your test media or check a different band.</p>
+</li>
+<li>
+<p>Set <strong>Capture duration (seconds)</strong> to 1 to 120. It starts at 30. High input rates can limit the length. <strong>NAB average-responding RMS</strong> needs at least 10 seconds. <strong>AES6 / IEC 2-sigma</strong> needs 5 or more. <strong>JIS square-law RMS</strong> needs 2 or more. A longer, clean stretch helps you see slow changes and compare points on the tape or record.</p>
+</li>
+<li>
+<p>Stop the live reading. With the tone playing, choose <strong>Capture Sample</strong>. Use <strong>Cancel Capture</strong> to end it early. When the run ends, read <strong>Last sample mean frequency</strong> and <strong>Speed error</strong>. Speed error compares the mean frequency with the reference. Wow and flutter measure how much speed varies around that mean.</p>
+<figure><a href="../images/speed-wow-flutter.png" class="screenshot-link" aria-label="View full size. A completed 30-second measurement from Demo Interface. The mean frequency, speed error and estimated RPM appear above the Last Sample results."><img src="../images/speed-wow-flutter.png" alt="A completed 30-second measurement from Demo Interface. The mean frequency, speed error and estimated RPM appear above the Last Sample results." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Read <strong>Last Sample</strong> for the chosen method’s result. It also shows <strong>Unweighted RMS</strong>, <strong>Weighted RMS (WRMS)</strong> or <strong>Filtered RMS</strong>, <strong>Wow RMS</strong>, <strong>Flutter RMS</strong>, <strong>Filtered peak</strong>, <strong>Filtered peak-to-peak</strong>, <strong>Tone level</strong> and <strong>Mean frequency</strong>. If AUdit loses the tone, check the input, pitch and level and try again. If you see full-scale samples, turn down the input gain and take a new sample.</p>
+</li>
+<li>
+<p>Open <strong>Report format</strong>, next to <strong>Export Report…</strong>. It starts at <strong>HTML</strong>. Choose <strong>HTML</strong> or <strong>CSV</strong>, then <strong>Export Report…</strong>. Pick a folder and choose <strong>Export</strong>. Open the HTML in a browser or import the CSV into a spreadsheet. Both give the settings, summary and measurements over time. The capture runs apart from the document’s tracks and edits.</p>
+</li>
+</ol>
+<h2 id="compare-weighting-and-measurement-methods">Compare weighting and measurement methods</h2>
+<p>Weighting sets how much each speed change counts based on how often it repeats. A 4 Hz change repeats four times per second. The test tone itself plays near its own frequency.</p>
+<ul>
+<li><strong>Standard 4 Hz weighting</strong> gives changes near 4 Hz the most weight. Choose <strong>RMS</strong> with this weighting for weighted root mean square (WRMS). <strong>Unweighted</strong> measures about 0.5–200 Hz. To check each band on its own, use <strong>Wow only</strong> (0.2–6 Hz) or <strong>Flutter only</strong> (6–200 Hz). The tone or input rate can lower the top of the band. Read <strong>Modulation bandwidth upper limit (Hz)</strong> in the report. <a href="https://search.itu.int/history/HistoryDigitalCollectionDocLibrary/4.277.43.en.1006.pdf">CCIR Recommendation 409-1, weighting table</a></li>
+<li><strong>RMS</strong> measures sustained variation through the capture. <strong>Peak</strong> gives the largest absolute change around the mean. <strong>Peak-to-peak</strong> measures from the lowest to the highest.</li>
+<li><strong>IEC / DIN / CCIR quasi-peak</strong> uses a 3.15 kHz tone. It estimates how the meter rises and falls. BS 4847 and IEEE 193 / ANSI S4.3 belong to this group. <strong>AES6 / IEC 2-sigma</strong> also uses 3.15 kHz. It estimates the level that about 5 percent of timed peaks exceed. <a href="https://webstore.iec.ch/en/publication/2015">IEC 60386</a>, <a href="https://webstore.iec.ch/en/publication/2014">IEC 60386 Amendment 1</a>, <a href="https://www.aes.org/publications/standards/preview.cfm?ID=15">AES6</a>, <a href="https://knowledge.bsigroup.com/products/method-of-measurement-of-speed-fluctuations-in-sound-recording-and-reproducing-equipment">BS 4847</a></li>
+<li><strong>NAB average-responding RMS</strong> uses a 3 kHz tone. It averages rectified changes and applies the response of a volume-unit meter to estimate peaks that recur. It reports RMS for a sine wave change. <strong>JIS square-law RMS</strong> also uses 3 kHz. It squares the changes before it averages them and measures over a longer time. <a href="https://www.worldradiohistory.com/Archive-NAB-Publications/NAB-Standards-Magnetic-Tape-Recording-1965.pdf">NAB reel-to-reel standard</a>, <a href="https://www.audioprecision.com/fileadmin-ap/technical-library/APWINforSystemTwoUserManual20.pdf">Audio Precision System Two manual</a></li>
+</ul>
+<p>The named methods estimate what those meters would read. To compare two runs, use the same test media, tone, input, method, weighting and length. To set keys, search <strong>AUdit → Keyboard Shortcuts…</strong> for <strong>Speed and Wow &amp; Flutter</strong>. You can assign the menu command or the window controls. <strong>Stop or Cancel</strong> follows the task that is running.</p>
+</main>
+</body>
+</html>

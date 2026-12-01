@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Combine two recordings with a crossfade</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#arrange-and-mix-a-project">Arrange and mix a project</a></nav>
+<main>
+<h1 id="combine-two-recordings-with-a-crossfade">Combine two recordings with a crossfade</h1>
+<ol>
+<li>
+<p>In the incoming waveform, mark and <strong>Copy</strong> the sound to overlap. In the destination waveform, mark the passage it will meet. Both ranges must be long enough for the overlap.</p>
+</li>
+<li>
+<p>Choose <strong>Edit → Clipboard Operations → Crossfade Clipboard…</strong>. Choose <strong>Clipboard placement → After selection</strong> to fade from the destination into the pasted audio. Choose <strong>Before selection</strong> to fade from the clipboard into the destination. Enter <strong>Overlap in seconds</strong> up to the shorter of the two durations. Enter zero to place the sounds end to end.</p>
+<figure><a href="../images/crossfade.png" class="screenshot-link" aria-label="View full size. Crossfade Clipboard sheet with After selection placement, a one-second overlap, an Equal power curve and a Preview button."><img src="../images/crossfade.png" alt="Crossfade Clipboard sheet with After selection placement, a one-second overlap, an Equal power curve and a Preview button." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Under <strong>Fade curve</strong>, choose <strong>Equal power</strong> to keep the perceived level steady across many unrelated sounds. Choose <strong>Linear</strong> for a straight change in amplitude. Use <strong>Preview</strong> to hear the join and <strong>Stop Preview</strong> to stop. Choose <strong>Apply</strong> to keep it.</p>
+</li>
+</ol>
+<p>To soften a cut you have already made in a waveform, use <strong>Edit → Selection → Blend at Bracket…</strong>. The <strong>Maximum overlap</strong> readout gives the longest blend the two sides can support.</p>
+<p>To set the entrances and fades apart from one another, import each sound onto its own project track. Set its start and fades in <strong>Track Settings… → Clips</strong>. Set gain and pan as you listen. Save the project to keep those choices editable.</p>
+<p>To fade a cut between two project clips:</p>
+<ol>
+<li>Pause or stop with the playhead at the join. Select its unlocked track and choose <strong>Both Channels</strong>. Choose <strong>Edit → Tracks → Clips → Crossfade at Cut…</strong>, or use the lane’s context menu or VoiceOver actions. AUdit needs source audio beyond the two clip edges. A gap or an overlap with no clear pair of clips blocks the command.</li>
+<li>Set <strong>Duration</strong> in <strong>Milliseconds</strong> or <strong>Sample frames</strong>. It starts at 10 ms, or less if the join needs it. Choose <strong>Preview</strong> to hear the linear fade in the mix. The track has to be audible. Use <strong>Stop Preview</strong> to stop listening.</li>
+<li>Choose <strong>Apply</strong> to keep the fade or <strong>Cancel</strong> to close the sheet. Later audio and other tracks stay in time. <strong>Undo</strong> restores the old join. Assign a key for the command in <strong>Keyboard Shortcuts…</strong>.</li>
+</ol>
+<p>You can also open <strong>Crossfade at Cut…</strong> from the crossed lines in a selected clip’s name strip. Choose <strong>Both Channels</strong>. At a join you can fade, click the handle for the usual length. Drag it away from the join to set the length. Press Escape to cancel a drag. Use <strong>Preview</strong>, <strong>Apply</strong> or <strong>Cancel</strong> in the sheet.</p>
+</main>
+</body>
+</html>

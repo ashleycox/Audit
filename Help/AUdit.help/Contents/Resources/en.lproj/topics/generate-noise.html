@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Generate noise</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#generate-audio">Generate audio</a></nav>
+<main>
+<h1 id="generate-noise">Generate noise</h1>
+<p>In a waveform, put the playhead where the noise should start. Choose the edit channels. For an insert, set <strong>Duration (seconds)</strong> from one frame to 24 hours. To fill a marked range, choose <strong>Edit → Replace → Selection with Noise…</strong>. The sheet shows its length.</p>
+<ol>
+<li>
+<p>To insert, choose <strong>Tools → Generate → Noise…</strong>. Pick <strong>Noise colour</strong>. <strong>White</strong> gives about the same power per hertz. <strong>Pink</strong> spreads power more evenly by octave. <strong>Brown</strong> has more bass. <strong>Blue</strong> and <strong>Violet</strong> put more weight on high frequencies, with Violet the brighter of the two.</p>
+<figure><a href="../images/noise.png" class="screenshot-link" aria-label="View full size. Generate Noise set to one second of white noise, with controls for distribution, cutoffs, seed, channel signals and peak level."><img src="../images/noise.png" alt="Generate Noise set to one second of white noise, with controls for distribution, cutoffs, seed, channel signals and peak level." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>To set the shape by hand, pick <strong>Custom spectrum</strong>. Enter 2–128 <strong>Spectrum points</strong> in ascending order, such as <code>100@-12 1000@0</code>. Use a frequency above zero and no higher than half the sample rate. Set each gain from −100 to +30 dB. <strong>Low cutoff (Hz)</strong> and <strong>High cutoff (Hz)</strong> set a band for any colour. You can set the low edge to zero. A blank high edge uses half the sample rate.</p>
+</li>
+<li>
+<p>Under <strong>Source distribution</strong>, choose uniform samples or a Gaussian source with more values near the middle. Set <strong>Peak level (dBFS)</strong> from −180 to 0. For two or more target channels, choose <strong>Channel signals → Identical</strong> to share one signal. Choose <strong>Independent</strong> to give each channel its own noise.</p>
+</li>
+<li>
+<p>To generate the same noise again, enter a nonnegative whole number in <strong>Random seed</strong>. The field accepts 64-bit integers. Use that number with the same length, rate, channels and settings to repeat the sample, for example to compare two filters on the same noise. Leave the field blank for new noise each time. Choose <strong>Insert</strong> or <strong>Replace</strong> and play the selection to check it.</p>
+</li>
+</ol>
+<p>An insert shifts only the target channels and pads shorter ones at the end. Use <strong>Edit → Undo</strong> to reverse the edit. Set your defaults in <strong>AUdit → Settings… → Generators → Noise</strong>.</p>
+</main>
+</body>
+</html>

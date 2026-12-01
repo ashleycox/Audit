@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(512 512) scale(1.14) translate(-515 -499)">
+    <!-- Use the same centred transform as the flange so the spindle and reel stay aligned. -->
+    <path fill="#ACBDC7" fill-rule="evenodd" d="M515,437 A51,51 0 1 1 413,437 A51,51 0 1 1 515,437Z
+        M458,413
+        C463,412 465,408 465,403 Q466,398 471,400 L478,402 Q482,404 480,409 C478,414 478,418 481,421
+        A24,24 0 0 1 486,445 C484,449 486,454 490,457 Q494,460 491,464 L486,470 Q483,473 479,469 C475,465 472,465 468,466
+        A25,25 0 0 1 446,456 C443,452 439,452 434,453 Q429,454 428,448 L427,441 Q426,436 432,435 C437,435 441,433 442,428
+        A24,24 0 0 1 458,413Z"/>
+  </g>
+</svg>

@@ -1,0 +1,319 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import AUdit
+
+@MainActor struct AnalysisWorkflowTests {
+    @MainActor private struct Fixture {
+        let document = SoundDocument()
+        let editor: EditorSession
+        let model: AnalysisWorkspace
+        let preview = SilentPlayback()
+        let defaults: UserDefaults
+        let domain = UUID().uuidString
+        init() throws {
+            defaults = try #require(UserDefaults(suiteName: domain))
+            let source = try AudioClip(samples: [[Float](repeating: 0.125, count: 8000)], sampleRate: 8000)
+            editor = EditorSession(clip: source, displayName: "Interview", speech: .init(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                   defaults: defaults, audio: SilentPlayback())
+            document.waveform = editor
+            document.displayName = "Interview"
+            model = AnalysisWorkspace(document: document, defaults: defaults, transport: preview)
+        }
+        func populate() {
+            model.editCaptions([
+                .init(kind: .transcript, range: 160..<1600, text: "First take.", confidence: 0.95,
+                      words: [.init(text: "First", range: 160..<700, confidence: 0.95), .init(text: "take.", range: 730..<1600, confidence: 0.92)]),
+                .init(kind: .transcript, range: 4000..<7200, text: "Keep the second take.", confidence: 0.89,
+                      words: [.init(text: "Keep", range: 4000..<4800, confidence: 0.9), .init(text: "the", range: 4800..<5120, confidence: 0.8),
+                              .init(text: "second", range: 5120..<6200, confidence: 0.9), .init(text: "take.", range: 6400..<7200, confidence: 0.88)])
+            ])
+        }
+        func close() { model.cancel(); model.stopPreview(); document.close(); defaults.removePersistentDomain(forName: domain) }
+    }
+
+    @Test func transcriptPhraseCanBeHeardAndBracketedWithoutMovingWhileBrowsing() async throws {
+        let f = try Fixture(); defer { f.close() }; f.populate()
+        f.editor.select(30..<120)
+        f.model.kind = .word; f.model.query = "second take"
+        let row = try #require(f.model.selected)
+        #expect(row.range == 5120..<7200)
+        #expect(f.editor.selection == 30..<120)
+        // Audition through the browser before placing either bracket. Playback during review must leave the
+        // editor's position and original selection unchanged until an explicit placement.
+        f.model.audition(row.range)
+        await f.model.waitForOperation()
+        #expect(f.preview.isRunning)
+        #expect(f.editor.position == 0 && f.editor.selection == 30..<120)
+        f.model.place(.both)
+        #expect(f.editor.selection == row.range)
+        f.model.addCues([row, row])
+        #expect(f.editor.clip.cuePoints == [.init(frame: 5120, name: "second take")])
+    }
+
+    @Test func markingAFindingAcrossTheOtherBracketUsesDocumentBoundaries() throws {
+        let f = try Fixture(); defer { f.close() }; f.populate()
+        f.model.query = "second"
+        f.model.kind = .word
+        f.editor.select(40..<80)
+        f.model.place(.start)
+        #expect(f.editor.selection == 5120..<8000)
+        f.model.query = "First"
+        f.model.place(.finish)
+        #expect(f.editor.selection == 0..<700)
+        #expect(f.editor.position == 0)
+    }
+
+    @Test func audioEditsMoveOnlySurvivingFindingsAndUndoRestoresTheCorrection() throws {
+        let f = try Fixture(); defer { f.close() }; f.populate()
+        let original = f.editor.clip
+        let trimmed = original.sliced(2000..<8000)
+        f.editor.change(to: trimmed, playhead: 0, selected: 0..<100, name: "Trim")
+        f.model.synchronize()
+        #expect(f.model.results.captions.count == 1)
+        #expect(f.model.results.captions.first?.range == 2000..<5200)
+        f.editor.change(to: original, playhead: 0, selected: 0..<100, name: "Restore")
+        f.model.synchronize()
+        #expect(f.model.results.captions.count == 2)
+        var changed = f.model.results.captions
+        changed[0].correct("Opening take.")
+        f.model.editCaptions(changed)
+        #expect(f.model.results.captions[0].words.isEmpty)
+        #expect(f.model.results.rows.contains { $0.title == "Opening take." })
+    }
+
+    @Test func recordingQualityKeepsTheOverloadWarningOnlyAtTheUnchangedClip() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let session = TimelineSession(speech: speech, defaults: defaults, transport: SilentTimelinePlayback())
+        let document = TimelineDocument()
+        defer { document.close(); defaults.removePersistentDomain(forName: domain) }
+        let samples = Array(repeating: Float(1.125), count: 16)
+        let audio = try AudioClip(samples: [samples, samples], sampleRate: 8_000)
+        let asset = UUID()
+        let first = TimelineRegion(asset: asset, name: "First", start: 0, source: 0..<16)
+        let second = TimelineRegion(asset: asset, name: "Repeat", start: 32, source: 0..<16)
+        let track = TimelineTrack(name: "Voice", regions: [first, second], format: .stereo)
+        session.load(.init(sampleRate: audio.sampleRate, tracks: [track], assets: [asset: audio]))
+        document.attach(session)
+        let model = AnalysisWorkspace(document: document, defaults: defaults, transport: SilentPlayback())
+        func overloadPositions() -> Set<Range<Int>> { Set(model.results.rows.filter { $0.kind == .overload }.map(\.range)) }
+
+        model.run(.quality)
+        await model.waitForOperation()
+        try #require(overloadPositions() == [0..<16, 32..<48])
+        var changed = first
+        changed.gainDB = -12
+        try #require(session.applyClipEdit(changed, replacing: first, on: track.id))
+        model.synchronize()
+        #expect(overloadPositions() == [32..<48])
+    }
+
+    @Test func analysisArchiveRejectsDifferentSamplesWithMatchingLengthAndRate() async throws {
+        let f = try Fixture(); defer { f.close() }; f.populate()
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await AnalysisArchive.save(f.model.results, for: f.editor.clip, to: url)
+        let restored = try await AnalysisArchive.load(url, for: f.editor.clip)
+        #expect(restored.captions == f.model.results.captions)
+        let other = try AudioClip.silence(frames: 8000, sampleRate: 8000, channels: 1)
+        await #expect(throws: (any Error).self) { try await AnalysisArchive.load(url, for: other) }
+    }
+
+    @Test func loudestPassageUsesWindowEnergyInTheRequestedRange() async throws {
+        let samples = Array(repeating: Float(0.1), count: 1000) + Array(repeating: Float(0.6), count: 400)
+        let clip = try AudioClip(samples: [samples], sampleRate: 1000)
+        let row = try await PassageLoudness.strongest(clip, range: 200..<1400)
+        #expect(row.range == 1000..<1400)
+    }
+
+    @Test func projectCuesSurviveReopeningAndMoveWithWholeProjectRipple() throws {
+        let f = try Fixture(); defer { f.close() }
+        let id = UUID(), clip = f.editor.clip
+        var track = TimelineTrack(name: "Voice")
+        track.regions = [.init(asset: id, name: "Take", start: 0, source: 0..<clip.frameCount)]
+        var project = TimelineProject(sampleRate: clip.sampleRate, tracks: [track], assets: [id:clip])
+        project.projectCues = [.init(frame: 3200, name: "Answer")]
+        try project.delete(100..<900, in: [track.id], closeGap: true)
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try TimelineArchive.write(project, to: url)
+        #expect(try TimelineArchive.read(from: url).mixCues == [.init(frame: 2400, name: "Answer")])
+    }
+
+    @Test func findingMenuValidationHonoursEmptyAndBusyDocuments() throws {
+        let f = try Fixture(); defer { f.close() }
+        #expect(AnalysisWindows.can(.browseAnalysis, document: f.document))
+        #expect(!AnalysisWindows.can(.selectFinding, document: f.document))
+        let model = AnalysisWindows.model(f.document)
+        model.editCaptions([.init(kind: .transcript, range: 100..<300, text: "Speech", confidence: nil)])
+        #expect(AnalysisWindows.perform(.selectFinding, document: f.document))
+        #expect(f.editor.selection == 100..<300)
+        f.editor.documentAllowsEdits = { false }
+        #expect(!AnalysisWindows.perform(.selectFinding, document: f.document))
+        #expect(!AnalysisWindows.can(.browseAnalysis, document: f.document))
+        f.editor.documentAllowsEdits = { true }
+        f.editor.change(to: .empty, playhead: 0, selected: 0..<0, name: "Empty")
+        #expect(!AnalysisWindows.can(.browseAnalysis, document: f.document))
+    }
+
+    @Test func silencingTranscriptAudioAndUndoPreserveSurroundingSamplesAndWordFocus() throws {
+        let f = try Fixture(); defer { f.close() }; f.populate()
+        let undo = UndoManager()
+        undo.groupsByEvent = false; f.editor.undoManager = undo
+        f.model.kind = .word; f.model.query = "second"
+        let id = try #require(f.model.selectedID)
+        f.model.rebuildList()
+        #expect(f.model.selectedID == id)
+        undo.beginUndoGrouping()
+        // Apply the edit through the selected transcript finding while a native undo group is open. Muting
+        // keeps document length, so the fixture can compare the exact samples around the phrase before and
+        // after undo.
+        f.model.editAudio(.mute)
+        undo.endUndoGrouping()
+        #expect(f.editor.clip.frameCount == 8000)
+        #expect(f.editor.clip.interleaved(5119..<5121) == [0.125, 0])
+        #expect(f.editor.clip.interleaved(6199..<6201) == [0, 0.125])
+        #expect(f.model.results.captions.count == 1)
+        undo.undo()
+        f.model.synchronize()
+        #expect(f.editor.clip.interleaved(5119..<5121) == [0.125, 0.125])
+        #expect(f.model.results.captions.count == 2)
+        #expect(f.model.selected?.id == id)
+    }
+
+    @Test func recordingImportsSurviveBusyFinishAndUndoableCaptionCorrections() throws {
+        let f = try Fixture(); defer { f.close() }
+        f.editor.documentAllowsEdits = { false }
+        let row = AudioLandmark(kind: .transcript, range: 42..<419, text: "Before", sourceLabel: "Microphone")
+        AnalysisWindows.importRecording([row], waveform: f.editor)
+        AnalysisWindows.importRecording([row], waveform: f.editor)
+        f.editor.documentAllowsEdits = { true }
+        let state = AnalysisWindows.model(f.document)
+        #expect(state.results.captions.count == 1)
+        var edited = row; edited.correct("After")
+        state.editCaptions([edited])
+        state.undoAnalysis()
+        #expect(state.selected?.title == "Before")
+        state.redoAnalysis()
+        #expect(state.selected?.title == "After")
+    }
+
+    @Test func overlappingNamedMicrophonesResumeTheFirstTurnAtTheCorrectFrame() {
+        let a = UUID(), b = UUID()
+        let captions = [AudioLandmark(kind: .transcript, range: 10..<90, text: "First", sourceLabel: "Host", sourceTrack: a),
+                        AudioLandmark(kind: .transcript, range: 25..<50, text: "Second", sourceLabel: "Guest", sourceTrack: b)]
+        let turns = TranscriptTurns.findings(in: captions)
+        #expect(turns.map(\.range) == [10..<25, 25..<50, 50..<90])
+        #expect(turns.map(\.trackID) == [a, nil, a])
+        #expect(turns[1].title == "Guest + Host")
+    }
+
+    @Test func repeatedTakesRetainSourceAndReportSeparateOccurrences() async throws {
+        let a = UUID(), b = UUID()
+        let rows = [AudioLandmark(kind: .transcript, range: 30..<340, text: "Keep this take.", sourceLabel: "Presenter", sourceTrack: a),
+                    AudioLandmark(kind: .transcript, range: 450..<930, text: "Keep this take.", sourceLabel: "Guest", sourceTrack: b)]
+        let found = try await RepeatedTakes.find(in: rows, range: 0..<1000)
+        #expect(found.map(\.range) == rows.map(\.range))
+        #expect(found.map(\.trackID) == [a, b])
+        #expect(found[1].detail.contains("2 of 2"))
+    }
+
+    @Test func aRepeatedLongSentenceProducesOneWholePassagePerTake() async throws {
+        let text = "The morning train is waiting at the station for passengers to arrive"
+        let rows = [AudioLandmark(kind: .transcript, range: 10..<300, text: text),
+                    AudioLandmark(kind: .transcript, range: 700..<990, text: text)]
+        let found = try await RepeatedTakes.find(in: rows, range: 0..<1000)
+        #expect(found.map(\.title) == [text, text])
+        #expect(found.map(\.range) == [10..<300, 700..<990])
+    }
+
+    @Test func boundFindingCommandsUseTheDocumentMenuAndKeepTheOtherBracket() throws {
+        let f = try Fixture(); defer { f.close() }
+        let original = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus)
+        defer { (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus) = original }
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 420, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let controller = NSWindowController(window: window)
+        f.document.addWindowController(controller)
+        let store = ShortcutStore(defaults: f.defaults)
+        let menus = ApplicationMenus(shortcuts: store, keyWindow: { window })
+        menus.install()
+        let state = AnalysisWindows.model(f.document)
+        state.editCaptions([.init(kind: .transcript, range: 42..<419, text: "Line")])
+        f.editor.select(0..<600)
+        try store.assign(.init("9", [.command, .option]), to: .setStartAtFinding)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "9", charactersIgnoringModifiers: "9", isARepeat: false, keyCode: 25))
+        #expect(InterfaceShortcuts().handle(event, store: store, keyWindow: window, performCommand: menus.performShortcut))
+        #expect(f.editor.selection == 42..<600)
+        let analysis = try #require(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
+        menus.menuNeedsUpdate(analysis)
+        let submenu = try #require(analysis.item(withTitle: "Findings")?.submenu)
+        let item = try #require(submenu.item(withTitle: EditorCommand.setFinishAtFinding.title))
+        try #require(item.isEnabled && menus.validateMenuItem(item))
+        submenu.performActionForItem(at: submenu.index(of: item))
+        #expect(f.editor.selection == 42..<419)
+        f.editor.documentAllowsEdits = { false }
+        #expect(!menus.performShortcut(.setStartAtFinding))
+    }
+
+    @Test func measurementArchiveRestoresTheAccessibleGraph() async throws {
+        let f = try Fixture(); defer { f.close() }
+        f.model.run(.quality); await f.model.waitForOperation()
+        let original = try #require(f.model.results.quality)
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await AnalysisArchive.save(f.model.results, for: f.editor.clip, to: url)
+        let restored = try #require(try await AnalysisArchive.load(url, for: f.editor.clip).quality)
+        #expect(restored.findings == original.findings)
+        #expect(restored.envelope.map(\.range) == original.envelope.map(\.range))
+    }
+
+    @Test(.enabled("Requires the local Apple Intelligence system model") { AnalysisLanguage.available })
+    func systemModelProposesMeasuredCommandAndGroundsChapterTimes() async throws {
+        let proposed = try await AnalysisLanguage.interpret("Find the loudest passage on the left channel.")
+        #expect(proposed == .loudest(0))
+        let excerpts = [AnalysisFinding(kind: .transcript, range: 12..<100, title: "First, we discuss the price of tickets and how to buy a weekly pass."),
+                        AnalysisFinding(kind: .transcript, range: 201..<499, title: "Now we turn to a new topic: how the railway repairs its trains overnight.")]
+        // Treat generated chapter text as a proposal but require its range and supporting details to come
+        // from a supplied excerpt. This keeps model output grounded in the document times.
+        let chapters = try await AnalysisLanguage.chapters(in: excerpts)
+        #expect(!chapters.isEmpty)
+        #expect(chapters.allSatisfy { chapter in excerpts.contains { $0.title == chapter.detail && $0.range == chapter.range } })
+    }
+
+    @Test func analysisBrowserAndSettingsRenderOffscreen() async throws {
+        let f = try Fixture(); defer { f.close() }; f.populate()
+        f.editor.seek(to: 4000)
+        f.model.run(.quality)
+        await f.model.waitForOperation()
+        f.model.kind = .transcript
+        for name in ["findings", "captions", "measurements", "playback", "commands", "settings"] {
+            let controller: NSViewController
+            if let tab = AnalysisTab.allCases.first(where: { $0.rawValue.lowercased() == name }) {
+                f.model.tab = tab
+                controller = ShortcutSurface.hosting(AnalysisBrowser(model: f.model))
+            } else {
+                controller = ShortcutSurface.hosting(AnalysisSettings().defaultAppStorage(f.defaults))
+            }
+            let window = NSWindow(contentViewController: controller)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            for (appearance, width, height) in [(NSAppearance.Name.darkAqua, 580, 460), (.aqua, 740, 620), (.darkAqua, 1200, 860)] {
+                window.appearance = NSAppearance(named: appearance)
+                window.setContentSize(.init(width: width, height: height))
+                let content = try #require(window.contentView)
+                content.layoutSubtreeIfNeeded()
+                let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+                content.cacheDisplay(in: content.bounds, to: rep)
+                let data = try #require(rep.representation(using: .png, properties: [:]))
+                #expect(data.count > 2000)
+                if let output = ProcessInfo.processInfo.environment["AUDIT_ANALYSIS_PREVIEWS"] {
+                    try data.write(to: URL(filePath: output).appending(path: "\(name)-\(width).png"))
+                }
+            }
+        }
+    }
+}

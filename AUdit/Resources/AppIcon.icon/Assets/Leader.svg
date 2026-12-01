@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(512 512) scale(1.14) translate(-515 -499)">
+    <!-- Keep the leader on a separate layer from the tape winding and splice so they can overlap in
+         the icon stack.
+    -->
+    <path fill="#FF8D43" d="M240 465
+      C235 540 280 614 347 662
+      C460 742 541 804 649 796
+      C743 790 807 721 827 620
+      Q830 608 820 613 L793 627 Q786 630 783 639
+      C757 711 712 746 648 750
+      C560 755 486 686 381 609
+      C336 575 315 530 319 475 Z"/>
+  </g>
+</svg>

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Use the audio clipboard</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
+<main>
+<h1 id="use-the-audio-clipboard">Use the audio clipboard</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#paste-into-a-waveform">Paste into a waveform</a></li>
+    <li><a href="#copy-or-paste-clips-on-a-timeline">Copy or paste clips on a timeline</a></li>
+    <li><a href="#trim-the-ends-or-blend-a-join">Trim the ends or blend a join</a></li>
+  </ul>
+</nav>
+<p>Drag over the sound to mark what you want. Click <strong>Copy</strong> in the waveform toolbar or press <strong>Command+C</strong> or <strong>Control+C</strong>. Waveforms and projects share the last audio you copied or cut.</p>
+<figure><a href="../images/clipboard-toolbar.png" class="screenshot-link" aria-label="View full size. Cut, Copy and Paste in the waveform toolbar."><img src="../images/clipboard-toolbar.png" alt="Cut, Copy and Paste in the waveform toolbar." loading="lazy" decoding="async" /></a></figure>
+<h2 id="paste-into-a-waveform">Paste into a waveform</h2>
+<p>Set the start bracket where you want the copy to go. Choose <strong>Edit → Paste</strong>. Under <strong>Edit → Clipboard Operations</strong>, use <strong>Paste at File Beginning</strong>, <strong>Paste at File End</strong>, <strong>Paste at Selection Finish</strong> or <strong>Paste into New Sound</strong> to choose a different place. For edits within the sound, use these commands:</p>
+<ul>
+<li><strong>Replace with Clipboard</strong> swaps the marked span for the copy.</li>
+<li><strong>Overwrite with Clipboard</strong> starts at the start bracket and writes over the same length as the copy.</li>
+<li><strong>Mix Clipboard</strong> adds the sound to the audio at the start bracket.</li>
+</ul>
+<p>AUdit changes the pasted sound to match the file’s sample rate and channels. When you paste all channels, named markers come with the sound. They also follow edits that move time across all channels, such as Reverse. If a moved mark lands on one you left intact, the mark at that spot keeps its name. Edits on just some channels keep the shared marks in place.</p>
+<h2 id="copy-or-paste-clips-on-a-timeline">Copy or paste clips on a timeline</h2>
+<p>Mark a range and select the tracks you want to copy. <strong>Edit → Copy</strong> keeps their clips and gaps. Move the playhead and choose <strong>Edit → Paste</strong>. You can press <strong>Command+V</strong> during play to place the copy where you hear it.</p>
+<p>A copy from a waveform becomes one clip on the first selected track, or makes a track in an empty project. If the rates differ, AUdit pauses to convert it and keeps the paste point. Copy from one track to paste its sound into a waveform or use it in Noise Reduction or Censor Tone. The copy includes clip gain, fades, overlaps and gaps. A copy of several tracks stays available for a paste on a timeline.</p>
+<h2 id="trim-the-ends-or-blend-a-join">Trim the ends or blend a join</h2>
+<p><strong>Trim Beginning</strong> cuts what comes before the start bracket. <strong>Trim End</strong> cuts what follows the finish. With just some channels selected, trim leaves silence in those parts. This keeps all channels lined up. <strong>Copy Selection to File</strong> saves the marked time and edit channels in their own file.</p>
+<p>To smooth the join after a cut, choose <strong>Edit → Selection → Blend at Bracket…</strong>. Pick <strong>Start</strong>, <strong>Finish</strong> or <strong>Both</strong>. Set the overlap in seconds and choose a linear or equal-power fade. If all channels are selected, each join shortens the file by the amount of overlap. <strong>Start</strong> also works when both brackets sit at the cut.</p>
+</main>
+</body>
+</html>

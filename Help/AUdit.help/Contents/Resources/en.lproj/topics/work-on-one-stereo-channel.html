@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Work on one stereo channel</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
+<main>
+<h1 id="work-on-one-stereo-channel">Work on one stereo channel</h1>
+<p>In a stereo waveform, use <strong>Edit channels</strong> above the waveform. On a timeline, use <strong>Edit target</strong>. Pick <strong>Both Channels</strong>, <strong>Left Only</strong> or <strong>Right Only</strong>. The brackets and playhead stay put, and <strong>View → Selection</strong> has the same commands. A sound with more than two channels has a picker for each one.</p>
+<p>In the waveform, press <strong>Control+Shift+L</strong> to toggle the left channel or <strong>Control+Shift+R</strong> to toggle the right. Press <strong>Control+Shift+B</strong> to bring back all channels.</p>
+<figure><a href="../images/stereo-channel.png" class="screenshot-link" aria-label="View full size. Left Only is selected. The left waveform is bright and the right is dim."><img src="../images/stereo-channel.png" alt="Left Only is selected. The left waveform is bright and the right is dim." loading="lazy" decoding="async" /></a></figure>
+<p>To remove hum on the right side, follow these steps:</p>
+<ol>
+<li>In a project, click the affected track first. Choose <strong>Right Only</strong>. Mark a spot that has the hum and no sound you want to keep. Choose <strong>Effects → Copy Noise Profile</strong>.</li>
+<li>Mark the part you want to clean. Use <strong>Command+A</strong> for the full length. Open <strong>Noise Reduction</strong> and choose the clipboard noise profile. Check the target at the top of the effect panel. <strong>Peak Normalise</strong> and <strong>Apply Plug-ins to Selection</strong> use the same channel choice. <strong>Tools → Read Aloud → Read Edit Target</strong> reads the time as well.</li>
+<li>Turn on <strong>Preview with other channels</strong> to hear the untouched side with the result. In a project, use <strong>Preview with project mix</strong> to hear backing tracks and master effects. Turn it off to hear just the target. Click <strong>Apply</strong> once the preview sounds right.</li>
+</ol>
+<p>A repair leaves other clips that use the same source in place. If you select several tracks, Apply changes the marked passage on each affected track in one undo step. The effect panel names the track it measures.</p>
+</main>
+</body>
+</html>

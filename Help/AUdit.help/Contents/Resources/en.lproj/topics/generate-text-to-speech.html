@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Generate text to speech</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#generate-audio">Generate audio</a></nav>
+<main>
+<h1 id="generate-text-to-speech">Generate text to speech</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#download-a-voice">Download a voice</a></li>
+    <li><a href="#choose-which-marks-to-speak">Choose which marks to speak</a></li>
+    <li><a href="#set-defaults-and-work-from-the-keyboard">Set defaults and work from the keyboard</a></li>
+  </ul>
+</nav>
+<ol>
+<li>
+<p>Open a waveform or choose <strong>File → New → New Sound</strong>. Put the playhead at the first word’s time and pick the edit channels. Choose <strong>Tools → Generate → Text to Speech…</strong>. The sheet shows the channels and insert time.</p>
+</li>
+<li>
+<p>Type or paste into <strong>Text to speak</strong>, or choose <strong>Open Text File…</strong>. AUdit reads plain text, RTF, Word DOC or DOCX, HTML and Markdown. Check the words and edit them in the text field. With a draft in place, choose <strong>Replace Text</strong> to use the file or <strong>Keep Current Text</strong> to keep the draft. Press Command+Z in the text field to undo a replacement.</p>
+<figure><a href="../images/speech-generator.png" class="screenshot-link" aria-label="View full size. Text to Speech sheet showing the script field, Open Text File, and controls for voice, speaking rate, pitch, intonation, volume and punctuation."><img src="../images/speech-generator.png" alt="Text to Speech sheet showing the script field, Open Text File, and controls for voice, speaking rate, pitch, intonation, volume and punctuation." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Choose <strong>Voice</strong>. <strong>System default</strong> lets macOS pick the voice. Named voices show their language and may say Enhanced or Premium. Open <strong>Manage System Voices…</strong> to get more. Siri voices appear if macOS shares them with the app. If you see <strong>Selected voice unavailable</strong>, choose <strong>System default</strong> or another installed voice so you can preview and insert.</p>
+</li>
+<li>
+<p>Use the sliders for <strong>Speaking rate</strong>, <strong>Pitch</strong> and <strong>Volume</strong>. The factory rate is halfway up the slider (50%). Pitch starts at 1.00× and ranges from 0.50× to 2.00×. Volume runs from silent (0%) to full level (100%). Under <strong>Intonation</strong>, <strong>Natural</strong> keeps the voice’s own inflection. <strong>Rising phrase endings</strong> lifts the pitch before a pause or at the end. <strong>Falling phrase endings</strong> lowers it there. AUdit bends the last part of each phrase and keeps the pauses. Use <strong>Preview</strong> to compare one sentence.</p>
+</li>
+<li>
+<p>Choose <strong>Punctuation</strong>. <strong>Speak none</strong> gives the voice your text as typed. A comma can still make the voice pause. <strong>Speak all</strong> reads the English names of the marks, even in words or numbers. <strong>Speak some</strong> reads marks in your <strong>Punctuation list</strong> and leaves the rest to the voice. With either <strong>Speak all</strong> or <strong>Speak some</strong>, turn on <strong>Use punctuation for phrasing</strong> to let the marks also guide the phrase.</p>
+</li>
+<li>
+<p>Choose <strong>Preview</strong> to hear the start. The default is 240 characters. Set <strong>Preview length (characters)</strong> in <strong>AUdit → Settings… → Generators → Text to Speech</strong> to change it. <strong>Stop Preview</strong> stops the sound. Click <strong>Insert</strong> to speak the whole script. Use <strong>Stop Generating</strong> to return to your draft. Some voices finish their current short phrase before you can use the generator again. When AUdit finishes, the sheet closes and the new speech is selected. Play it to check it, or use <strong>Edit → Undo</strong> to remove it.</p>
+</li>
+</ol>
+<p>AUdit adds speech at the playhead and keeps the marked audio. It converts the speech to the document rate and copies it to each target channel. If you target one side of a stereo file, later audio on that side moves. The other side keeps its time.</p>
+<h2 id="download-a-voice">Download a voice</h2>
+<p>Choose <strong>Manage System Voices…</strong> under <strong>Voice</strong> in the sheet or in <strong>AUdit → Settings… → Generators → Text to Speech</strong>. In <strong>System Settings → Accessibility → Read &amp; Speak</strong>, click the <strong>Info</strong> button by <strong>System voice</strong>. Pick a language and select a voice to download. Click <strong>Play</strong> to hear a sample. If AUdit shows directions instead, click <strong>Open System Settings</strong> and follow that path.</p>
+<p>When the download ends, go back to AUdit and choose the new voice in <strong>Voice</strong>. Your Mac can keep its usual voice while you use a different one for the script. <a href="https://support.apple.com/en-gb/guide/mac-help/mchlp2290/mac">Apple’s guide to downloading voices</a></p>
+<h2 id="choose-which-marks-to-speak">Choose which marks to speak</h2>
+<p>Type “Wait, listen” and choose <strong>Speak all</strong>. With <strong>Use punctuation for phrasing</strong> off, you hear “Wait comma listen” in one run. Turn it on to hear a pause after “Wait” before the voice says “comma”. A question mark can shape the question before the voice reads its name. AUdit names a comma or full stop between digits without a phrase break. The pause and pitch depend on the voice. Preview your line with the box off and on.</p>
+<p>Choose <strong>Speak some</strong>, then <strong>Punctuation Lists…</strong>. The starting custom list says “comma”, “full stop” and “left bracket” for those marks. To read both brackets in <code>[intro]</code>, choose <strong>Add Entry…</strong>. Type <code>]</code> in <strong>Punctuation</strong> and “right bracket” in <strong>Speak as</strong>, then click <strong>Add</strong>. You can put up to sixteen marks in a row in one entry, such as <code>...</code> for “ellipsis”. AUdit uses the longest match.</p>
+<p>Select a row in <strong>Punctuation entries</strong>. Choose <strong>Edit Entry…</strong> and <strong>Save</strong> to change it, or <strong>Remove Entry</strong> to remove it. Choose <strong>Done</strong> to use the list as it is. A list for one insert can stay unnamed.</p>
+<p>To keep a list, fill in <strong>Preset name</strong> and click <strong>Save New Preset</strong>. Pick it from <strong>Punctuation list</strong> to load it. After an edit or name change, click <strong>Update Preset</strong>. To remove it, choose <strong>Delete Preset…</strong> and confirm with <strong>Delete</strong>. The entries stay in your custom list.</p>
+<h2 id="set-defaults-and-work-from-the-keyboard">Set defaults and work from the keyboard</h2>
+<p>Open <strong>AUdit → Settings… → Generators → Text to Speech</strong> to set defaults for the voice, rate, pitch, intonation, volume and punctuation. <strong>Use punctuation for phrasing</strong> sets the start state for any list in a new script. <strong>Punctuation Lists…</strong> opens the same library in Settings and the generator.</p>
+<p>In <strong>Preview length (characters)</strong>, enter a whole number of 1 or more. The next preview uses it even if the sheet is open. AUdit skips white space at the start. It counts script characters before it adds the names of marks. A short script plays in full. <strong>Insert</strong> uses the full script.</p>
+<p>With keyboard navigation on, use Tab and Shift+Tab to move between controls. Return adds a line in <strong>Text to speak</strong>. With VoiceOver, interact with the text area to edit or with the punctuation table to pick a row. The sliders read their values. To set a shortcut for the sheet, look up <strong>Generate Text to Speech…</strong> in <strong>AUdit → Keyboard Shortcuts…</strong>.</p>
+</main>
+</body>
+</html>

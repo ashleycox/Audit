@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Use VoiceOver and customise shortcuts</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#get-started">Get started</a></nav>
+<main>
+<h1 id="use-voiceover-and-customise-shortcuts">Use VoiceOver and customise shortcuts</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#read-and-hear-the-current-edit">Read and hear the current edit</a></li>
+    <li><a href="#find-commands-and-settings">Find commands and settings</a></li>
+    <li><a href="#assign-keys-to-commands-and-controls">Assign keys to commands and controls</a></li>
+    <li><a href="#keep-a-set-of-keys-or-solve-a-clash">Keep a set of keys or solve a clash</a></li>
+  </ul>
+</nav>
+<h2 id="read-and-hear-the-current-edit">Read and hear the current edit</h2>
+<p>Turn on <strong>Settings → Accessibility → Enable Edit Status readout</strong> to read the edit as text or Braille. Choose <strong>Window → Show Edit Status</strong> or press <strong>Control+Shift+I</strong>. It shows play state, playhead, selection start, finish and length, edit target, last edit and any warnings. Click <strong>Refresh</strong> for the state at that moment, or turn on <strong>Update Edit Status during playback</strong> to follow the sound. <strong>Copy Status</strong> copies the text. Click <strong>Close</strong> or press Escape to go back to the editor.</p>
+<p>With VoiceOver, interact with <strong>Full File Overview</strong> to hear the duration, channel format, span on screen, strongest peak and where the sound starts and ends above the activity threshold. The threshold is −60 dBFS by default. Interact with <strong>Waveform Editor</strong> for the playhead, brackets, length, edit channels and peaks in view. Zoom in to check a shorter span. Empty sounds and digital silence have their own readings.</p>
+<p>Open <strong>AUdit → Settings → Accessibility</strong> and choose a play state. Turn the events you want to hear on or off. The defaults confirm bracket and delete commands. While paused, VoiceOver reads the new playhead position when you seek. Hold an arrow key to hear the first move and the spot where you let go. Drag in the overview to hear where it lands. Playback starts with announcements off.</p>
+<p>Choose seconds or frames, the number of decimal places, and whether marks include a time. Set which fields appear for markers, tracks and channels. Use the move buttons to set their order. <strong>Hear Example</strong> reads a sample. <strong>Hear Announcement Example</strong> uses the events for that play state. <strong>Hear Waveform Example</strong> uses the activity threshold. You can turn on more speech while you hold a seek key. You can also set meter readings per play state and choose how often to hear levels and clipping warnings.</p>
+<p><strong>Tools → Read Aloud</strong> reads edit details such as time and channel levels on demand. In a project, <strong>Read Channel Levels</strong> gives peaks for the master outputs and selected tracks at the playhead. The master reading includes master gain and inserts.</p>
+<h2 id="find-commands-and-settings">Find commands and settings</h2>
+<p>Choose <strong>AUdit → Run Command…</strong> or press <strong>Command+Shift+P</strong>. Search by name or description. Click a row or select it with the arrow keys. Click <strong>Run</strong> or press Return. Escape closes the list. <strong>Pin</strong> moves a match to the top of the search. <strong>Unpin</strong> puts it back in order. Use <strong>Settings → Editing</strong> to choose whether to show unavailable commands and their keys. A command uses the window you opened the list from. Turn hover tips on or off with <strong>Settings → Accessibility → Show help tags</strong>.</p>
+<p>Open <strong>Settings…</strong> from the AUdit menu or press <strong>Command+Comma</strong>. Pick a section or search for a control or task, such as “headphones” or “arrows”. Click a result to go to its control. You can see its current and factory values. <strong>Show changed settings</strong> lists your changes. In the open section, <strong>Reset Setting</strong> changes one item and <strong>Reset Section</strong> resets the full section. Project templates, layouts and keys have their own lists.</p>
+<p>Try a search for <strong>MP3 target bitrate</strong>. If the current MP3 mode uses a quality setting, AUdit tells you which modes take a bitrate and puts focus on <strong>MP3 mode</strong>. The search keeps your other encoder choices in place. <strong>Show changed settings</strong> lists each field that differs. Reset one field to keep the other values for that format. You can also reset one VoiceOver speech setting at a time.</p>
+<p>In <strong>General</strong>, pick what AUdit opens on launch. Choose <strong>Editor</strong> to focus the wave or track lane, or <strong>First available control</strong> to use the window’s tab order. In an empty project, focus starts at <strong>Tracks</strong>. When you return to a window, it keeps its focus. Use General to bring back either the layered-save warning or the VoiceOver shortcut warning.</p>
+<p>Use <strong>Display</strong> to set the zoom at open and how the view follows the playhead. Set the overview height, bracket colours and line width, meter floor and peak hold. Named layouts store these choices. When you reopen Settings, it shows the last section you used.</p>
+<h2 id="assign-keys-to-commands-and-controls">Assign keys to commands and controls</h2>
+<p>Open <strong>AUdit → Keyboard Shortcuts…</strong> or the <strong>Shortcuts</strong> pane in Settings. Search by name or key. To bind a button in a sheet or other window, open that window first and click <strong>Refresh Controls</strong>. This works with VoiceOver on or off. Open a context menu to add its actions to the search. Menu names have an <strong>Open Menu</strong> action. You can bind choices in a macOS pop-up and use the key with the pop-up closed.</p>
+<p>Use the window name and the action to tell results apart. For example, a key can press a button, focus a field, change a value or run a VoiceOver action. A key for a control works when the control is available. The generic plug-in editor also lists the plug-in’s published controls.</p>
+<figure><a href="../images/settings-shortcuts.png" class="screenshot-link" aria-label="View full size. Keyboard Shortcuts with the search field and Add, Edit and Remove Shortcut buttons called out."><img src="../images/settings-shortcuts.png" alt="Keyboard Shortcuts with the search field and Add, Edit and Remove Shortcut buttons called out." loading="lazy" decoding="async" /></a></figure>
+<ol>
+<li>Search for <strong>Delete Selection</strong> and select it. Click <strong>Add Shortcut…</strong>. Record <strong>D</strong>, then click <strong>Assign</strong>. The row now lists <strong>Backspace, Forward Delete, D</strong>.</li>
+<li>To change one key, open <strong>Edit Shortcut</strong> and choose it. To remove it, use <strong>Remove Shortcut</strong>. The other keys keep working. You can search for a key name, such as “Forward Delete”.</li>
+</ol>
+<h2 id="keep-a-set-of-keys-or-solve-a-clash">Keep a set of keys or solve a clash</h2>
+<p>Duplicate a preset to name a set of keys, or edit the factory set to make a copy. The assignment sheet lets you use <strong>Record Shortcut</strong> or pick a key and tick its modifiers. The sheet points out a clash. Controls in separate windows or context menus can share a key. A menu and its submenus share one set. Import shows the changes it will make. Export includes the keys for your own controls. Select <strong>Default</strong> to go back to the factory set.</p>
+<p>Function keys can run app commands while a text field has focus. Letters and the usual text and navigation keys still go to that field. New, Open, Settings and available menu commands work with no document. You can change or remove <strong>Command+Q</strong>, <strong>Command+H</strong>, <strong>Command+Option+H</strong> and <strong>Command+M</strong>. Each of these factory keys can go back to its own command. Older presets keep that key if they omit the command. AUdit blocks keys macOS keeps for itself. Choose a key as well as any modifiers. If your top row uses media keys, hold <strong>Fn</strong> for a function key, or use <strong>J</strong> and <strong>L</strong> for winding.</p>
+<p>To bind a letter or symbol, use <strong>Add Shortcut…</strong> and press it on its own. Or choose it in <strong>Key</strong> with no modifier boxes checked. If Shift or Option types the symbol, record that key and open <strong>Key</strong>. Choose the entry marked <strong>without modifiers</strong> to bind the symbol itself. If you set a key for the exact modifier and letter combination too, that one takes precedence.</p>
+<p>To set a pair of keys for <strong>Slow Playback Forward</strong> or <strong>Slow Playback Backward</strong>, pick the first in <strong>Held Key</strong>. Record or pick the second. Hold the first and press the second to play. Release either to pause. Set <strong>Held Key</strong> to <strong>None</strong> for one shortcut that starts slow play until you stop it.</p>
+<p>VoiceOver uses Control–Option. If you bind a key with those modifiers, click <strong>Use Anyway</strong> to keep it or <strong>Cancel</strong> to leave the old keys. Select <strong>Don’t ask again</strong> and click <strong>Use Anyway</strong> to skip the warning on this Mac. Use <strong>Manage → Warn About VoiceOver Shortcuts</strong> to bring it back. Import gives the same warning and lists the keys or counts them. If VoiceOver takes a key while you record it, use the <strong>Key</strong> picker and tick the modifiers. VoiceOver or macOS may still take the key in the editor.</p>
+</main>
+</body>
+</html>

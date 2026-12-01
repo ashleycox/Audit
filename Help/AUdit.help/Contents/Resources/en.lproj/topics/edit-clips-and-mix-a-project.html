@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Edit clips and mix a project</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#arrange-and-mix-a-project">Arrange and mix a project</a></nav>
+<main>
+<h1 id="edit-clips-and-mix-a-project">Edit clips and mix a project</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#set-track-properties">Set track properties</a></li>
+    <li><a href="#split-move-and-adjust-clips">Split, move and adjust clips</a></li>
+    <li><a href="#edit-across-tracks">Edit across tracks</a></li>
+    <li><a href="#hear-and-adjust-the-master-mix">Hear and adjust the master mix</a></li>
+  </ul>
+</nav>
+<p>Click a track lane to move the playhead, or drag across the lane to mark a passage. Shift-click to move the nearer bracket. Double-click a clip to select its range. Right-click or Control-click the lane for actions such as <strong>Split at Playhead</strong>.</p>
+<p>The ruler moves the playhead and keeps your brackets and edit target. Turn on <strong>View → Scrub Audio with the Ruler</strong> to hear the audio as you drag. Let go to stop at the new spot. Scrubbing starts off in each project window.</p>
+<p>Scroll sideways with two fingers to pan, or pinch to zoom around the pointer. When zoomed in, use <strong>Visible timeline position</strong> under the lanes to pan with a mouse or keyboard. <strong>View → Zoom → Previous Zoom</strong> takes you back to the view before a pan or pinch.</p>
+<p>Find track commands under <strong>Tracks</strong> in the project or <strong>Edit → Tracks</strong>. A row’s <strong>Track Actions</strong> menu lets you select, mute, solo, arm or rename that track, or open its settings and effects.</p>
+<figure><a href="../images/timeline.png" class="screenshot-link" aria-label="View full size. Two tracks of FM music with clips arranged against the same time ruler and a selection on the FM keys track."><img src="../images/timeline.png" alt="Two tracks of FM music with clips arranged against the same time ruler and a selection on the FM keys track." loading="lazy" decoding="async" /></a></figure>
+<h2 id="set-track-properties">Set track properties</h2>
+<ul>
+<li>Open <strong>Track Settings…</strong> to set the name, <strong>Mute</strong>, <strong>Solo</strong>, <strong>Lock editing</strong>, <strong>Gain (dB)</strong> (−96 to +24), <strong>Pan</strong>, <strong>Depth</strong>, <strong>Track Effects…</strong>, recording source and clips. <strong>Centre</strong> resets pan. <strong>Near</strong> resets depth. Choose <strong>Done</strong> to apply the settings or <strong>Cancel</strong> to discard the pending fields. <strong>Remove Track</strong> removes an unlocked track. <strong>Edit → Undo</strong> reverses a committed track edit.</li>
+<li>To rename one unlocked track, select it and choose <strong>Edit → Tracks → Rename Track…</strong>. Enter a <strong>Track name</strong> and choose <strong>Rename</strong>.</li>
+<li><strong>Mute or Unmute Selected Tracks</strong>, <strong>Solo or Unsolo Selected Tracks</strong>, and <strong>Arm or Disarm Selected Tracks</strong> act on the selected group. Mute takes tracks out of the mix. Solo plays just the solo tracks. Arming sets which tracks record. <strong>Lock editing</strong> protects clips. You can still select the track and read its clip bounds.</li>
+</ul>
+<h2 id="split-move-and-adjust-clips">Split, move and adjust clips</h2>
+<ul>
+<li>
+<p>Put the playhead where you want the cut. Choose <strong>Edit → Tracks → Clips → Split at Playhead</strong> to split clips on the edit-target tracks. From a focused lane, press <strong>Command+K</strong> or use its context menu. If that lane is outside the selection, the lane command splits just that track and keeps your track selection. Split at both ends to edit part of a clip on its own.</p>
+</li>
+<li>
+<p>Click a clip on an unlocked track to see trim handles along the bottom and fade diamonds along the top. Zoom in if there isn’t room for the handles. Drag the left trim handle to trim or bring back source audio while keeping the rest of the clip in place. The right trim handle keeps the start in place. Drag a fade diamond inward for a longer fade or outward for a shorter one. Check the outline and frame value before you let go. Press Escape to cancel, or use Undo after letting go. Locked tracks hide these handles.</p>
+</li>
+<li>
+<p>Pause or stop playback, then drag the clip by its name to move it. The guide shows the new start frame and any point it snaps to. Either edge can snap to another clip, a marker, the playhead or a bracket. Hold Option while dragging to turn off snapping, and release it to snap again. Drag into another compatible, unlocked lane to move the clip to that track. The outline and label show where the clip will land. Hold the pointer at either edge to scroll. Press Escape to cancel the drag, or use Undo after letting go.</p>
+</li>
+<li>
+<p>To move a clip to another track at the same time, use <strong>Edit → Tracks → Clips → Move Clip to Track…</strong>. To line it up by keyboard, select the clip, seek to the target with Go to Position or a seek command, then choose <strong>Edit → Tracks → Clips → Align Clip Start to Playhead</strong>. The playhead and brackets stay in place.</p>
+</li>
+<li>
+<p>To set exact values, focus an unlocked lane and seek inside the clip. Choose <strong>Edit → Tracks → Clips → Clip Settings…</strong>. The lane context menu and VoiceOver actions also offer it. You can also choose a row in <strong>Track Settings… → Clips</strong>.</p>
+<figure><a href="../images/clip-inspector.png" class="screenshot-link" aria-label="View full size. Clip Settings for Intro and melody with gain, timeline and source positions, and fades."><img src="../images/clip-inspector.png" alt="Clip Settings for Intro and melody with gain, timeline and source positions, and fades." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>In <strong>Clip Settings</strong>, use <strong>Timeline start (frames)</strong> to move the clip. Set <strong>Source start (frames)</strong> and <strong>Source finish (frames)</strong> to trim the source. The source range starts at frame zero or later and needs at least one frame. <strong>Fade in (frames)</strong> and <strong>Fade out (frames)</strong> set the fades at the edges. At 48 kHz, 480 frames is 10 ms.</p>
+<p>Use <strong>Gain (dB)</strong> to change the level from −96 to +24 dB before the track effects and fader. Set it to 0 to keep the source level. Other clips that use the same source keep their own settings. Click <strong>Apply</strong> to keep all the changes or <strong>Cancel</strong> to close the sheet. <strong>Edit → Undo</strong> reverses the whole edit.</p>
+</li>
+<li>
+<p>To match the left trim handle from the keyboard, change <strong>Source start (frames)</strong> and <strong>Timeline start (frames)</strong> by the same number of frames. For the right trim handle, change <strong>Source finish (frames)</strong> alone. Use <strong>Fade in (frames)</strong> and <strong>Fade out (frames)</strong> for the fades. Assign keys to focus these fields in <strong>Keyboard Shortcuts…</strong>.</p>
+</li>
+</ul>
+<h2 id="edit-across-tracks">Edit across tracks</h2>
+<p>Use <strong>Copy</strong>, <strong>Cut</strong>, <strong>Paste</strong> and <strong>Delete Selection</strong> on a group of selected tracks. With both channels targeted, copied clips keep their gain, fades and spacing. If you copy all tracks, the copy includes project markers in the range. This includes an end marker when the marked range reaches the project end.</p>
+<p>Put the playhead at the paste point and select the destination tracks. Paste opens a gap on those tracks and maps the copied tracks in project order. AUdit adds tracks for extra lanes. Both projects need the same rate to paste clips between them. For a different rate, export the audio and use <strong>Import and Create…</strong> in the other project.</p>
+<p>To cut a false start from several speakers in sync, mark the time. Choose <strong>Edit → All Tracks → Preview Cut in All Tracks</strong> to hear the join. In that menu, choose <strong>Cut in All Tracks</strong> to copy and remove the range, or <strong>Delete in All Tracks</strong> to remove it. Turn on <strong>Close gap after Cut or Delete</strong> to bring later audio forward. Unlock any affected track before cutting. To remove a noise and keep its time slot, use <strong>Edit → Replace → Selection with Silence</strong>.</p>
+<h2 id="hear-and-adjust-the-master-mix">Hear and adjust the master mix</h2>
+<p>In the project’s <strong>Mix → Master Gain</strong>, choose −12, −6, −3, 0, +3 or +6 dB. Choose 0 dB for unity gain. <strong>Master Effects…</strong> changes effects after the track mix. <strong>Recheck Project Plug-ins</strong> checks for missing effects. <strong>Export Mix…</strong> opens project export. The two master meters show left and right output. If either clips, use the track meters to find the source. Lower that gain and listen again.</p>
+</main>
+</body>
+</html>

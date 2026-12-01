@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(512 512) scale(1.14) translate(-515 -499)">
+    <!-- Keep the splice on its own layer so its overlap with the leader is controlled by the icon
+         stack.
+    -->
+    <path fill="#FFE0A2" d="M799.44 697.96
+      C811.99 675.06 821.29 648.83 827 620
+      Q830 608 820 613 L793 627 Q786 630 783 639
+      C778.13 652.47 772.6 664.65 766.41 675.57 Z"/>
+  </g>
+</svg>

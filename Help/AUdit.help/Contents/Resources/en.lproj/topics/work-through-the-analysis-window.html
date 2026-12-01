@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Work through the Analysis window</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#analyse-audio">Analyse audio</a></nav>
+<main>
+<h1 id="work-through-the-analysis-window">Work through the Analysis window</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#findings-and-commands-on-an-individual-result">Findings and commands on an individual result</a></li>
+    <li><a href="#correct-translate-and-export-timed-captions">Correct, translate and export timed captions</a></li>
+    <li><a href="#playback-measurements-and-commands">Playback, Measurements and Commands</a></li>
+    <li><a href="#use-spatial-stems-from-a-compatible-recording">Use spatial stems from a compatible recording</a></li>
+  </ul>
+</nav>
+<p>Choose <strong>Analysis → Open Analysis Window…</strong>. In a project, use <strong>Source</strong> to choose <strong>Project mix</strong> or a track. Under <strong>Channels</strong>, choose <strong>All</strong>, <strong>Left</strong>, <strong>Right</strong> or a numbered channel. Turn on <strong>Marked range</strong> to analyse the passage between the brackets. If a command asks you to transcribe the passage first, transcribe it and try the command again. Choose <strong>Return to Editor</strong> to move keyboard focus back to the document.</p>
+<figure><a href="../images/analysis.png" class="screenshot-link" aria-label="View full size. Audio Analysis window showing its five tabs and a Loudest Passage result in Findings."><img src="../images/analysis.png" alt="Audio Analysis window showing its five tabs and a Loudest Passage result in Findings." loading="lazy" decoding="async" /></a></figure>
+<h2 id="findings-and-commands-on-an-individual-result">Findings and commands on an individual result</h2>
+<ol>
+<li>Choose <strong>Findings</strong>. Pick a method in <strong>Analysis</strong>, set <strong>Marked range</strong> if needed, then choose <strong>Run</strong>. From the pane, <strong>Run Analysis → More Analyses…</strong> opens these controls. Use <strong>Cancel</strong> to stop a run. Look beside the status indicator for the result or error.</li>
+<li>Enter a word or phrase in <strong>Find words or filter findings</strong>. Use <strong>Show</strong> to narrow the results by kind. The count is for the rows shown. <strong>Clear Filters</strong> clears both choices. Choose <strong>Word</strong> to find timed words. For a quote, search for words that stand out and play the result before you place a bracket. <strong>Next Finding</strong> and <strong>Previous Finding</strong> move through the rows shown.</li>
+<li>Select a row and check its time, kind, title, detail and confidence if shown. Its main action plays the finding. <strong>Audition Finding</strong> plays the selected row. <strong>Audition Next Finding</strong> moves on and plays. Use <strong>Stop Finding Audition</strong> to stop. Use the <strong>Audition</strong> menu for <strong>Loop Finding</strong> and <strong>Focus on Dialogue</strong>. Dialogue focus affects what you hear in supported mono or stereo audio. It leaves the source audio as it is.</li>
+<li>Open the row’s context menu or use the buttons. Choose <strong>Move Playhead</strong>, <strong>Select Range</strong> or <strong>Add Marker</strong>. Click the arrow by Select Range to open <strong>Edit Range</strong>. Choose <strong>Set Start</strong>, <strong>Set Finish</strong>, <strong>Select Range</strong>, <strong>Cut Finding Audio</strong>, <strong>Silence Finding Audio</strong> or <strong>Censor Finding Audio…</strong>. For example, find a cough with Recognise Sounds and listen to it. Check the mic and choose Silence Finding Audio to keep the timing. For a mix finding, pick an editable track or a finding with a track label before you edit.</li>
+<li>Open <strong>Add Markers</strong>. Use <strong>Add Selected Marker</strong> for one row. To rename a section, segment, phrase or suggested chapter, choose <strong>Name Finding…</strong>. Enter the <strong>Finding name</strong> and choose <strong>Rename</strong>. <strong>Add All Shown…</strong> uses the rows on screen and asks you to confirm with <strong>Add Markers</strong>. For chapters, filter to chapters and check the names before you confirm. To mark the playhead, choose <strong>Analysis → Findings → Add Marker Here</strong>.</li>
+</ol>
+<h2 id="correct-translate-and-export-timed-captions">Correct, translate and export timed captions</h2>
+<ol>
+<li>
+<p>In <strong>Captions</strong>, choose <strong>Transcribe Speech</strong> or <strong>Recognise Sounds</strong>. In a project, you can also choose <strong>Transcribe Selected Tracks</strong>. Set <strong>Marked range</strong> before you run the task to use just that span. Use <strong>Generate Captions</strong> once captions exist. Speech rows show the words, sound rows name the events and a track caption shows its <strong>Source</strong>.</p>
+</li>
+<li>
+<p>Select a row and click <strong>Audition Caption</strong> to hear it. Edit <strong>Original caption</strong> or choose <strong>Alternative wording</strong> if the recogniser offers another version.</p>
+<p>To change the timing, enter <strong>Start frame</strong> and <strong>End frame</strong>, then click <strong>Set Bounds</strong>. The end must follow the start and fit the recording. A track caption has to fit its track even in <strong>Project mix</strong>. Check the <strong>End frame</strong> help for the highest value. AUdit drops word times outside the new bounds. Use <strong>Follow playback</strong> to see the caption at the editor or audition playhead.</p>
+</li>
+<li>
+<p>Set the source and translation languages in <strong>Settings → Analysis</strong>. Choose <strong>Translate Captions</strong> to draft a translation. Check each <strong>Translation</strong> field, fix the words or type your own. Check each speech row before you export. Sound names stay in brackets.</p>
+</li>
+<li>
+<p>Choose <strong>Export language → Original</strong>, <strong>Translation</strong> or <strong>Original and translation</strong>. Open <strong>Export Captions → SubRip (.srt)…</strong> or <strong>WebVTT (.vtt)…</strong> and choose where to save. Both formats keep the times. A bilingual spoken caption puts the original before the translation.</p>
+</li>
+<li>
+<p>To keep captions you can edit, choose <strong>Analysis File → Save Analysis…</strong>. Use <strong>Undo Analysis Change</strong> and <strong>Redo Analysis Change</strong> in that menu to undo and redo edits to the current analysis.</p>
+</li>
+</ol>
+<h2 id="playback-measurements-and-commands">Playback, Measurements and Commands</h2>
+<ul>
+<li>In <strong>Playback</strong>, find events in the order they happened. If the list is empty, run <strong>Prepare Playback Review</strong>. Play the document and watch or read the caption area as it follows the sound. Use <strong>Show Current Event</strong> for an active event. If there is no active event, <strong>Show Most Recent Event</strong> goes to the last one you reached. To hear an older event, select it and choose <strong>Audition Event</strong>.</li>
+</ul>
+<figure><a href="../images/analysis-measurements.png" class="screenshot-link" aria-label="View full size. Measurements tab with Loudness and True Peak selected and the resulting loudness report."><img src="../images/analysis-measurements.png" alt="Measurements tab with Loudness and True Peak selected and the resulting loudness report." loading="lazy" decoding="async" /></a></figure>
+<ul>
+<li>In <strong>Measurements</strong>, choose <strong>Measure Recording Quality</strong> for the first run or <strong>Measure Again</strong> to run it again. Use <strong>Marked range</strong> to check one span. Set <strong>Graph measurement</strong> to switch the level history between peak and RMS. Check the report below the graph for times and channels. For a sudden level change, run Recording Quality, choose <strong>Analysis → Measurements → Next Significant Level Change</strong>, then listen there. This helps you tell a fault from a change made on purpose.</li>
+<li>In <strong>Commands</strong>, type a request in <strong>Describe an editing task</strong> when on-device interpretation is available. Choose <strong>Interpret Request</strong> and read the proposal. <strong>Perform Proposed Command</strong> runs it and goes back to Findings. Ask to find words, a topic, a sound or a loud part in one channel. You can go to a downbeat or vocal entry, select bars or loop a phrase. You can also ask for chapter names, a description of the marked sound or a channel comparison. Some requests need music or speech analysis first.</li>
+</ul>
+<h2 id="use-spatial-stems-from-a-compatible-recording">Use spatial stems from a compatible recording</h2>
+<ol>
+<li>Open <strong>Analysis → Spatial Audio Mix…</strong> and choose <strong>Choose Recording…</strong>. Pick the original with a spatial audio track and Apple Audio Mix metadata. You need a Mac that supports the framework.</li>
+<li>Choose <strong>Mix style → Cinematic</strong>, <strong>Studio</strong> or <strong>In Frame</strong>. In <strong>Output to audition or export</strong>, choose <strong>Original</strong> for the unadjusted sound or <strong>Adjusted Mix</strong> for the new mix. <strong>Removed Audio</strong> is the original minus the adjusted mix. Choose <strong>Foreground Speech</strong> or <strong>Background Ambience</strong> for that stem. For Adjusted Mix and Removed Audio, <strong>Mix strength</strong> ranges from 0% to 100% in 5% steps.</li>
+<li>Choose <strong>Audition</strong> and <strong>Stop</strong> to compare. <strong>Export Output…</strong> saves the output with the chosen encoding. Give it a path separate from the source. For an editable mix, choose <strong>Open Original and Stems as Tracks</strong>. The new project has three aligned tracks. AUdit mutes Original so it does not double the sound of the speech and ambience together. Set the track levels, listen and save.</li>
+</ol>
+</main>
+</body>
+</html>

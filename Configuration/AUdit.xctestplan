@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "defaultOptions": {
+    "environmentVariableEntries": [
+      {
+        "key": "AUDIT_REQUIRE_BACKGROUND_HOST",
+        "value": "1"
+      }
+    ],
+    "targetForVariableExpansion": {
+      "containerPath": "container:AUdit.xcodeproj",
+      "identifier": "D3CBA0E221E777B9502A8317",
+      "name": "AUdit"
+    }
+  },
+  "configurations": [
+    {
+      "id": "C65766BB-EA96-4399-990D-33535C9B8984",
+      "name": "Background Mac",
+      "options": {}
+    }
+  ],
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:AUdit.xcodeproj",
+        "identifier": "13015523C28BAAD4EFD1A713",
+        "name": "AUditTests"
+      },
+      "skippedTests": ["AudioPerformanceBenchmarks"],
+      "parallelizable": false
+    }
+  ]
+}
