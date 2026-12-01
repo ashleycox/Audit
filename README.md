@@ -1,6 +1,6 @@
 # AUdit
 
-<img src="docs/images/audit-icon.png" width="128" height="128" alt="AUdit app icon">
+<img src="docs/images/audit-icon.png" width="128" height="128" alt="AUdit app icon showing a tape reel with loose orange tape on a dark teal background">
 
 AUdit is a native macOS audio editor. I built it because I wanted an app that offered a level of precision from the keyboard that I have yet to find in any macOS application. I was a [GoldWave](https://goldwave.com) user in my Windows days, and it is the benchmark against which every application I have tried since has failed.
 
