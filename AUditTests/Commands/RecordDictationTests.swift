@@ -155,7 +155,8 @@ import Testing
         let take = try AudioClip.silence(frames: 48, sampleRate: 48_000, channels: 1)
         let dictation = WaveDictation(input: Input([take, take]))
         dictation.route = .init(source: .system, firstChannel: 0, channels: 1)
-        let editor = EditorSession(clip: silent, displayName: "Punch", dictation: dictation)
+        let playback = SilentPlayback()
+        let editor = EditorSession(clip: silent, displayName: "Punch", dictation: dictation, audio: playback)
         defer { editor.close() }
         editor.seek(to: 4000)
         editor.perform(.recordDictation)
@@ -164,13 +165,15 @@ import Testing
         _ = await dictation.operation?.value
         #expect(!dictation.active)
         #expect(editor.transportLabel == "Playing")
-        let deadline = ContinuousClock.now + .seconds(2)
-        while editor.position <= 4048, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(15)) }
+        // Punch at a precise audible sample, even if the display has not
+        // yet advanced. Do not use the system output device as a timer.
+        try #require(playback.isRunning && playback.start == 4_048)
+        playback.elapsedFrames = 960
         editor.perform(.recordDictation)
         _ = await dictation.operation?.value
         #expect(dictation.phase == .recording)
         let punch = editor.position
-        #expect(punch > 4048)
+        #expect(punch == 5_008)
         editor.perform(.stopRecording)
         _ = await dictation.operation?.value
         #expect(editor.position == punch + 48)

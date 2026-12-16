@@ -269,3 +269,15 @@ import Testing
         #expect(restored.session?.clip.frameCount == 6400 && restored.fileType == mp3Type)
     }
 }
+
+extension WaveformRecoveryTests {
+    /// Background tests use a separate application bundle. AppKit consults
+    /// that bundle when an untitled document needs its initial save type.
+    @Test func untitledDocumentsHaveWritableDefaults() {
+        let sound = SoundDocument()
+        let project = TimelineDocument()
+        defer { sound.close(); project.close() }
+        #expect(sound.writableTypes(for: .saveAsOperation).contains("com.microsoft.waveform-audio"))
+        #expect(project.writableTypes(for: .saveAsOperation).contains(SoundDocument.projectType))
+    }
+}

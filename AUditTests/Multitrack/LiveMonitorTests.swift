@@ -32,15 +32,10 @@ final class LiveMonitorTests: XCTestCase {
         XCTAssertEqual(dry, [0.8, -0.2, 0.9, 0.4, 0.5, 0.6])
     }
 
-    /// Supply the saved insert for a constant-gain stereo plug-in and its expected linear gain.
-    /// The worker and render graph are real. This fixture does not require audio hardware.
+    /// The synthetic insert lives in the worker. An offline graph drives
+    /// the live Audio Unit without opening an input or output device.
     func testLiveVSTChangesSyntheticSignal() async throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let path = env["AUDIT_TEST_VST3_INSERT"], let gainValue = env["AUDIT_TEST_VST3_GAIN"],
-              let gain = Double(gainValue) else {
-            throw XCTSkip("Set AUDIT_TEST_VST3_INSERT and AUDIT_TEST_VST3_GAIN to run the installed plug-in fixture.")
-        }
-        let insert = try JSONDecoder().decode(PluginInsert.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let insert = try await TestVST.gain(percent: 50).insert()
         let bridge = try await LiveVSTBridge.open(insert, rate: 48_000)
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
@@ -50,7 +45,7 @@ final class LiveMonitorTests: XCTestCase {
         let dry = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
         dry.frameLength = 256
         for ch in 0..<2 {
-            for i in 0..<256 { dry.floatChannelData![ch][i] = Float(0.4 * sin(Double(i) * .pi / 16)) }
+            for i in 0..<256 { dry.floatChannelData![ch][i] = Float((ch == 0 ? 0.4 : -0.2) * sin(Double(i) * .pi / 16)) }
         }
         engine.attach(player)
         engine.attach(unit)
@@ -66,28 +61,48 @@ final class LiveMonitorTests: XCTestCase {
         try engine.start()
         if #available(macOS 27, *) { try player.playAudio() } else { player.play() }
         let wet = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
-        var energy = 0.0
+        var largestError: Float = 0
         let blocks = 48
         for index in 0..<blocks {
-            XCTAssertEqual(try engine.renderOffline(256, to: wet), .success)
-            if index >= 4 {
+            guard try engine.renderOffline(256, to: wet) == .success, wet.frameLength == 256 else {
+                return XCTFail("Incomplete audio in live block \(index).")
+            }
+            // The bridge starts with two silent blocks, then delivers
+            // each channel at half amplitude with its polarity intact.
+            for channel in 0..<2 {
                 for frame in 0..<256 {
-                    let sample = Double(wet.floatChannelData![0][frame])
-                    energy += sample * sample
+                    let sample = wet.floatChannelData![channel][frame]
+                    guard sample.isFinite else { return XCTFail("Non-finite sample in live block \(index).") }
+                    let expected: Float = index < 2 ? 0 : dry.floatChannelData![channel][frame] * 0.5
+                    largestError = max(largestError, abs(sample - expected))
                 }
             }
-            let deadline = ContinuousClock.now + .seconds(1)
-            // Prime the asynchronous delay, then let each submitted block reach its output ring.
-            while bridge.output.available < min((index + 1) * 256, 512) && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(1))
-            }
+            try await bridge.waitForOutput(min((index + 1) * 256, 512))
         }
-        XCTAssertEqual(sqrt(energy / Double((blocks - 4) * 256)), 0.4 / sqrt(2) * gain, accuracy: 0.001)
+        XCTAssertLessThan(largestError, 0.00001)
         XCTAssertEqual(bridge.missing.load(ordering: .relaxed), 0)
         XCTAssertFalse(bridge.failed.load(ordering: .acquiring))
     }
 
     private func schedule(_ buffer: AVAudioPCMBuffer, on player: AVAudioPlayerNode) {
         player.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+    }
+}
+
+extension LiveVSTBridge {
+    /// Offline rendering has no wall clock pacing. Advance only when the
+    /// service queue has delivered the preceding audio into its output ring.
+    func waitForOutput(_ frames: Int) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while output.available < frames {
+            try Task.checkCancellation()
+            guard !failed.load(ordering: .acquiring) else {
+                throw PluginError.failed("Live VST3 worker stopped before returning audio.")
+            }
+            guard ContinuousClock.now < deadline else {
+                throw PluginError.failed("Timed out waiting for \(frames) live VST3 frames. Received \(output.available).")
+            }
+            await Task.yield()
+        }
     }
 }

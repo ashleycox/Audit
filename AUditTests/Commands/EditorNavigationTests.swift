@@ -30,6 +30,7 @@ import Testing
 
     @Test func selectionMemoryAndCueOperations() throws {
         let session = try makeSession()
+        defer { session.close() }
         session.select(50..<250)
         session.perform(.storeSelection)
         session.perform(.cueAtStart)
@@ -44,6 +45,7 @@ import Testing
 
     @Test func scrollingPreservesPlayhead() throws {
         let session = try makeSession()
+        defer { session.close() }
         session.setVisibleRange(0..<100)
         session.perform(.scrollForward)
         #expect(session.visibleRange == 50..<150)

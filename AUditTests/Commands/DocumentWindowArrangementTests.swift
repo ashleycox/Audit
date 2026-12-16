@@ -38,7 +38,7 @@ import Testing
     }
 
     @Test func arrangesNativeDocumentWindowsWithoutMovingUtilityWindowsOrChangingLevels() throws {
-        let document = NSDocument()
+        let document = SoundDocument()
         let base = try #require(NSScreen.main).visibleFrame
         let size = NSSize(width: 480, height: 350)
         let windows = (0..<3).map { index in
@@ -68,7 +68,7 @@ import Testing
         // exercise automatic tiling without rearranging unrelated owner windows.
         let tiling = AutomaticWindowTiling(enabled: { enabled }, candidates: { windows })
         func makeDocument(on screen: NSScreen) -> (NSDocument, DocumentWindow) {
-            let doc = NSDocument()
+            let doc = SoundDocument()
             let area = screen.visibleFrame
             let window = DocumentWindow(contentRect: NSRect(x: area.minX + 24, y: area.minY + 34, width: 450, height: 320),
                                         styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
@@ -121,7 +121,7 @@ import Testing
     }
 
     @Test func tabGroupsMoveAsOneUnit() throws {
-        let document = NSDocument()
+        let document = SoundDocument()
         let identifier = UUID().uuidString
         let windows = (0..<3).map { _ in
             let window = NSWindow(contentRect: NSRect(x: 90, y: 90, width: 450, height: 350), styleMask: [.titled, .resizable, .closable],
@@ -165,7 +165,7 @@ import Testing
     @Test func nativeCloseReviewCancelsAnUnsavedDocument() async throws {
         _ = NSDocumentController.shared
         let isolated = NSDocumentController(), review = DocumentCloseReview()
-        let document = NSDocument()
+        let document = SoundDocument()
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 240),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

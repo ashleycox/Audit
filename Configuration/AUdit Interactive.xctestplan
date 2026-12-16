@@ -5,7 +5,8 @@
       "containerPath": "container:AUdit.xcodeproj",
       "identifier": "D3CBA0E221E777B9502A8317",
       "name": "AUdit"
-    }
+    },
+    "codeCoverage": false
   },
   "configurations": [
     {
@@ -21,7 +22,6 @@
         "identifier": "13015523C28BAAD4EFD1A713",
         "name": "AUditTests"
       },
-      "skippedTests": ["AudioPerformanceBenchmarks"],
       "parallelizable": false
     },
     {

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Give each NSDocument class a writable default in both test hosts.
+	     The test host must never compete with AUdit for files in Finder. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Wave Audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).SoundDocument</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.microsoft.waveform-audio</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>AUdit Multitrack Project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).TimelineDocument</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.tbmw.audit.project</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Allow an explicit project URL on a clean Mac without registering
+	     either test host as the owner of the production file type. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.tbmw.audit.project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>auditproject</string>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

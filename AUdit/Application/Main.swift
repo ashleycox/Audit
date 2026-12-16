@@ -1,17 +1,46 @@
 import AppKit
 
+/// The test runner can drive AppKit for an entire suite within one outer
+/// autorelease pool. Drain temporary window references after each dispatch
+/// so closed offscreen windows and their document views can be released.
+@MainActor private final class BackgroundTestApplication: NSApplication {
+    override func sendEvent(_ event: NSEvent) {
+        autoreleasepool { super.sendEvent(event) }
+    }
+
+    override func updateWindows() {
+        autoreleasepool { super.updateWindows() }
+    }
+}
+
+/// The host registers document classes for save and recovery tests. Do not
+/// let AppKit open a real editor window just because a writable type exists.
+@MainActor private final class BackgroundTestDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
+}
+
 @main
 enum AUditApplication {
     @MainActor static func main() {
+        #if AUDIT_INTERACTIVE_TESTS
+        // XCUIApplication relaunches the dedicated foreground host for each
+        // scenario. Clear only this disposable domain, before any store or
+        // window reads it. Launch arguments still select the startup action.
+        let testDomain = "com.tbmw.AUdit.InteractiveTests"
+        guard Bundle.main.bundleIdentifier == testDomain else { exit(EXIT_FAILURE) }
+        UserDefaults.standard.removePersistentDomain(forName: testDomain)
+        #endif
         // Choose the host before creating the shared AppKit application. Tests need the
         // event loop without activation, while a command-line invocation exits before
         // constructing the menu bar.
         if Bundle.main.object(forInfoDictionaryKey: "LSBackgroundOnly") as? Bool == true {
             // The background test bundle only needs AppKit's event loop for XCTest.
             _ = AudioDocumentController()
-            let app = NSApplication.shared
+            let app = BackgroundTestApplication.shared
+            let delegate = BackgroundTestDelegate()
             app.setActivationPolicy(.prohibited)
-            app.run()
+            app.delegate = delegate
+            withExtendedLifetime(delegate) { app.run() }
             return
         }
         if ProcessInfo.processInfo.environment["AUDIT_REQUIRE_BACKGROUND_HOST"] == "1" {

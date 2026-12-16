@@ -33,10 +33,9 @@ final class PluginRenderingTests: XCTestCase {
     }
 
     func testVST3StreamMatchesTheFileRendererAcrossPacketsAndTails() async throws {
-        guard let path = ProcessInfo.processInfo.environment["AUDIT_TEST_VST3"] else { throw XCTSkip("Requires a local VST3 fixture.") }
-        let data = try await VSTWorker.run(["scan", path], timeout: .seconds(8))
-        let entry = try XCTUnwrap(JSONDecoder().decode([VSTWorker.Entry].self, from: data).first)
-        let descriptor = PluginDescriptor(name: entry.name, manufacturer: entry.vendor, vstPath: path, vstClass: entry.id)
+        let insert = try await TestVST.echo.insert()
+        let path = try XCTUnwrap(insert.descriptor.vstPath)
+        let classID = try XCTUnwrap(insert.descriptor.vstClass)
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -45,11 +44,10 @@ final class PluginRenderingTests: XCTestCase {
         let frames = 9_507
         let samples = (0..<frames).flatMap { frame in [0.1234567890123, sin(Double(frame) * 0.27) * 0.35] }
         let source = try AudioClip(stored: samples.withUnsafeBytes { Data($0) }, frames: frames, rate: 48_000, channels: 2)
-        let insert = PluginInsert(descriptor: descriptor)
         try JSONEncoder().encode(insert).write(to: state)
         try TimelinePCM.write(source, to: input)
         for tail in [false, true] {
-            let reply = try await VSTWorker.run([tail ? "render-tail" : "render", path, entry.id, state.path, input.path, output.path])
+            let reply = try await VSTWorker.run([tail ? "render-tail" : "render", path, classID, state.path, input.path, output.path])
             let count = try XCTUnwrap(Int(String(decoding: reply, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
             let reference = try AudioFiles.read(output).sliced(0..<count)
             let actual = try await PluginRenderer.render(source, inserts: [insert], includeTails: tail)
@@ -74,10 +72,7 @@ final class PluginRenderingTests: XCTestCase {
     }
 
     func testCancellingOfflineVST3StopsFurtherInputProcessing() async throws {
-        guard let path = ProcessInfo.processInfo.environment["AUDIT_TEST_VST3"] else { throw XCTSkip("Requires a local VST3 fixture.") }
-        let data = try await VSTWorker.run(["scan", path], timeout: .seconds(8))
-        let entry = try XCTUnwrap(JSONDecoder().decode([VSTWorker.Entry].self, from: data).first)
-        let insert = PluginInsert(descriptor: PluginDescriptor(name: entry.name, manufacturer: entry.vendor, vstPath: path, vstClass: entry.id))
+        let insert = try await TestVST.echo.insert()
         let reader = try await VSTOfflineReader.open(insert: insert, rate: 48_000, channels: 2, includeTail: true) { count in
             Array(repeating: Array(repeating: Float(0.25), count: count), count: 2)
         }
@@ -87,10 +82,7 @@ final class PluginRenderingTests: XCTestCase {
     }
 
     func testMixedRackWritesOnlyItsResultAndKeepsDryChannelPrecision() async throws {
-        guard let path = ProcessInfo.processInfo.environment["AUDIT_TEST_VST3"] else { throw XCTSkip("Requires a local VST3 fixture.") }
-        let listing = try await VSTWorker.run(["scan", path], timeout: .seconds(8))
-        let entry = try XCTUnwrap(JSONDecoder().decode([VSTWorker.Entry].self, from: listing).first)
-        let reverb = PluginDescriptor(name: entry.name, manufacturer: entry.vendor, vstPath: path, vstClass: entry.id)
+        let reverb = try await TestVST.echo.insert().descriptor
         let highPass = try XCTUnwrap(PluginCatalog.builtInEffects.first { $0.subtype == kAudioUnitSubType_HighPassFilter })
         let stages = [highPass, reverb, highPass].map { PluginInsert(descriptor: $0, channelTarget: .right) }
         // The final result exceeds the shared spool's per-result memory threshold.
@@ -145,4 +137,87 @@ final class PluginRenderingTests: XCTestCase {
         XCTAssertEqual(selected.frameCount, source.frameCount)
     }
 
+}
+
+extension PluginRenderingTests {
+    /// The first packet succeeds, so this also exercises cleanup of a
+    /// partially rendered result and the next request to a new worker.
+    func testFailedSecondPacketLeavesInputIntactAndNextEffectUsable() async throws {
+        let samples = [Float](repeating: 0.25, count: 65_536)
+        let input = try AudioClip(samples: [samples, samples], sampleRate: 48_000)
+        let failing = try await TestVST.interrupted.insert()
+        do {
+            _ = try await PluginRenderer.render(input, inserts: [failing])
+            XCTFail("Failed processing must not return the first packet as a successful render.")
+        } catch is PluginError { }
+        XCTAssertEqual(input.samples(channel: 0, in: 0..<samples.count), samples)
+        let effect = try await TestVST.echo.insert()
+        let echo = try await PluginRenderer.render(input, inserts: [effect], includeTails: true)
+        let output = echo.samples(channel: 1, in: 0..<echo.frameCount)
+        guard output.count >= samples.count + 317 else { return XCTFail("Missing echo tail") }
+        XCTAssertEqual(output.first, 0.125)
+        XCTAssertEqual(output[317], 0.1875)
+        XCTAssertEqual(output[samples.count + 316], 0.0625)
+    }
+}
+
+/// Ask the worker to discover the test bundle just as it would a user
+/// installation. Never depend on scan order or on a saved user preset.
+enum TestVST {
+    case echo, interrupted, latency
+    case gain(percent: UInt8), amp(percent: UInt8)
+
+    private var name: String {
+        switch self {
+        case .echo: "Test echo"
+        case .interrupted: "Interrupted effect"
+        case .latency: "Reported latency"
+        case .gain: "Test gain"
+        case .amp: "Test amp"
+        }
+    }
+
+    func insert() async throws -> PluginInsert {
+        let directory = try XCTUnwrap(Bundle(for: PluginRenderingTests.self).builtInPlugInsURL)
+        let path = directory.appending(path: "AUditTestEcho.vst3").path
+        let data = try await VSTWorker.run(["scan", path], timeout: .seconds(8))
+        let entries = try JSONDecoder().decode([VSTWorker.Entry].self, from: data)
+        let entry = try XCTUnwrap(entries.first { $0.name == name }, "Missing test effect \(name)")
+        let descriptor = PluginDescriptor(name: name, manufacturer: entry.vendor, vstPath: path, vstClass: entry.id)
+        var insert = PluginInsert(descriptor: descriptor)
+        switch self {
+        case .gain(let percent), .amp(let percent):
+            // VST3 stores component bytes inside the host's property list.
+            // Start with XML so the worker's binary save can be distinguished
+            // from returning the original insert after a failed shutdown.
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .xml
+            insert.state = try encoder.encode(["component": Data([percent])])
+        default: break
+        }
+        return insert
+    }
+}
+
+extension PluginRenderingTests {
+    func testReportedLatencyCancelsAgainstDryTrackAcrossJoinsAndFlushesLastFrame() async throws {
+        let insert = try await TestVST.latency.insert()
+        for count in [81, 317, 4096, 17_029] {
+            let frames = 0..<count
+            let samples = frames.map { Float(($0 * 31) % 127 - 63) / 128 }
+            let right = Array(samples.reversed())
+            let clip = try AudioClip(samples: [samples, right], sampleRate: 48000)
+            let inverted = try AudioClip(samples: [samples.map { -$0 }, right.map { -$0 }], sampleRate: 48000)
+            let a = UUID(), b = UUID()
+            let delayed = TimelineTrack(name: "Through two processors", regions: [
+                .init(asset: a, name: "First", start: 0, source: 0..<(count / 2)),
+                .init(asset: a, name: "Second", start: count / 2, source: (count / 2)..<count)
+            ], inserts: [insert, PluginInsert(descriptor: insert.descriptor)])
+            let dry = TimelineTrack(name: "Inverted", regions: [.init(asset: b, name: "Dry", start: 0, source: frames)])
+            let project = TimelineProject(sampleRate: 48000, tracks: [delayed, dry], assets: [a: clip, b: inverted])
+            let result = try await TimelineMixer.render(project)
+            XCTAssertEqual(result.frameCount, count)
+            XCTAssertEqual(result.interleaved(frames).map(abs).max(), 0, "Residual after compensating \(count) frames")
+        }
+    }
 }

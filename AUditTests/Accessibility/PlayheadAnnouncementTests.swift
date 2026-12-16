@@ -87,7 +87,7 @@ import Testing
     }
 
     private func keyTarget(in view: NSView) -> NSView? {
-        if view is EditorKeyTarget { return view }
+        if view is any EditorKeyTarget { return view }
         for child in view.subviews {
             if let target = keyTarget(in: child) { return target }
         }

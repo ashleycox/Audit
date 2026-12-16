@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D19A0CCD00A1000000000001 /* DelayFixture.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D19A0CCD00A1000000000002; };
+		D19A0CCD00A1000000000003 /* AUditTestEcho.vst3 in Embed test fixtures */ = {isa = PBXBuildFile; fileRef = D19A0CCD00A1000000000004; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		2B1A3C4D5E6F708192A3B401 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 2B1A3C4D5E6F708192A3B402 /* Sparkle */; };
 		2B1A3C4D5E6F708192A3B404 /* SparkleLicense.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2B1A3C4D5E6F708192A3B405 /* SparkleLicense.txt */; };
 		74E24AC40FC842F185C8081C /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = B34B37BE26574E9A804E35E6 /* LICENSE */; };
@@ -42,6 +44,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		D19A0CCD00A100000000000A = {isa = PBXContainerItemProxy; containerPortal = 741DC10D82B07FFDE3BDAC80; proxyType = 1; remoteGlobalIDString = D19A0CCD00A1000000000006; remoteInfo = AUditTestEcho; };
 		E3D17F290000000000000035 = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 741DC10D82B07FFDE3BDAC80 /* Project object */;
@@ -80,6 +83,15 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		D19A0CCD00A1000000000005 /* Embed test fixtures */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (D19A0CCD00A1000000000003 /* AUditTestEcho.vst3 in Embed test fixtures */, );
+			name = "Embed test fixtures";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E3D17F290000000000000018 /* Embed Quick Look Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -117,10 +129,13 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D19A0CCD00A1000000000002 /* DelayFixture.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = DelayFixture.cpp; path = Configuration/TestFixtures/DelayFixture.cpp; sourceTree = "<group>"; };
+		D19A0CCD00A1000000000004 /* AUditTestEcho.vst3 */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AUditTestEcho.vst3; sourceTree = BUILT_PRODUCTS_DIR; };
 		2B1A3C4D5E6F708192A3B405 /* SparkleLicense.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = SparkleLicense.txt; path = Vendor/Sparkle/SparkleLicense.txt; sourceTree = "<group>"; };
 		B34B37BE26574E9A804E35E6 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 		0C61BF42D4A84DC0B4A51499 /* LAMENotice.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = LAMENotice.txt; path = Vendor/LAME/LAMENotice.txt; sourceTree = "<group>"; };
 		E3D17F290000000000000041 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Signing.xcconfig; path = Configuration/Signing.xcconfig; sourceTree = SOURCE_ROOT; };
+		D095F3436B054485A55ABE57 /* TestSources.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = TestSources.xcconfig; path = Configuration/TestSources.xcconfig; sourceTree = SOURCE_ROOT; };
 		E3D17F290000000000000001 /* QuickLook/Shared/ProjectPreviewSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLook/Shared/ProjectPreviewSummary.swift; sourceTree = SOURCE_ROOT; };
 		E3D17F290000000000000002 /* QuickLook/Shared/ProjectPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLook/Shared/ProjectPreviewView.swift; sourceTree = SOURCE_ROOT; };
 		E3D17F290000000000000003 /* QuickLook/Shared/ProjectThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLook/Shared/ProjectThumbnail.swift; sourceTree = SOURCE_ROOT; };
@@ -232,9 +247,11 @@
 			isa = PBXGroup;
 			children = (
 				719F02EA84CC0746901AD42E /* AUdit.xctestplan */,
+				D19A0CCD00A1000000000002 /* DelayFixture.cpp */,
 				2DD045235A9A485CADC327B9 /* AUdit Interactive.xctestplan */,
 				CA6BDDEA4825C2C118B146BD /* Info.plist */,
 				E3D17F290000000000000041 /* Signing.xcconfig */,
+				D095F3436B054485A55ABE57 /* TestSources.xcconfig */,
 				5CDB86F1A0BE2C5327F94841 /* Developer.entitlements */,
 				8302D02EC74634CA3E402597 /* AppStore.entitlements */,
 				C3864C433B90D43E6F9FBF8A /* PlugInHost.entitlements */,
@@ -284,6 +301,7 @@
 				E3D17F290000000000000015 /* AUditProjectThumbnail.appex */,
 				053C52D624E9785338540D40 /* AUdit.app */,
 				E5AC200B8DDA7DF490EF487A /* AUditTests.xctest */,
+				D19A0CCD00A1000000000004 /* AUditTestEcho.vst3 */,
 				B9941BA8FBE3C5379FBE1A52 /* AUditUITests.xctest */,
 				3AE0760FB35A7A56393B54D4 /* AUditPlugInHost */,
 			);
@@ -318,6 +336,17 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		D19A0CCD00A1000000000006 /* AUditTestEcho */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D19A0CCD00A1000000000007;
+			buildPhases = (D19A0CCD00A1000000000008 /* Sources */, );
+			buildRules = ();
+			dependencies = ();
+			name = AUditTestEcho;
+			productName = AUditTestEcho;
+			productReference = D19A0CCD00A1000000000004 /* AUditTestEcho.vst3 */;
+			productType = "com.apple.product-type.bundle";
+		};
 		E3D17F290000000000000032 /* AUditProjectThumbnail */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = E3D17F290000000000000034;
@@ -347,11 +376,13 @@
 				9C2ED15F15BE3A2D713B9225 /* Sources */,
 				EF8A9B07BD17C94B037F743C /* Frameworks */,
 				0D0E3481C047E4BA5BC77310 /* Resources */,
+				D19A0CCD00A1000000000005 /* Embed test fixtures */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				62664E11DCC84159EA777801 /* PBXTargetDependency */,
+				D19A0CCD00A1000000000009 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				2E0D0359868C1E464D767BA3 /* AUditTests */,
@@ -470,6 +501,7 @@
 				E3D17F29000000000000001E /* AUditProjectPreview */,
 				D3CBA0E221E777B9502A8317 /* AUdit */,
 				13015523C28BAAD4EFD1A713 /* AUditTests */,
+				D19A0CCD00A1000000000006 /* AUditTestEcho */,
 				BF809904E699ACDED95D532B /* AUditUITests */,
 				A2EE2DE79BFA18D6E37F12A0 /* AUditPlugInHost */,
 			);
@@ -512,6 +544,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		D19A0CCD00A1000000000008 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D19A0CCD00A1000000000001 /* DelayFixture.cpp in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		E3D17F290000000000000033 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E3D17F290000000000000010, E3D17F290000000000000011, E3D17F290000000000000012, ); runOnlyForDeploymentPostprocessing = 0; };
 		E3D17F29000000000000001F = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E3D17F29000000000000000D, E3D17F29000000000000000E, E3D17F29000000000000000F, ); runOnlyForDeploymentPostprocessing = 0; };
 		517827E9209008CD2F51F0BC /* Sources */ = {
@@ -550,6 +583,7 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		D19A0CCD00A1000000000009 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = D19A0CCD00A1000000000006 /* AUditTestEcho */; targetProxy = D19A0CCD00A100000000000A; };
 		E3D17F290000000000000036 = {
 			isa = PBXTargetDependency;
 			target = E3D17F290000000000000032 /* AUditProjectThumbnail */;
@@ -581,6 +615,73 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		D19A0CCD00A1000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.TestEcho;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SYSTEM_HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/Steinberg";
+				WRAPPER_EXTENSION = vst3;
+			};
+			name = Debug;
+		};
+
+		D19A0CCD00A1000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.TestEcho;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SYSTEM_HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/Steinberg";
+				WRAPPER_EXTENSION = vst3;
+			};
+			name = Release;
+		};
+
+		D19A0CCD00A1000000000012 /* AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.TestEcho;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SYSTEM_HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/Steinberg";
+				WRAPPER_EXTENSION = vst3;
+			};
+			name = AppStore;
+		};
+
+		D19A0CCD00A1000000000013 /* BackgroundTests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.TestEcho;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SYSTEM_HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/Steinberg";
+				WRAPPER_EXTENSION = vst3;
+			};
+			name = BackgroundTests;
+		};
 		E3D17F29000000000000003D /* AppStore */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -591,6 +692,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Thumbnail/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.ProjectThumbnail;
@@ -611,6 +713,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Thumbnail/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.BackgroundTests.ProjectThumbnail;
@@ -631,6 +734,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Thumbnail/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.ProjectThumbnail;
@@ -651,6 +755,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Thumbnail/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.ProjectThumbnail;
@@ -671,6 +776,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Preview/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.ProjectPreview;
@@ -691,6 +797,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Preview/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.BackgroundTests.ProjectPreview;
@@ -711,6 +818,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Preview/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.ProjectPreview;
@@ -731,6 +839,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = QuickLook/Preview/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.ProjectPreview;
@@ -771,6 +880,7 @@
 				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_HARDENED_RUNTIME = "$(AUDIT_APP_HARDENED_RUNTIME)";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Configuration/BackgroundTests.plist;
 				INFOPLIST_KEY_LSBackgroundOnly = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1131,136 +1241,12 @@
 		};
 		D0CFB8022BC547FB99CFAE8A /* BackgroundTests */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = D095F3436B054485A55ABE57 /* TestSources.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_HARDENED_RUNTIME = YES;
-				EXCLUDED_SOURCE_FILE_NAMES = "*";
 				GENERATE_INFOPLIST_FILE = YES;
-				INCLUDED_SOURCE_FILE_NAMES = (
-					AdvancedEffectTests.swift,
-					AnalysisBrowserInterfaceTests.swift,
-					AnalysisRestorationTests.swift,
-					DocumentAnalysisPaneTests.swift,
-					DocumentUndoHistoryTests.swift,
-					AnalysisWorkflowTests.swift,
-					CaptionAnalysisTests.swift,
-					MediaAnalysisTests.swift,
-					RecordingQualityTests.swift,
-					RecordingAnalysisInterfaceTests.swift,
-					SpeedInputCaptureTests.swift,
-					SpeedMeasurementInterfaceTests.swift,
-					SpeedMeasurementTests.swift,
-					AudioCoreTests.swift,
-						ListeningModeTests.swift,
-					BatchSplitInterfaceTests.swift,
-					BatchSplitPlanTests.swift,
-					BatchSplitPresetTests.swift,
-					BatchSplitPreviewTests.swift,
-					BatchSplitRetryTests.swift,
-					BatchSplitTests.swift,
-					BatchSplitWorkflowTests.swift,
-					EncoderSettingsTests.swift,
-					ExportCodecPreviewTests.swift,
-					DeliveryVerificationTests.swift,
-					WaveformRecoveryTests.swift,
-					OggMappingTests.swift,
-					AuditionComparisonTests.swift,
-					ChannelEditingTests.swift,
-					CommandAvailabilityTests.swift,
-					ClipFadeTests.swift,
-					ClipGainTests.swift,
-					ConfigurableNavigationTests.swift,
-					ConfigurableSpeechTests.swift,
-					AccessibleEditingTests.swift,
-					EditorSettingsPresentationTests.swift,
-					EditorMenuLayoutTests.swift,
-					HistoryPreviewTests.swift,
-					UndoHistoryBrowserTests.swift,
-					DelayEffectTests.swift,
-					DynamicsEffectTests.swift,
-					EffectEnvelopeTests.swift,
-					EffectSignalTests.swift,
-					EmbeddedSoundInfoTests.swift,
-					EmptyFileTests.swift,
-					ExportWindowTests.swift,
-					MacFileIntegrationTests.swift,
-					FLACCueSheetTests.swift,
-					InitialEditorFocusTests.swift,
-					LayeredDocumentTests.swift,
-					LayeredSoundRecoveryTests.swift,
-					LayeredSaveWarningTests.swift,
-					LocalKeyboardRoutingTests.swift,
-					HelpBookTests.swift,
-					MultipleExportTests.swift,
-					PausedWindingTests.swift,
-					SlowPlaybackTests.swift,
-					PeakReadoutTests.swift,
-					PluginRenderingTests.swift,
-					RecordingCloseTests.swift,
-						RecordingAccessibilityTests.swift,
-					RecordingStartupPreferenceTests.swift,
-					QuickRecordingTests.swift,
-					TakeRestoreTests.swift,
-					RecordingQuitTests.swift,
-					RF64MarkerTests.swift,
-					WorkspacePreferencesTests.swift,
-					SettingsWindowTests.swift,
-					SettingsWorkflowTests.swift,
-					ShortcutCatalogueTests.swift,
-					ShortcutStoreTests.swift,
-					SignalGeneratorTests.swift,
-					GeneratorSettingsTests.swift,
-					SpeechGeneratorAudioTests.swift,
-					SystemVoiceSettingsTests.swift,
-					SpeechGeneratorFileTests.swift,
-					SpeechGeneratorSheetTests.swift,
-					SpeechInsertionTests.swift,
-					SpeechIntonationTests.swift,
-					SpeechScriptEditorTests.swift,
-					SpeechPunctuationTests.swift,
-					SpeechPunctuationInterfaceTests.swift,
-					SpeechPreviewLengthSettingsTests.swift,
-					TimelineBrowserTests.swift,
-					TimelineCrossfadeTests.swift,
-					TimelineCutPreviewTests.swift,
-					TimelinePassageTests.swift,
-					TrackHeaderInterfaceTests.swift,
-					TrackMenuShortcutTests.swift,
-					TrackSelectionTests.swift,
-					TimeSeekTests.swift,
-					TrackOperationTests.swift,
-					TrackPositionTests.swift,
-					TransportAccessibilityTests.swift,
-					VSTEditorShortcutTests.swift,
-					VoiceOverShortcutTests.swift,
-					AudioStoragePerformanceTests.swift,
-					ChannelViewTests.swift,
-					PlaybackMeterTests.swift,
-					GuitarAmpTests.swift,
-					MonitorMixTests.swift,
-					TimelineTests.swift,
-					PlaybackQueueTests.swift,
-					ScratchDownloadTests.swift,
-					ProjectMediaPersistenceTests.swift,
-					SpeechPCMInputTests.swift,
-					WaveformPeakCacheTests.swift,
-					AudioPerformanceBenchmarks.swift,
-					WaveformAccessibilityTests.swift,
-					AccessibleEditorLayoutTests.swift,
-					EditorSelectionControlsTests.swift,
-					SelectionEndsTests.swift,
-					SelectionNudgeTests.swift,
-					FindingReviewTests.swift,
-					StagedEditRenderTests.swift,
-					WaveformAuditionTests.swift,
-					WaveformMarkerWorkflowTests.swift,
-					NamedRangeTests.swift,
-					WaveformVisualEditingTests.swift,
-					EditComparisonTests.swift,
-					SpectrogramTests.swift,
-					TimelineClipHandleTests.swift,
-				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUditTests;
@@ -1504,18 +1490,246 @@
 			};
 			name = AppStore;
 		};
+		D8B1B1FB84C2486ABAD225CA /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.InteractiveTests.TestEcho;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SYSTEM_HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/Steinberg";
+				WRAPPER_EXTENSION = vst3;
+			};
+			name = InteractiveTests;
+		};
+		24D11EA3A69A4581B574D4AF /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 3;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = QuickLook/Thumbnail/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.InteractiveTests.ProjectThumbnail;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = InteractiveTests;
+		};
+		FE45ECEE507F4CFAAA52C2F5 /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 3;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = QuickLook/Preview/Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.InteractiveTests.ProjectPreview;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = InteractiveTests;
+		};
+		FB66A1C9F03C425E8FD2EDD9 /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 3;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUditUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) AUDIT_INTERACTIVE_TESTS";
+				TEST_TARGET_NAME = AUdit;
+			};
+			name = InteractiveTests;
+		};
+		CDEC0909BDE749BC8BCB8EBD /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_ENTITLEMENTS = Configuration/PlugInHost.entitlements;
+				ENABLE_HARDENED_RUNTIME = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					AppKit,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					Vision,
+					"-framework",
+					ScreenCaptureKit,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.InteractiveTests.PlugInHost;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SYSTEM_HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/Steinberg";
+			};
+			name = InteractiveTests;
+		};
+		FBF6A77429EF4B85A98F59BB /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Configuration/Developer.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 3;
+				ENABLE_HARDENED_RUNTIME = "$(AUDIT_APP_HARDENED_RUNTIME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Configuration/BackgroundTests.plist;
+				INFOPLIST_KEY_NSPrincipalClass = AUditShortcutApplication;
+				SKIP_INSTALL = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUdit.InteractiveTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) AUDIT_INTERACTIVE_TESTS";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "Configuration/AUdit-Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = InteractiveTests;
+		};
+		1EFE84FA27684F0597D20DBF /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = D095F3436B054485A55ABE57 /* TestSources.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CURRENT_PROJECT_VERSION = 3;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tbmw.AUditTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AUdit.app/Contents/MacOS/AUdit";
+			};
+			name = InteractiveTests;
+		};
+		2ABDCD3EBCAD403398532E71 /* InteractiveTests */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E3D17F290000000000000041 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = InteractiveTests;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		D19A0CCD00A1000000000007 /* Build configuration list for PBXNativeTarget "AUditTestEcho" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (D19A0CCD00A1000000000010, D8B1B1FB84C2486ABAD225CA, D19A0CCD00A1000000000011, D19A0CCD00A1000000000012, D19A0CCD00A1000000000013, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		E3D17F290000000000000034 /* Build configuration list for AUditProjectThumbnail */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (E3D17F29000000000000003A, E3D17F29000000000000003B, E3D17F29000000000000003C, E3D17F29000000000000003D, );
+			buildConfigurations = (E3D17F29000000000000003A, 24D11EA3A69A4581B574D4AF, E3D17F29000000000000003B, E3D17F29000000000000003C, E3D17F29000000000000003D, );
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 		E3D17F290000000000000020 /* Build configuration list for AUditProjectPreview */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (E3D17F290000000000000026, E3D17F290000000000000027, E3D17F290000000000000028, E3D17F290000000000000029, );
+			buildConfigurations = (E3D17F290000000000000026, FE45ECEE507F4CFAAA52C2F5, E3D17F290000000000000027, E3D17F290000000000000028, E3D17F290000000000000029, );
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
@@ -1524,6 +1738,7 @@
 			buildConfigurations = (
 				58D4DEF8EC82D734EFDA56F9 /* Release */,
 				41433F53E4DF77A56D81AD6B /* Debug */,
+				FBF6A77429EF4B85A98F59BB /* InteractiveTests */,
 				069E4960D0A74E758D647B7B /* BackgroundTests */,
 				E4822A8C8326FDD94148BCA3 /* AppStore */,
 			);
@@ -1535,6 +1750,7 @@
 			buildConfigurations = (
 				F927480C89FA1F2168F77267 /* Release */,
 				1AEB1FD3E87B2D035A527F11 /* Debug */,
+				CDEC0909BDE749BC8BCB8EBD /* InteractiveTests */,
 				073FFCD68F4C4187A775C526 /* BackgroundTests */,
 				FBCABA4FAD9D29DD7B60E2F5 /* AppStore */,
 			);
@@ -1546,6 +1762,7 @@
 			buildConfigurations = (
 				5A0723D3B4AE0F4FF35C4E5F /* Release */,
 				5BE2FE84582FBE845E71CD9B /* Debug */,
+				1EFE84FA27684F0597D20DBF /* InteractiveTests */,
 				D0CFB8022BC547FB99CFAE8A /* BackgroundTests */,
 				17155230ED5328E3AFA90AE8 /* AppStore */,
 			);
@@ -1557,6 +1774,7 @@
 			buildConfigurations = (
 				A415154970351592D6271D2C /* Release */,
 				1300E034B95A7E5AF73F5829 /* Debug */,
+				FB66A1C9F03C425E8FD2EDD9 /* InteractiveTests */,
 				D4B1E222E2764E2787CE3EDC /* BackgroundTests */,
 				01D1FF184AC78C68FB47232F /* AppStore */,
 			);
@@ -1567,6 +1785,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				F1A2EC1A4A3A1752E1D4F0D0 /* Debug */,
+				2ABDCD3EBCAD403398532E71 /* InteractiveTests */,
 				16ED4DE72AAC4D5A931A9BE8 /* BackgroundTests */,
 				D376B34DB70B0EC752498B18 /* Release */,
 				70C25808B68A97C817631B2C /* AppStore */,

@@ -1,0 +1,8 @@
+// Compile tests that open windows only in the foreground host. Keep one
+// list for both configurations so a new background test runs by default.
+// Filtering suite names in the plan can silently omit Swift Testing suites
+// while XCTest still reports a successful run.
+AUDIT_INTERACTIVE_SOURCES = ChangeVolumeSheetTests.swift DocumentWindowArrangementTests.swift InterfaceShortcutTests.swift PlayheadAnnouncementTests.swift RecordDictationTests.swift
+EXCLUDED_SOURCE_FILE_NAMES[config=BackgroundTests] = $(AUDIT_INTERACTIVE_SOURCES)
+EXCLUDED_SOURCE_FILE_NAMES[config=InteractiveTests] = *
+INCLUDED_SOURCE_FILE_NAMES[config=InteractiveTests] = $(AUDIT_INTERACTIVE_SOURCES) SilentPlayback.swift
