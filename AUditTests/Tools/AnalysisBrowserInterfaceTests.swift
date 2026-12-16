@@ -310,3 +310,84 @@ extension AnalysisBrowserInterfaceTests {
         #expect(browser.preview.clip.frameCount == 700)
     }
 }
+
+extension AnalysisBrowserInterfaceTests {
+    @Test func macroEditsSeparatedRangesAndUndoesTheWholeSequence() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let editor = browser.editor
+        let names = (1...12).compactMap { i in TimelineNamedRange(name: "Breath " + String(i), frames: i * 100..<(i * 100 + 20)) }
+        editor.installNamedRanges(names, action: "Mark breaths")
+        let original = editor.clip
+        let undo = UndoManager()
+        editor.undoManager = undo
+        let scope = "Named Breath\nExclude Breath 2\nExclude Breath 10\n"
+        EditMacro(name: "Soften breaths", script: scope + "Gain -5\nInvert").run(in: browser.model)
+        await browser.model.waitForOperation()
+        try #require(browser.model.operationError == nil)
+        let clip = editor.clip
+        #expect(clip.namedRanges == names)
+        for index in 1...12 {
+            let sample = clip.interleaved(index * 100..<(index * 100 + 1))[0]
+            let expected = [2, 10].contains(index) ? 0.2 : -0.2 * pow(10, -5.0 / 20)
+            #expect(abs(sample - expected) < 0.00001)
+        }
+        #expect(undo.canUndo)
+        undo.undo()
+        #expect(editor.clip.sampleIdentity == original.sampleIdentity)
+        #expect(!undo.canUndo)
+        EditMacro(name: "Stage breaths", script: scope + "Stage Gain -5").run(in: browser.model)
+        await browser.model.waitForOperation()
+        #expect(browser.model.stagedEdits.entries.count == 10)
+        #expect(editor.clip.sampleIdentity == original.sampleIdentity)
+    }
+
+    @Test func failedLastMacroStepPreservesSourceAndMarkers() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let id = browser.editor.clip.sampleIdentity
+        let marked = browser.editor.selection
+        EditMacro(name: "No chain", script: "Range 200 400\nGain -3\nChain Not installed").run(in: browser.model)
+        await browser.model.waitForOperation()
+        #expect(browser.model.operationError?.contains("Not installed") == true)
+        #expect(browser.editor.clip.sampleIdentity == id)
+        #expect(browser.editor.selection == marked)
+        #expect(throws: ToolFailure.self) { try EditMacro(name: "Unsafe", script: "Cut\nGain 1").commands() }
+    }
+
+    @Test func editMacroWindowSavesAndRenameKeepsTheMenuBinding() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let defaults = browser.defaults
+        let view = EditMacroView(library: [], save: { entries in
+            defaults.set(try JSONEncoder().encode(entries), forKey: EditMacro.storage)
+        }, close: {}).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.title = EditMacroView.title
+        window.setContentSize(.init(width: 526, height: 492))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        await Task.yield()
+        try captureQualityWindow(window, name: "command-macros", appearance: .aqua)
+        try captureQualityWindow(window, name: "command-macros-dark", appearance: .darkAqua)
+        let actions = InterfaceShortcuts().controls(in: window)
+        let targets = Set(actions.map(\.target))
+        #expect(EditMacroView.targets.isSubset(of: targets), "\(EditMacroView.targets.subtracting(targets).map(\.title))")
+        let action = try #require(actions.first { $0.target.id == ShortcutTarget(kind: "control", context: EditMacroView.title, name: "macro.save", action: "Activate").id })
+        try #require(action.perform())
+        let menu = NSMenu(title: "Macros")
+        let commands = ApplicationMenus(shortcuts: ShortcutStore(defaults: defaults))
+        commands.populateMacros(menu)
+        func macroTarget() throws -> ShortcutTarget {
+            try #require(InterfaceShortcuts().menuActions(in: menu, path: ["Edit", "Macros"]).last?.target)
+        }
+        var entry = try #require(EditMacro.load(defaults).first)
+        let target = try macroTarget()
+        #expect(target.title.contains(entry.name))
+        entry.name = "Reduce breaths"
+        defaults.set(try JSONEncoder().encode([entry]), forKey: EditMacro.storage)
+        commands.populateMacros(menu)
+        #expect(try macroTarget().id == target.id)
+        #expect(try macroTarget().title.contains(entry.name))
+    }
+}

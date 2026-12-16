@@ -4,6 +4,7 @@ import AVFAudio
 @MainActor
 final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let bar = NSMenu()
+    private var macroTargets = Set<ShortcutTarget>()
     private var commandItems: [NSMenuItem] = []
     private var nativeItems: [NativeMenuShortcut: NSMenuItem] = [:]
     private let shortcuts: ShortcutStore
@@ -94,6 +95,8 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         command(.deleteSelection, in: edit)
         let alternateDelete = command(.deleteAllTracks, in: edit)
         alternateDelete.isAlternate = true; alternateDelete.keyEquivalentModifierMask = [.option]
+        let macros = submenu("Macros", in: edit)
+        populateMacros(macros)
         let allTracks = submenu("All Tracks", in: edit)
         add([.previewCutAllTracks, .measureCutAllTracks, .cutAllTracks, .deleteAllTracks], to: allTracks)
         edit.addItem(.separator())
@@ -233,7 +236,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let read = submenu("Read Aloud", in: tool, previousPath: ["Tool", "Read Aloud"])
         add([.readPosition, .readStart, .readFinish, .readLength, .readChannels, .readLevels, .readTrack, .readClipAtPlayhead, .readEditTarget], to: read)
 
-        for group in [tracks, selection, replace, clipboard, viewSelection, cues, zoom, spectrogramHeight, effect, navigate, playback, tool, analysis] {
+        for group in [macros, tracks, selection, replace, clipboard, viewSelection, cues, zoom, spectrogramHeight, effect, navigate, playback, tool, analysis] {
             configureCommandMenu(group)
         }
 
@@ -411,6 +414,14 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(editMacros(_:)) {
+            return keyWindow()?.windowController?.document is NSDocument && keyWindow()?.attachedSheet == nil
+        }
+        if let macro = item.representedObject as? EditMacro {
+            guard let document = keyWindow()?.windowController?.document as? NSDocument,
+                  text == nil, keyWindow()?.attachedSheet == nil, keyWindow()?.sheetParent == nil else { return false }
+            return macro.canStart(in: AnalysisWindows.model(document))
+        }
         if item.action == #selector(dispatch(_:)), let raw = item.representedObject as? String, let cmd = EditorCommand(rawValue: raw) {
             if cmd == .toggleSelectionControls || cmd == .toggleTransportControls {
                 guard let target = editor.map(SelectionEndsTarget.waveform) ?? timeline.map(SelectionEndsTarget.project),
@@ -695,5 +706,58 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func toggleFloat(_ sender: Any?) {
         guard let window = NSApp.mainWindow else { return }
         window.level = window.level == .floating ? .normal : .floating
+    }
+}
+
+extension ApplicationMenus {
+    /// Stable menu identifiers keep assignments intact when a macro is renamed.
+    /// Refresh the catalogue on save, including when the menu was never opened.
+    func populateMacros(_ menu: NSMenu) {
+        menu.removeAllItems()
+        _ = item("Command Macros…", in: menu, action: #selector(editMacros(_:)), target: self)
+        let library = EditMacro.load(shortcuts.defaults)
+        if !library.isEmpty { menu.addItem(.separator()) }
+        for macro in library {
+            let entry = item(macro.name, in: menu, action: #selector(runMacro(_:)), target: self)
+            entry.representedObject = macro
+            entry.setAccessibilityIdentifier(ShortcutTarget.stableMenuChoiceMarker + macro.id.uuidString)
+        }
+        let actions = InterfaceShortcuts.shared.menuActions(in: menu, path: ["Edit", "Macros"])
+        let targets = Set(actions.map(\.target)).union(EditMacroView.targets)
+        InterfaceShortcuts.shared.replaceRegistered(macroTargets, with: targets)
+        macroTargets = targets
+    }
+
+    @objc private func runMacro(_ sender: NSMenuItem) {
+        guard validateMenuItem(sender), let macro = sender.representedObject as? EditMacro,
+              let document = keyWindow()?.windowController?.document as? NSDocument else { return }
+        let workspace = AnalysisWindows.model(document)
+        macro.run(in: workspace)
+        Task { [weak workspace, weak document] in
+            guard let workspace else { return }
+            await workspace.waitForOperation()
+            if workspace.operationError != nil, workspace.operationError != "Cancelled", let document,
+               let window = document.windowControllers.first?.window, window.attachedSheet == nil,
+               workspace.source.waveform != nil {
+                let alert = NSAlert()
+                alert.messageText = "Cannot run " + macro.name
+                alert.informativeText = workspace.status
+                await alert.beginSheetModal(for: window)
+            }
+        }
+    }
+
+    @objc private func editMacros(_ sender: NSMenuItem) {
+        guard let window = keyWindow(), validateMenuItem(sender), let menu = sender.menu else { return }
+        let panel = NSPanel()
+        panel.title = EditMacroView.title
+        panel.contentViewController = ShortcutSurface.hosting(EditMacroView(library: EditMacro.load(shortcuts.defaults)) { [weak self] macros in
+            guard let self else { return }
+            shortcuts.defaults.set(try JSONEncoder().encode(macros), forKey: EditMacro.storage)
+            populateMacros(menu)
+        } close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        window.beginSheet(panel)
     }
 }

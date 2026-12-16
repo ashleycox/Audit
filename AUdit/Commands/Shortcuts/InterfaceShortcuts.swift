@@ -114,6 +114,11 @@ final class InterfaceShortcuts: NSObject {
 
     // Remember portable identities for the shortcuts browser. A remembered entry is only
     // actionable when the router finds an enabled match in the current window or menu.
+    func replaceRegistered(_ old: Set<ShortcutTarget>, with new: Set<ShortcutTarget>) {
+        known.subtract(old)
+        known.formUnion(new)
+    }
+
     func register(_ items: Set<ShortcutTarget>) {
         if !items.isSubset(of: known) { known.formUnion(items) }
     }

@@ -142,7 +142,7 @@ final class ShortcutStore {
     @ObservationIgnored private var heldKeys: Set<String> = []
     @ObservationIgnored private var contextMenuIDs: [String: String] = [:]
     private let presetNames: PresetNameMigration
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     nonisolated static let maximumPresetBytes = 32 * 1024 * 1024
     private static let storageKey = "shortcutLibrary.v1"
     var warnAboutVoiceOverShortcuts: Bool {

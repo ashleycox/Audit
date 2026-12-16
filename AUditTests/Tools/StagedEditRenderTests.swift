@@ -117,3 +117,23 @@ extension StagedEditRenderTests {
         #expect(entry.originalRange == 1..<2 && entry.range == 0..<2)
     }
 }
+
+extension StagedEditRenderTests {
+    @Test func trackMacroPreservesSourceHandlesAcrossGainAndLinkedCut() async throws {
+        let asset = UUID()
+        let clip = try AudioClip.silence(frames: 100, sampleRate: 8000, channels: 1)
+        let tracks = ["Host", "Guest", "Bed"].map { TimelineTrack(name: $0, regions: [.init(asset: asset, name: $0, start: 0, source: 0..<100)]) }
+        let project = TimelineProject(sampleRate: 8000, tracks: tracks, assets: [asset: clip])
+        let scope = EditMacro.Scope(source: .project(project), selection: 0..<0, tracks: Set(tracks.prefix(2).map(\.id)),
+                                    channels: [], revision: UUID(), chains: [:])
+        let macro = EditMacro(name: "Dialogue", script: "Range 40 50\nGain -5\nRange 10 20\nCut")
+        let result = try await macro.execute(scope)
+        guard case .project(let updated) = result.audio else { throw AudioEditError.invalidRange }
+        try updated.validate()
+        #expect(updated.tracks.map(\.duration) == [90, 90, 100])
+        #expect(updated.assets.count == 1)
+        for track in updated.tracks.prefix(2) {
+            #expect(track.regions.first(where: { $0.gainDB == -5 })?.start == 30)
+        }
+    }
+}
