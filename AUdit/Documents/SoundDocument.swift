@@ -92,7 +92,12 @@ final class SoundDocument: ConcurrentDocument {
         return timelineSession.revision != originalTimelineRevision || timelineSession.project.preferences != nil
     }
     private func publishArrangementChanges() {
-        let edited = !reviewingAudioClose && needsProjectDestination
+        // The close review temporarily suppresses the dirty flag, but doesn't
+        // change where Save will write. Keep the guidance visible until the
+        // arrangement is undone or the document actually becomes a project.
+        let needsDestination = needsProjectDestination
+        timelineSession?.showsMixSaveNotice = needsDestination
+        let edited = !reviewingAudioClose && needsDestination
         unsavedArrangement.withLock { $0 = edited }
     }
 
@@ -783,10 +788,14 @@ final class DocumentWindow: NSWindow {
     func display<Content: View>(_ content: Content, speech: EditorSpeech, waveform: Bool) {
         let frame = self.frame
         self.speech = speech
-        contentViewController = ShortcutSurface.hosting(content)
+        focusRoute.replaceEditor()
+        contentViewController = focusRoute.controller(for: content)
         documentToolbar = DocumentToolbar(window: self, waveform: waveform)
         if ApplicationActions.lastEditorWindow === self { ApplicationActions.refreshListeningTarget() }
         setFrame(frame, display: false)
+        // Replacing the view controller does not trigger becomeKey. Keep
+        // editing immediately in this window without ordering it forward.
+        if initialFocusSet, attachedSheet == nil { _ = focusAudioEditor() }
     }
 
     weak var speech: EditorSpeech?
@@ -801,7 +810,6 @@ final class DocumentWindow: NSWindow {
     }
 
     private var initialFocusSet = false
-    private(set) var initialControlTrackRequest: UUID?
 
     override func becomeKey() {
         super.becomeKey()
@@ -817,31 +825,52 @@ final class DocumentWindow: NSWindow {
         guard !initialFocusSet, let contentView else { return }
         contentView.layoutSubtreeIfNeeded()
         recalculateKeyViewLoop()
-        var editor: NSView?
+        let timeline = (windowController?.document as? NSDocument)?.activeTimeline
+        let editor = editingResponder(in: contentView, track: timeline?.preferredTimelineLane)
         var control: NSView?
         var visited = Set<ObjectIdentifier>()
         var next = contentView.nextKeyView
         while let view = next, visited.insert(ObjectIdentifier(view)).inserted {
             next = view.nextKeyView
             guard view.isDescendant(of: contentView), view.canBecomeKeyView else { continue }
-            if let waveform = view as? WaveformInput {
-                if !waveform.overview { editor = waveform }
-            } else if let lane = view as? LaneResponder {
-                if lane.track.id == lane.session?.keyboardFocusTrack { editor = lane }
-            } else if control == nil {
-                control = view
-            }
-            if editor != nil && control != nil { break }
+            guard !(view is WaveformInput || view is LaneResponder) else { continue }
+            control = view
+            break
         }
 
         let prefersControl = defaults.string(forKey: "initialEditorFocus") == "first"
+        if timeline?.project.tracks.isEmpty == true, focusRoute.focusEmptyProject() {
+            initialFocusSet = true
+            return
+        }
+        if prefersControl, let timeline, focusRoute.focusTrackControls() {
+            timeline.setTrackCommandTarget(timeline.keyboardFocusTrack)
+            initialFocusSet = true
+            return
+        }
         guard let target = prefersControl ? (control ?? editor) : (editor ?? control),
               makeFirstResponder(target) else { return }
         initialFocusSet = true
-        if prefersControl, target === control {
-            // A lane may still have a focus request queued from loading this project.
-            initialControlTrackRequest = (windowController?.document as? NSDocument)?.activeTimeline?.keyboardFocusRequest?.id
+        if prefersControl, target === control, let timeline {
+            // The initial control wins over any pending lane request from
+            // loading the document. Keep its track as the command target.
+            timeline.setTrackCommandTarget(timeline.keyboardFocusTrack)
         }
+    }
+
+    /// A native list may have one entry in the window's key loop even
+    /// though its visible cells contain several separate responders. Find
+    /// the actual editing surface for both opening and returning to audio.
+    private func editingResponder(in root: NSView, track: UUID?) -> NSView? {
+        var views = [root]
+        while let view = views.popLast() {
+            if view.isHidden { continue }
+            if let waveform = view as? WaveformInput, !waveform.overview { return waveform }
+            if let lane = view as? LaneResponder, lane.track.id == (track ?? lane.session?.keyboardFocusTrack),
+               !lane.visibleRect.isEmpty { return lane }
+            views.append(contentsOf: view.subviews)
+        }
+        return nil
     }
 
     /// Return from analysis to the native editing responder without changing any edit targets.
@@ -852,14 +881,10 @@ final class DocumentWindow: NSWindow {
         let timeline = (windowController?.document as? NSDocument)?.activeTimeline
         timeline?.closeBrowser(restoreEditorFocus: false)
         root.layoutSubtreeIfNeeded()
+        if timeline?.project.tracks.isEmpty == true { return focusRoute.focusEmptyProject() }
         let track = timeline?.keyboardFocusTrack ?? timeline?.selectedTrack?.id ?? timeline?.visibleTrackIDs.first ?? timeline?.project.tracks.first?.id
-        var views = [root]
-        while let view = views.popLast() {
-            if let waveform = view as? WaveformInput, !waveform.overview { return makeFirstResponder(waveform) }
-            if let lane = view as? LaneResponder, lane.track.id == track { return makeFirstResponder(lane) }
-            views.append(contentsOf: view.subviews)
-        }
-        // The requested lane may be outside the lazy track list's viewport or in a collapsed folder.
+        if let editor = editingResponder(in: root, track: track) { return makeFirstResponder(editor) }
+        // The requested lane may be outside the list's viewport or in a collapsed folder.
         if let timeline, let track {
             timeline.requestTrackFocus(track, preservingSelectionAnchor: true)
             return true
@@ -876,12 +901,10 @@ final class DocumentWindow: NSWindow {
         let window = DocumentWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 580),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.speech = speech
-        // Observe the first child sheet, even before a focus shortcut is used.
-        _ = window.focusRoute
         window.tabbingMode = .preferred
         window.tabbingIdentifier = "AUdit Editors"
         window.contentMinSize = NSSize(width: 420, height: 320)
-        window.contentViewController = ShortcutSurface.hosting(content)
+        window.contentViewController = window.focusRoute.controller(for: content)
         window.setContentSize(NSSize(width: 1000, height: 580))
         window.documentToolbar = DocumentToolbar(window: window, waveform: waveform)
         let layout = waveform ? "WaveformDocument" : "MultitrackDocument"

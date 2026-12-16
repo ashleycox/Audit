@@ -26,10 +26,24 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
             }
             UserDefaults.standard.set(true, forKey: "updatedWaveformToolbarDefaults")
         }
-        let migration = waveform ? "waveformToolbarAnalysisPane" : "multitrackToolbarAnalysisPane"
+        // Only migrate exact previous factory layouts. A customised bar
+        // can still hold either or both bracket commands, independently of
+        // whether the transport is currently visible.
+        let migration = waveform ? "waveformToolbarSelection" : "multitrackToolbarSelection"
         if !UserDefaults.standard.bool(forKey: migration) {
-            if toolbar.itemIdentifiers == editingDefaults { toolbar.itemIdentifiers = toolbarDefaultItemIdentifiers(toolbar) }
+            if toolbar.itemIdentifiers == previousDefaults || toolbar.itemIdentifiers == previousDefaults + analysisItems {
+                toolbar.itemIdentifiers = toolbarDefaultItemIdentifiers(toolbar)
+            }
             UserDefaults.standard.set(true, forKey: migration)
+        }
+        // Only untouched layouts receive the unified edit and inspector
+        // controls. Never overwrite a custom arrangement, even an empty one.
+        let updated = waveform ? "toolbar.waveformInspector" : "toolbar.projectInspector"
+        if !UserDefaults.standard.bool(forKey: updated) {
+            if toolbar.itemIdentifiers == previousEditItems {
+                toolbar.itemIdentifiers = toolbarDefaultItemIdentifiers(toolbar)
+            }
+            UserDefaults.standard.set(true, forKey: updated)
         }
         inheritedItems = toolbar.itemIdentifiers
         if !waveform {
@@ -57,7 +71,7 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
                 allowed.contains($0) && ($0 == .space || $0 == .flexibleSpace || seen.insert($0).inserted)
             }
             guard !items.isEmpty || raw.isEmpty else { return }
-            resolved = items
+            resolved = items == previousEditItems ? toolbarDefaultItemIdentifiers(bar) : items
         }
         guard bar.itemIdentifiers != resolved else { return }
         installing = true
@@ -84,22 +98,36 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
     }
 
     private var document: NSDocument? { window?.windowController?.document as? NSDocument }
-    private var sound: EditorSession? { (window?.windowController?.document as? SoundDocument)?.session }
+    private var sound: EditorSession? { waveform ? (document as? SoundDocument)?.session : nil }
     private var timeline: TimelineSession? { (window?.windowController?.document as? NSDocument)?.activeTimeline }
     private var common: [EditorCommand] { [.playPause, .stop, .markStart, .markFinish, .cut, .copy, .paste, .undo, .redo, .zoomIn, .zoomOut, .zoomAll, .record] }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        let extra = waveform ? EditorCommand.allCases.filter { definition($0) != nil } : [.editPluginChain, .editMasterChain]
-        return (common + extra + [.toggleAnalysisPane, .browseAnalysis, .openAnalysisCaptions]).map { .init($0.rawValue) } + [.space, .flexibleSpace]
+        let extra = waveform ? EditorCommand.allCases.filter { definition($0) != nil } :
+            [.editPluginChain, .editMasterChain, .addDefaultTrack, .toggleAutomationLane, .toggleMixer,
+             .toggleProjectOverview, .setupRecording, .importCreate, .showTrackStatus]
+        return (common + extra + [.toggleInspector, .selectionDetails, .toggleAnalysisPane, .browseAnalysis, .openAnalysisCaptions]).map { .init($0.rawValue) } + [.space, .flexibleSpace]
     }
 
-    private var editingDefaults: [NSToolbarItem.Identifier] {
+    private var previousDefaults: [NSToolbarItem.Identifier] {
         let commands: [EditorCommand] = waveform ? [.undo, .redo, .markStart, .markFinish, .cut, .copy, .paste] : [.undo, .redo, .markStart, .markFinish, .editMasterChain]
         return commands.map { .init($0.rawValue) }
     }
 
+    private var analysisItems: [NSToolbarItem.Identifier] {
+        [.flexibleSpace, .init(EditorCommand.toggleAnalysisPane.rawValue)]
+    }
+
+    private var previousEditItems: [NSToolbarItem.Identifier] {
+        let commands: [EditorCommand] = waveform ? [.undo, .redo, .cut, .copy, .paste] : [.undo, .redo, .editMasterChain]
+        return commands.map { .init($0.rawValue) } + analysisItems
+    }
+
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        editingDefaults + [.flexibleSpace, .init(EditorCommand.toggleAnalysisPane.rawValue)]
+        var commands: [EditorCommand] = [.undo, .redo, .cut, .copy, .paste]
+        if !waveform { commands += [.addDefaultTrack, .toggleMixer] }
+        commands += [.zoomOut, .zoomIn, .zoomAll]
+        return commands.map { .init($0.rawValue) } + analysisItems + [.init(EditorCommand.toggleInspector.rawValue)]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
@@ -107,10 +135,15 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
         guard let command = EditorCommand(rawValue: identifier.rawValue) else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = command.title
-        if command == .toggleAnalysisPane { item.visibilityPriority = .high }
+        if command == .toggleInspector { item.visibilityPriority = .high }
+        if [.copy, .paste, .zoomAll, .toggleAnalysisPane].contains(command) { item.visibilityPriority = .low }
         item.paletteLabel = command.title
         item.toolTip = HelpTags.enabled() ? command.helpTagText : nil
-        let icons: [EditorCommand: String] = [.toggleAnalysisPane:"sidebar.trailing", .browseAnalysis:"macwindow", .openAnalysisCaptions:"captions.bubble", .undo:"arrow.uturn.backward", .redo:"arrow.uturn.forward", .markStart:"text.alignleft",
+        let icons: [EditorCommand: String] = [
+            .toggleInspector:"sidebar.trailing", .toggleAnalysisPane:"chart.xyaxis.line", .selectionDetails:"info.circle",
+            .toggleMixer:"slider.vertical.3", .addDefaultTrack:"waveform.badge.plus", .toggleProjectOverview:"rectangle.split.3x3",
+            .toggleAutomationLane:"point.topleft.down.to.point.bottomright.curvepath", .showTrackStatus:"list.bullet.rectangle",
+            .setupRecording:"mic", .importCreate:"square.and.arrow.down", .browseAnalysis:"macwindow", .openAnalysisCaptions:"captions.bubble", .undo:"arrow.uturn.backward", .redo:"arrow.uturn.forward", .markStart:"text.alignleft",
             .markFinish:"text.alignright", .changeVolume:"speaker.wave.2", .normalize:"waveform.path", .noiseReduction:"waveform.badge.minus",
             .playPause:"playpause", .stop:"stop", .record:"record.circle", .cut:"scissors", .copy:"doc.on.doc",
             .paste:"document.on.clipboard", .zoomIn:"plus.magnifyingglass", .zoomOut:"minus.magnifyingglass", .zoomAll:"arrow.left.and.right"]
@@ -135,8 +168,23 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         // Toolbar customizations persist the stable command identifiers. Validate each
         // restored item against the document that owns the toolbar.
-        guard let command = EditorCommand(rawValue: item.itemIdentifier.rawValue) else { return false }
-        item.toolTip = HelpTags.enabled() ? command.helpTagText : nil
+        guard let command = EditorCommand(rawValue: item.itemIdentifier.rawValue),
+              let window, window.toolbar?.delegate === self, window.attachedSheet == nil,
+              NSApp.modalWindow == nil else {
+            (item.view as? NSButton)?.isEnabled = false
+            return false
+        }
+        let hint = timeline?.recordingHelp(for: command) ?? command.helpTagText
+        item.toolTip = HelpTags.enabled() ? hint : nil
+        if command == .record, let timeline {
+            item.label = timeline.recordButtonTitle
+            item.image = NSImage(systemSymbolName: timeline.recording ? "stop.circle.fill" : "record.circle",
+                                 accessibilityDescription: timeline.recordButtonTitle)
+        }
+        if [.toggleInspector, .toggleMixer, .toggleAutomationLane, .toggleProjectOverview, .addDefaultTrack].contains(command) {
+            item.label = command.title(in: document)
+            item.toolTip = HelpTags.enabled() ? item.label : nil
+        }
         if AnalysisWindows.commands.contains(command) {
             if command == .toggleAnalysisPane {
                 let title = command.title(in: document)
@@ -145,14 +193,19 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
             }
             return AnalysisWindows.can(command, document: document)
         }
-        let enabled = sound?.canPerform(command) ?? timeline?.canPerform(command) ?? false
+        // In a field editor Cut, Copy, Paste and Undo are text operations.
+        // Use exactly the menu's target and rules in the running app.
+        let enabled = ApplicationActions.auxiliaryMenus?.canRunPaletteCommand(command, in: window)
+            ?? sound?.canPerform(command) ?? timeline?.canPerform(command) ?? false
         (item.view as? NSButton)?.isEnabled = enabled
         return enabled
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        guard let command = (menu as? PresetMenu)?.command, let effect = definition(command) else { return }
+        guard let command = (menu as? PresetMenu)?.command, let effect = definition(command),
+              window?.toolbar?.delegate === self, window?.attachedSheet == nil,
+              sound?.canPerform(command) == true else { return }
         let open = menu.addItem(withTitle: command.title, action: #selector(choose(_:)), keyEquivalent: "")
         open.representedObject = command.rawValue
         open.target = self
@@ -167,22 +220,33 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
     @objc private func choosePreset(_ item: NSMenuItem) {
         // A preset choice carries its name separately from the effect command. Open that
         // effect in the toolbar's owning editor.
-        guard let name = item.representedObject as? String, let command = (item.menu as? PresetMenu)?.command, let effect = definition(command), let sound, sound.canPerform(command) else { return }
+        guard let name = item.representedObject as? String, let command = (item.menu as? PresetMenu)?.command,
+              let effect = definition(command), let sound, sound.canPerform(command),
+              window?.toolbar?.delegate === self, window?.attachedSheet == nil, NSApp.modalWindow == nil else { return }
         EffectWindows.show(effect, editor: sound, in: window, presetName: name)
     }
 
     @objc private func choose(_ sender: Any) {
         let raw = (sender as? NSToolbarItem)?.itemIdentifier.rawValue ?? (sender as? NSButton)?.identifier?.rawValue ?? (sender as? NSMenuItem)?.representedObject as? String
-        guard let raw, let command = EditorCommand(rawValue: raw) else { return }
+        guard let raw, let command = EditorCommand(rawValue: raw), let window,
+              window.toolbar?.delegate === self, window.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+        if let menus = ApplicationActions.auxiliaryMenus {
+            // A toolbar can still send its action after a sheet opens or
+            // a change of editor. Revalidate the original window on click.
+            _ = menus.runPaletteCommand(command, in: window)
+            window.toolbar?.validateVisibleItems()
+            return
+        }
         if AnalysisWindows.commands.contains(command) {
             AnalysisWindows.perform(command, document: document)
-            window?.toolbar?.validateVisibleItems()
+            window.toolbar?.validateVisibleItems()
             return
         }
         if let sound, sound.canPerform(command) { sound.perform(command) }
         else if let timeline, timeline.canPerform(command) {
-            if !ApplicationActions.run(command) { _ = timeline.perform(command) }
+            _ = timeline.perform(command)
         }
+        window.toolbar?.validateVisibleItems()
     }
 
     private func definition(_ command: EditorCommand) -> EffectDefinition? {

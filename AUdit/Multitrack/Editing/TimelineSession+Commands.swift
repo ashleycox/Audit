@@ -9,6 +9,8 @@ extension TimelineSession {
             return preferredTimelineLane.map { canPerformTrackMenuCommand(command, trackID: $0) } == true
         }
         if command == .splitAtPlayhead { return canSplit(at: frame ?? currentPosition(), on: selectedTracks) }
+        if command == .toggleInspector || command == .selectionDetails { return true }
+        if command == .showTrackStatus { return !project.tracks.isEmpty }
         if command == .toggleSelectionControls || command == .toggleTransportControls || command == .restoreVisibleControls { return true }
         if command == .audioClipboards { return editingAvailable && !captureStarting }
         if command == .compareEdit { return showsEditComparison || SelectionEndsTarget.project(self).canCompareCurrentSelection }
@@ -18,9 +20,15 @@ extension TimelineSession {
             return AnalysisWindows.can(command, document: analysisDocument)
         }
         if command == .readEditTarget { return !selectedTracks.isEmpty }
-        if command == .readTrack { return selectedTrack != nil }
-        if command == .readLevels { return recording || checkingInputs ? selectedTracks.contains { trackLevels[$0] != nil } : editingAvailable && duration > 0 }
+        if command == .readTrack { return selectedTrack != nil || (recording && firstRecordingTrack != nil) }
+        if command == .readLevels {
+            // The previous playback meters are stale while input capture
+            // is opening. Read Track remains available for the route names.
+            guard !captureStarting else { return false }
+            return recording || checkingInputs ? recordingReadTargets.contains { trackLevels[$0.id] != nil } : editingAvailable && duration > 0
+        }
         if captureStarting { return command == .stop || command == .stopRecording }
+        if checkingInputs, command == .record { return recordingPlan.canRecord }
         if recording || checkingInputs { return [.record, .stop, .stopRecording, .readPosition].contains(command) }
         // Conversion and offline effects can now run during ordinary play.
         // Stopping the transport must leave the edit in progress.
@@ -45,6 +53,7 @@ extension TimelineSession {
         if let navigation = CueNavigation(command) {
             return navigation.selection(from: selection, duration: duration, sortedCues: cueIndex.frames) != nil
         }
+        if command.masterGainDB != nil { return editingAvailable }
         if let enabled = canPerformTrackCommand(command) { return enabled }
         if let enabled = canProcessPassage(command) { return enabled }
         let hasAudio = duration > 0
@@ -61,6 +70,9 @@ extension TimelineSession {
         case .moveClipToTrack: return selectedClipForTrackMove() != nil
         case .effectsRack, .alignRecording, .restoreSpeed: return ClipEditTarget(self, at: frame ?? currentPosition()) != nil
         case .exportTimeline: return hasAudio && !captureStarting
+        case .linkTrackMoves: return canGroupSelection
+        case .unlinkTrackMoves: return canUngroupSelection
+        case .checkProjectPlugins: return !project.pluginDescriptors.isEmpty
         case .projectSettings: return preferences != nil
         case .importAudioIntoTrack: return audioImportTrack() != nil
         case .crossfadeAtCut: return crossfadeTarget(at: currentPosition()) != nil
@@ -68,10 +80,8 @@ extension TimelineSession {
             guard let compTrack else { return false }
             return !project.takes(for: compTrack.id).isEmpty
         case .recordTake:
-            return canPerform(.record) && !project.tracks.contains { $0.armed && $0.takeLane != nil }
-        case .record:
-            let armed = project.tracks.filter(\.armed)
-            return !armed.isEmpty && armed.allSatisfy { !$0.locked && $0.input != nil }
+            return canCheckArmedInputs && !project.tracks.contains { $0.armed && $0.takeLane != nil }
+        case .setupRecording, .record: return canSetUpRecording
         case .readStart, .readFinish, .readLength, .readPosition, .editMasterChain: return true
         case .resetMeterPeaks: return !playbackPeakHold.isEmpty
         case .editPluginChain: return selectedTracks.count == 1 && selectedTrack?.locked == false

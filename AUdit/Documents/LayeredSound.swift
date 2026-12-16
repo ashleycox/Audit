@@ -97,12 +97,12 @@ extension SoundDocument {
     /// Keep the waveform session and its undo targets alive while the same window shows tracks.
     @discardableResult func presentTimeline(loading recovered: TimelineProject? = nil, empty: Bool = false) -> TimelineSession? {
         if let timelineSession { return timelineSession }
-        guard let editor = waveform, !editor.isBusy, !savingAudio else { return nil }
+        guard let editor = waveform, !editor.isBusy, !savingAudio, !savingProjectPackage else { return nil }
         editor.halt()
         let name = (editor.displayName as NSString).deletingPathExtension
         let base = recovered ?? (empty ? TimelineProject(sampleRate: editor.clip.sampleRate) :
             LayeredSound.project(from: editor.clip, name: name.isEmpty ? "Track 1" : name, defaults: editor.defaults))
-        let preferences = ProjectPreferences()
+        let preferences = makeProjectPreferences()
         let timeline = TimelineSession(speech: editor.speech.forAnotherEditor(using: preferences.defaults), preferences: preferences)
         timeline.load(base.disarmingInputs())
         if recovered == nil {
@@ -118,8 +118,12 @@ extension SoundDocument {
         timeline.documentAllowsEdits = { [weak self, weak timeline] in self?.timelineSession === timeline && timeline != nil }
         timeline.finishTrackPresentation = { [weak self, weak timeline] in
             guard let self, let timeline, self.timelineSession === timeline, timeline.trackDialog == nil,
-                  !timeline.busy, timeline.errorMessage == nil, timeline.revision == self.originalTimelineRevision && timeline.project.preferences == nil,
+                  !timeline.busy, !timeline.captureStarting, !timeline.recording, !timeline.checkingInputs,
+                  timeline.revision == self.originalTimelineRevision, timeline.project.preferences == nil,
                   self.fileType != Self.projectType else { return }
+            // A failed first import or split belongs to the original sound.
+            // Keep its explanation visible there without speaking it twice.
+            for message in timeline.notices.messages { self.waveform?.notices.add(message) }
             self.returnToWaveform(from: timeline)
         }
         timeline.onCaptureInOpenUndoGroup = { [weak self] in self?.pendingCapture.began(in: self?.undoManager) }
@@ -172,9 +176,14 @@ extension SoundDocument {
 
     func canPerformTrackCommand(_ command: EditorCommand) -> Bool? {
         guard let editor = session else { return nil }
-        let ready = !editor.isBusy && !savingAudio
+        let ready = !editor.isBusy && !savingAudio && !savingProjectPackage
         switch command {
-        case .addMonoTrack, .addStereoTrack, .importReplace, .importCreate, .trackSettings, .trackEffects, .armTracks:
+        case .armTracks:
+            // There is no device inventory until the timeline opens. Reject
+            // absent or unmapped routes here, then validate again at dispatch.
+            guard ready, let input = RecordingPreferences.newTrackInput(in: editor.defaults) else { return false }
+            return (try? EquipmentRole.resolved(input, defaults: editor.defaults)) != nil
+        case .addDefaultTrack, .addMonoTrack, .addStereoTrack, .importReplace, .importCreate, .trackSettings, .trackEffects:
             return ready
         case .convertTrackToMono, .splitTrackToMono, .splitTrackToStereo:
             return ready && editor.clip.channelCount == 2 && editor.clip.frameCount > 0
@@ -195,13 +204,34 @@ extension SoundDocument {
         }
         if command == .convertTrackToMono { editor.navigation.dialog = .mixToMono; return }
         if command == .convertTrackToStereo { editor.convertWholeSound(to: .stereo); return }
-        let empty = editor.clip.frameCount == 0 && [.addMonoTrack, .addStereoTrack].contains(command)
+        let empty = editor.clip.frameCount == 0 && [.addDefaultTrack, .addMonoTrack, .addStereoTrack].contains(command)
         guard let timeline = presentTimeline(empty: empty) else { return }
-        _ = timeline.perform(command)
+        // A cancelled dialog owns its own dismissal. Synchronous rejections
+        // and failed edits have no dialog and must unwind immediately.
+        let accepted = timeline.perform(command)
+        if !accepted || (command != .trackSettings && command != .trackEffects && !timeline.busy) {
+            timeline.finishTrackPresentation?()
+        }
+    }
+
+    /// The track identifiers from an abandoned split do not exist in a
+    /// new timeline. Retry the waveform command only while its source is
+    /// unchanged, so the fresh project supplies its own identifiers.
+    func retryInitialSplit(in timeline: TimelineSession, into format: TrackFormat) -> (() -> Bool)? {
+        guard let editor = waveform, timelineSession === timeline, timeline.revision == originalTimelineRevision,
+              fileType != Self.projectType, timeline.project.preferences == nil else { return nil }
+        let revision = editor.waveformRevision
+        let command: EditorCommand = format == .mono ? .splitTrackToMono : .splitTrackToStereo
+        return { [weak self, weak editor] in
+            guard let self, let editor, session === editor, editor.waveformRevision == revision,
+                  canPerformTrackCommand(command) == true else { return false }
+            performTrackCommand(command)
+            return timelineSession?.busy == true
+        }
     }
 
     func importIntoSound(_ urls: [URL], replacing: Bool) {
-        guard let editor = session, !editor.isBusy, !urls.isEmpty else { return }
+        guard let editor = session, !editor.isBusy, !savingAudio, !savingProjectPackage, !urls.isEmpty else { return }
         if replacing || (editor.clip.frameCount == 0 && urls.count == 1) {
             let url = urls[0], revision = editor.waveformRevision
             let action = replacing ? "Import and Replace" : "Import and Create"
@@ -222,7 +252,15 @@ extension SoundDocument {
                 editor.change(to: audio, playhead: 0, selected: 0..<audio.frameCount, name: action, selectAllChannels: true)
             }
         } else if let timeline = presentTimeline(empty: editor.clip.frameCount == 0) {
-            timeline.importFiles(urls)
+            // Keep Retry tied to the sound revision even if cancellation
+            // returns the window to waveform editing before Activity opens.
+            let revision = editor.waveformRevision
+            timeline.importFiles(urls, retryFromSound: { [weak self, weak editor] in
+                guard let self, let editor, session === editor, editor.waveformRevision == revision,
+                      canPerformTrackCommand(.importCreate) == true else { return false }
+                importIntoSound(urls, replacing: false)
+                return timelineSession?.busy == true
+            })
         }
     }
 

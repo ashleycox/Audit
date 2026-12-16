@@ -63,14 +63,14 @@ extension TimelineSession {
         let track = location.track
         if command == .readClipAtPlayhead {
             if frame == duration {
-                speech.speak("\(track.name), end of project, \(time(frame)).")
+                speech.speak("\(trackNames[track]), end of project, \(time(frame)).")
             } else if location.clips.isEmpty {
                 let previousEnd = track.regions.lazy.map(\.end).filter { $0 <= frame }.max() ?? 0
                 let nextStart = track.regions.lazy.map(\.start).filter { $0 > frame }.min() ?? duration
-                speech.speak("\(track.name), gap from \(time(previousEnd)) to \(time(nextStart)).")
+                speech.speak("\(trackNames[track]), gap from \(time(previousEnd)) to \(time(nextStart)).")
             } else {
                 let overlap = location.clips.count > 1 ? "\(location.clips.count) overlapping clips. " : ""
-                speech.speak(track.name + ". " + overlap + location.clips.map(describe).joined(separator: ". "))
+                speech.speak(trackNames[track] + ". " + overlap + location.clips.map(describe).joined(separator: ". "))
             }
             return true
         }
@@ -79,10 +79,10 @@ extension TimelineSession {
         selectedRegion = clip.id
         if command == .selectClipRange {
             selection = clip.start..<clip.end
-            speech.speak("Selected clip range. \(track.name), \(describe(clip))")
+            speech.speak("Selected clip range. \(trackNames[track]), \(describe(clip))")
         } else {
             seek(clip.start, announce: false)
-            speech.speak("\(track.name), \(describe(clip))")
+            speech.speak("\(trackNames[track]), \(describe(clip))")
         }
         return true
     }

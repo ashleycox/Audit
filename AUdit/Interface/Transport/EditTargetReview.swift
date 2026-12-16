@@ -73,128 +73,162 @@ import SwiftUI
     }
 }
 
-struct EditTargetButton: View {
-    let target: SelectionEndsTarget
-    let expanded: Bool
-    @State private var showing = false
-    @State private var next: EditorCommand?
-
-    var body: some View {
-        let description = target.targetDescription
-        let label = description.count <= 24 ? description : String(description.prefix(23)) + "…"
-        Button {
-            showing = true
-        } label: {
-            Label(expanded ? label : "Target", systemImage: "scope")
-                .lineLimit(1).truncationMode(.tail)
-        }
-        .accessibilityLabel("Review Edit Target")
-        .accessibilityValue(target.targetDescription)
-        .accessibilityIdentifier("editTarget.show")
-        .helpTag("Review the selection, channels, clipboard and effect of Delete")
-        .sheet(isPresented: $showing, onDismiss: {
-            // Hand off only after the original sheet has closed. The owning
-            // session rechecks availability before opening another control.
-            if let next { self.next = nil; target.perform(next) }
-        }) { EditTargetSheet(target: target) { next = $0 } }
-    }
-}
-
-struct EditTargetSheet: View {
+/// Keep the original control scope for saved keyboard layouts. These
+/// actions now live in the inspector alongside the selection boundaries.
+enum EditTargetSheet {
     static let scope = "Review Edit Target"
     static var targets: Set<ShortcutTarget> {
         var result = Set<ShortcutTarget>()
         func add(_ scope: String, _ name: String, _ title: String) {
             result.insert(ShortcutTarget(kind: "control", context: scope, name: "editTarget." + name, action: "Activate", label: title))
         }
-        for context in ["Waveform", "Multitrack"] { add(context, "show", scope) }
+        result.insert(ShortcutTarget(kind: "control", context: "Waveform", name: "waveform.editChannels",
+                                     action: "Activate", label: "Edit channels"))
+        for context in ["Waveform", "Multitrack"] {
+            add(context, "show", "Selection Details")
+            add(context, "details", "Document Details")
+            add(context, "selection", "Selection")
+        }
         for command in [EditorCommand.setSelection, .selectChannels, .audioClipboards, .allChannels, .editLeftChannel, .editRightChannel] {
             add(scope, command.rawValue, command.title)
         }
         add(scope, "all", "Review all tracks")
         add(scope, "tracks", "Track Status")
-        add(scope, "ripple", "Close gap after Cut or Delete")
-        add(scope, "done", "Done")
+        add(scope, "ripple", "Close gaps automatically")
+        add(scope, "done", "Back to Editor")
         return result
     }
 
+}
+
+struct InspectorSelection: View {
     let target: SelectionEndsTarget
-    var follow: (EditorCommand) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var all = false
-    @State private var tracks = false
     @AppStorage private var ripple: Bool
 
-    init(target: SelectionEndsTarget, follow: @escaping (EditorCommand) -> Void) {
+    init(target: SelectionEndsTarget) {
         self.target = target
-        self.follow = follow
         _ripple = AppStorage(wrappedValue: true, "closeGapAfterDelete", store: target.defaults)
     }
 
     var body: some View {
         let result = EditTargetReview(target, allTracks: all)
-        VStack(alignment: .leading, spacing: 12) {
-            Text(Self.scope).font(.title2.bold())
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        let selection = target.selection
-                        Text("Frames \(selection.lowerBound.formatted())–\(selection.upperBound.formatted()) · \(selection.count.formatted()) selected")
-                            .monospacedDigit()
-                        Spacer()
-                        action(.setSelection)
-                    }
-                    switch target {
-                    case .project(let session):
-                        HStack {
-                            Toggle("Review all tracks", isOn: $all).accessibilityIdentifier("editTarget.all")
-                            Spacer()
-                            Button("Track Status…") { tracks = true }
-                                .accessibilityIdentifier("editTarget.tracks")
-                                .disabled(session.busy || session.project.tracks.isEmpty)
-                                .sheet(isPresented: $tracks) { TrackStatusView(session: session) }
-                        }
-                        HStack {
-                            action(.allChannels, immediate: true)
-                            action(.editLeftChannel, immediate: true)
-                            action(.editRightChannel, immediate: true)
-                        }.disabled(all)
-                    case .waveform:
-                        action(.selectChannels)
-                    }
-                    Divider()
-                    Text("Target").font(.headline)
-                    Text(result.affected).textSelection(.enabled)
-                    Text("Excluded · " + result.excluded).textSelection(.enabled)
-                    Divider()
-                    Text(all ? "Cut or delete on all tracks" : "Cut or delete selection").font(.headline)
-                    Text(result.consequence)
-                    if let after = result.resultingFrames {
-                        Text("Duration · \(target.frames.formatted()) → \(after.formatted()) frames (\(EditorTime.string(frame: after, rate: target.rate)))")
-                            .monospacedDigit()
-                    }
-                    Toggle("Close gap after Cut or Delete", isOn: $ripple)
-                        .accessibilityIdentifier("editTarget.ripple")
-                    Text("Changes the Editing setting for subsequent cuts and deletions.").font(.callout).foregroundStyle(.secondary)
-                    Divider()
-                    HStack {
-                        Text("Clipboard · " + EditTargetReview.clipboard(AudioClipboard.shared.reference))
-                        Spacer()
-                        action(.audioClipboards)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            }
+        let selection = target.selection
+        Text("Selection").font(.headline).accessibilityAddTraits(.isHeader)
+        position("Start (frames)", "start", value: selection.lowerBound)
+        position("Finish (frames)", "finish", value: selection.upperBound)
+        LabeledContent("Length", value: "\(selection.count.formatted()) frames")
+        action(.setSelection)
+        Divider()
+        switch target {
+        case .project:
+            Toggle("Review all tracks", isOn: $all).accessibilityIdentifier("editTarget.all")
+            Button("Track Status") { target.perform(.showTrackStatus) }
+                .accessibilityIdentifier("editTarget.tracks")
+                .disabled(!target.canPerform(.showTrackStatus))
             HStack {
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("editTarget.done")
-            }
-        }.padding(20).frame(minWidth: 550, minHeight: 558).shortcutScope(Self.scope)
+                action(.allChannels)
+                action(.editLeftChannel)
+                action(.editRightChannel)
+            }.disabled(all)
+        case .waveform(let session):
+            action(.selectChannels)
+            if !selection.isEmpty { InspectorLevels(session: session) }
+        }
+        Text(result.affected).textSelection(.enabled)
+        if result.excluded != "None" {
+            Text("Excluded · " + result.excluded).textSelection(.enabled)
+        }
+        Divider()
+        Text(all ? "Cut or delete on all tracks" : "Cut or delete selection")
+            .font(.headline).accessibilityAddTraits(.isHeader)
+        Toggle("Close gaps automatically", isOn: $ripple)
+            .accessibilityIdentifier("editTarget.ripple")
+            .helpTag("Apply this setting to subsequent cuts and deletions.")
+        Text(result.consequence)
+        if let after = result.resultingFrames {
+            LabeledContent("New duration", value: EditorTime.string(frame: after, rate: target.rate))
+                .helpTag("\(after.formatted()) frames")
+        }
+        if !selection.isEmpty {
+            InspectorTool(target: target, command: all ? .measureCutAllTracks : .measureCut)
+        }
+        Divider()
+        Text("Clipboard · " + EditTargetReview.clipboard(AudioClipboard.shared.reference))
+        action(.audioClipboards)
     }
 
-    private func action(_ command: EditorCommand, immediate: Bool = false) -> some View {
-        Button(command.title) {
-            if immediate { target.perform(command) }
-            else { follow(command); dismiss() }
-        }.disabled(!target.canPerform(command)).accessibilityIdentifier("editTarget." + command.rawValue)
+    private func action(_ command: EditorCommand) -> some View {
+        Button(command.title) { target.perform(command) }
+            .disabled(!target.canPerform(command))
+            .accessibilityIdentifier("editTarget." + command.rawValue)
+    }
+
+    private func position(_ title: String, _ field: String, value: Int) -> some View {
+        let span = target.selection
+        return InspectorField(title, field, value: String(value),
+                              invalid: "Check the start and finish against the document duration.") { text in
+            guard target.canAdjust, target.selection == span,
+                  let frame = FramePosition(value, rate: target.rate, clock: target.programmeClock).parse(text),
+                  (0...target.frames).contains(frame) else { return false }
+            let start = field == "start" ? frame : span.lowerBound
+            let finish = field == "finish" ? frame : span.upperBound
+            guard start <= finish else { return false }
+            switch target {
+            case .waveform(let session): session.select(start..<finish)
+            case .project(let session): session.selection = start..<finish
+            }
+            return true
+        }.disabled(!target.canAdjust)
+    }
+}
+
+private struct InspectorLevels: View {
+    let session: EditorSession
+    private struct Request: Equatable {
+        let source: UUID
+        let range: Range<Int>
+    }
+    @State private var measurement: (Request, [ChannelStatistics])?
+    @State private var failed: Request?
+
+    var body: some View {
+        let request = Request(source: session.clip.sampleIdentity, range: session.selection)
+        VStack(alignment: .leading, spacing: 4) {
+            if let (key, levels) = measurement, key == request {
+                ForEach(session.selectedChannels, id: \.self) { channel in
+                    if levels.indices.contains(channel) {
+                        let result = levels[channel]
+                        let label = "Channel \(channel + 1)"
+                        if result.valid == 0 { Text(label + " · No finite samples") }
+                        else {
+                            LabeledContent(label, value: "Peak \(db(result.peak)) · RMS \(db(result.rms))")
+                                .accessibilityIdentifier("inspector.levels.\(channel)")
+                                .helpTag("Levels in dBFS")
+                        }
+                        if result.invalid > 0 { Text("\(result.invalid.formatted()) invalid samples excluded") }
+                    }
+                }
+            } else if failed == request {
+                Text("This range could not be measured.")
+            } else {
+                Text("Measuring levels…").foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
+        .task(id: request) {
+            // Cancellation is checked once per block by the audio routine.
+            // A rapid drag must not leave old results against new brackets.
+            do {
+                let result = try await SoundAnalysis.statistics(session.clip, range: request.range)
+                try Task.checkCancellation()
+                measurement = (request, result)
+            } catch is CancellationError { }
+            catch { failed = request }
+        }
+    }
+
+    private func db(_ value: Double) -> String {
+        value > 0 ? (20 * log10(value)).formatted(.number.precision(.fractionLength(1))) : "−∞"
     }
 }

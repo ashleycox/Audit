@@ -204,6 +204,9 @@ extension LayeredSaveWarningTests {
         let url = fixture.directory.appending(path: "audit-demo.wav")
         let alert = LayeredSaveWarning.alert(for: url, summary: mix.summary)
         #expect(alert.informativeText.contains(mix.summary))
+        // An offscreen alert can receive the default application icon one
+        // display pass late. Use the same bundled image for both captures.
+        alert.icon = RecordingMenuController.applicationIcon
         alert.layout()
         try captureQualityWindow(alert.window, name: "save-mix", appearance: .aqua)
         try captureQualityWindow(alert.window, name: "save-mix-dark", appearance: .darkAqua)
@@ -219,6 +222,7 @@ extension LayeredSaveWarningTests {
         #expect(review.summary.contains(48000.formatted()))
         let alert = AudioSaveReview.replacementAlert(for: URL(fileURLWithPath: "/audit-demo.opus"), messages: [review.summary])
         #expect(alert.buttons.map(\.title) == ["Save", "Save a Separate Copy…", "Cancel"])
+        alert.icon = RecordingMenuController.applicationIcon
         alert.layout()
         try captureQualityWindow(alert.window, name: "save-copy", appearance: .aqua)
         try captureQualityWindow(alert.window, name: "save-copy-dark", appearance: .darkAqua)

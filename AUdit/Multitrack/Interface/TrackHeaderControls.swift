@@ -15,7 +15,7 @@ struct TrackHeaderControls: View {
     private static let options: [(key: String, name: String, value: KeyPath<TrackHeaderDisplay, Binding<Bool>>)] = [
         ("trackHeader.mute", "Mute", \.$mute),
         ("trackHeader.solo", "Solo", \.$solo),
-        ("trackHeader.arm", "Arm for recording", \.$arm),
+        ("trackHeader.arm", "Input setup and arm", \.$arm),
         ("trackHeader.settings", "Track Settings", \.$settings),
         ("trackHeader.meter", "Level meter", \.$meter)
     ]
@@ -32,15 +32,11 @@ struct TrackHeaderControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(Self.scope).font(.headline).accessibilityAddTraits(.isHeader)
-            Text("Choose which controls appear beside each track. Track Actions keeps the track commands available.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Self.options, id: \.key) { option in
                     Toggle(option.name, isOn: display[keyPath: option.value])
                         .toggleStyle(.checkbox)
                         .accessibilityIdentifier(option.key)
-                        .helpTag("Show \(option.name) in expanded track headers.")
                 }
             }
             HStack {
@@ -51,7 +47,7 @@ struct TrackHeaderControls: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .frame(width: 280)
         .shortcutScope(Self.scope)
         .onExitCommand { dismiss() }
     }

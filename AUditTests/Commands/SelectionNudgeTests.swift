@@ -80,7 +80,7 @@ import Testing
         session.select(0..<200)
         let contextClick = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-        let menu = try #require(waveform.menu(for: contextClick))
+        let menu = try #require(waveform.menu(for: contextClick)?.item(withTitle: "Adjust Selection")?.submenu)
         menu.update()
         let start = try #require(menu.items.first { $0.representedObject as? String == EditorCommand.nudgeStartEarlier.rawValue })
         let finish = try #require(menu.items.first { $0.representedObject as? String == EditorCommand.nudgeFinishLater.rawValue })
@@ -113,7 +113,14 @@ import Testing
         session.seek(3_000)
         session.selection = 2_000..<6_000
         session.perform(.pause)
-        #expect(session.perform(.nudgeStartEarlier))
+        let lane = LaneResponder(session: session, track: track)
+        let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        let menu = try #require(lane.menu(for: click)?.item(withTitle: "Adjust Selection")?.submenu)
+        let start = try #require(menu.item(withTitle: EditorCommand.nudgeStartEarlier.title))
+        #expect(start.isEnabled)
+        menu.performActionForItem(at: menu.index(of: start))
+        #expect(session.selection == 1_200..<6_000)
         #expect(session.perform(.nudgeFinishEarlier))
         await session.playbackRequest?.value
         #expect(session.selection == 1_200..<5_200 && session.position == 3_000)

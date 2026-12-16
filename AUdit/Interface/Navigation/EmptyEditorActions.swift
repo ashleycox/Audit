@@ -12,24 +12,36 @@ struct EmptyEditorActions: View {
             switch self {
             case .waveform(let editor):
                 editor.canPerform(.paste) ? [.record, .openDocument, .paste] : [.record, .openDocument]
-            case .project: [.importCreate, .addMonoTrack, .addStereoTrack]
+            case .project: [.importCreate, .record, .addMonoTrack, .addStereoTrack]
             }
         }
 
         var title: String {
             switch self {
             case .waveform: "Empty sound"
-            case .project: "Drop audio here or add a track"
+            case .project: "Empty project"
             }
         }
 
         func canPerform(_ command: EditorCommand) -> Bool {
             switch self {
             case .waveform(let editor):
+                if command == .addMonoTrack || command == .addStereoTrack {
+                    return sound?.canPerformTrackCommand(command) == true
+                }
                 return !editor.isBusy && (command == .openDocument || editor.canPerform(command))
             case .project(let timeline):
                 return timeline.editingAvailable && timeline.canPerform(command)
             }
+        }
+
+        // A track belongs to the sound that displayed the menu even if
+        // another window has since become key or this view was replaced.
+        var sound: SoundDocument? {
+            guard case .waveform(let editor) = self,
+                  let document = editor.analysisDocument as? SoundDocument,
+                  document.session === editor else { return nil }
+            return document
         }
 
         func perform(_ command: EditorCommand) {
@@ -40,7 +52,11 @@ struct EmptyEditorActions: View {
                 // A modal recorder can then return to the same editor.
                 let window = editor.analysisDocument?.windowControllers.first(where: { $0.window?.isKeyWindow == true })?.window
                 _ = (window as? DocumentWindow)?.focusAudioEditor()
-                editor.perform(command)
+                if command == .addMonoTrack || command == .addStereoTrack {
+                    sound?.performTrackCommand(command)
+                } else {
+                    editor.perform(command)
+                }
             case .project(let timeline):
                 // Adding a track already requests focus on its new lane.
                 timeline.perform(command)
@@ -51,40 +67,86 @@ struct EmptyEditorActions: View {
     let context: Context
     var shortcuts: ShortcutStore = .shared
 
+    @AppStorage(HelpTags.preference) private var showHelp = true
+
     var body: some View {
+        // Both empty documents offer a short set of actions. Keep those
+        // actions usable when an inspector leaves little vertical space.
         ViewThatFits(in: .vertical) {
-            VStack(spacing: 10) {
-                Text(context.title).font(.headline)
+            VStack(spacing: 12) {
+                Text(context.title).font(.title3).fontWeight(.semibold)
+                    .accessibilityHidden(true)
+                if case .project = context {
+                    Text("Drop audio here to add tracks.").foregroundStyle(.secondary)
+                }
                 actions
             }.fixedSize(horizontal: false, vertical: true)
             actions
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(context.title)
+        .accessibilityIdentifier("editor.emptyActions")
     }
 
     private var actions: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { buttons }.fixedSize()
-            VStack(spacing: 4) { buttons }.fixedSize()
+            HStack(spacing: 8) { buttons(context.commands) }.fixedSize()
+            if case .project = context {
+                // Preserve each track command's shortcut and tab order in
+                // narrow windows. Keep the two format choices together.
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) { buttons([.importCreate, .record]) }
+                    HStack(spacing: 8) { buttons([.addMonoTrack, .addStereoTrack]) }
+                }.fixedSize()
+            }
+            VStack(spacing: 4) { buttons(context.commands) }.fixedSize()
         }
     }
 
-    @ViewBuilder private var buttons: some View {
-        ForEach(context.commands, id: \.self) { command in
+    @ViewBuilder private func buttons(_ commands: [EditorCommand]) -> some View {
+        ForEach(commands, id: \.self) { command in
             let key = shortcuts.availableShortcuts(for: command).first
             Button { context.perform(command) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(Self.label(for: command))
-                    if let key { Text(key.displayLabel).foregroundStyle(.secondary).monospacedDigit() }
+                    if let key {
+                        Text(key.displayLabel).foregroundStyle(.secondary).monospacedDigit()
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .disabled(!context.canPerform(command))
             .accessibilityIdentifier(Self.identifier(for: command))
             .accessibilityLabel(Self.label(for: command))
-            .accessibilityHint(key?.spokenLabel ?? "")
-            .helpTag(command.helpTagText)
+            // SwiftUI maps both help and accessibilityHint to AXHelp on
+            // macOS. Supply one description rather than competing values.
+            .help(hint(command, key: key?.spokenLabel))
         }
+        if context.sound != nil {
+            Menu("Add Track") {
+                ForEach([EditorCommand.addMonoTrack, .addStereoTrack], id: \.self) { command in
+                    Button(command.title) { context.perform(command) }
+                        .disabled(!context.canPerform(command))
+                }
+            }
+            .fixedSize()
+            .disabled(!context.canPerform(.addMonoTrack) && !context.canPerform(.addStereoTrack))
+            .accessibilityIdentifier("emptyEditor.addTrack")
+            .helpTag("Add a mono or stereo track to this sound.")
+        }
+    }
+
+    private func hint(_ command: EditorCommand, key: String?) -> String {
+        let explanation: String
+        if case .project(let session) = context, command == .record {
+            explanation = session.recordButtonHelp
+        } else {
+            explanation = command == .paste ? "Paste audio into this sound." : command.helpTagText
+        }
+        let shortcut = key.map { "Shortcut " + $0 + "." }
+        return [showHelp ? explanation : nil, shortcut].compactMap { $0 }.joined(separator: " ")
     }
 
     static func identifier(for command: EditorCommand) -> String { "emptyEditor." + command.rawValue }
@@ -135,6 +197,6 @@ struct ClearListFilter: View {
     var body: some View {
         Button(label, systemImage: "xmark.circle.fill", action: clear)
             .buttonStyle(.borderless).labelStyle(.iconOnly)
-            .accessibilityIdentifier(identifier).helpTag(label)
+            .accessibilityIdentifier(identifier).hoverHelpTag(label)
     }
 }

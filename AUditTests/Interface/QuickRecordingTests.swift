@@ -226,6 +226,7 @@ import Testing
 }
 
 private actor QuickCaptureFixture: QuickRecordingCapture {
+    private let inputID = UUID()
     private(set) var preset: QuickRecordingPreset?
     private(set) var paused = false
     private(set) var cues = 0
@@ -237,6 +238,10 @@ private actor QuickCaptureFixture: QuickRecordingCapture {
         waiting = plan.trigger != .immediate
         return "Test interface, channels 3–4"
     }
+
+    // Use the same synthetic signal for the live peak and the held
+    // level. The capture hardware normally supplies both on each poll.
+    func meterReadings() -> RecordingReadings? { RecordingReadings(values: [inputID: 0.2]) }
 
     func triggerQuick() { waiting = false }
     func quickProgress() -> (seconds: Double, peak: Float, failed: Bool, reachedLimit: Bool) { (waiting ? 0 : 1.5, 0.2, false, false) }
@@ -314,7 +319,10 @@ extension QuickRecordingTests {
         try #require(recorder.phase == .waiting)
         #expect(recorder.plan.duration == 60)
         #expect(!recorder.canPause && recorder.canStop)
-        await Task.yield()
+        // A single yield can draw an empty meter before the first poll.
+        let firstReading = ContinuousClock.now + .seconds(3)
+        while recorder.meters.hold == nil, ContinuousClock.now < firstReading { await Task.yield() }
+        try #require(recorder.meters.hold == 0.2)
         fit()
         try captureQualityWindow(window, name: "recording-waiting", appearance: .aqua)
         try press("write")

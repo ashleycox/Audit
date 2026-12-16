@@ -14,56 +14,76 @@ struct TimelineTrackList: View {
     private var headerDisplay = TrackHeaderDisplay()
     private var trackFont: Font { display.enlarged ? display.font : .body }
     static let collapsedHeaderWidth: CGFloat = 64
+    // Plain lists provide eight points of horizontal margin on each side.
+    // Keep the twelve-point inset of the ruler and the viewport slider.
+    private let rowInset: CGFloat = 4
 
     var body: some View {
         ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    let states = Dictionary(uniqueKeysWithValues: TrackStatus(session).rows.map { ($0.id, $0) })
-                    lanes(in: nil, states: states)
-                    ForEach(session.folderRows(visibleOnly: true)) { row in
-                        let folder = row.folder
-                        let descendants = session.descendantFolderIDs(folder.id)
-                        let count = session.project.tracks.filter { $0.folderID.map(descendants.contains) == true }.count
-                        let expanded = !session.collapsedFolders.contains(folder.id)
-                        HStack(spacing: 8) {
-                            Button {
-                                if expanded { session.collapsedFolders.insert(folder.id) }
-                                else { session.collapsedFolders.remove(folder.id) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption)
-                                    Label(folder.name, systemImage: "folder").font(trackFont.weight(.medium))
-                                    Text(count.formatted()).font(display.timeFont).foregroundStyle(.secondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(folder.name + " folder")
-                            .accessibilityValue((expanded ? "Expanded" : "Collapsed") + ", \(count) tracks")
-                            .accessibilityIdentifier("folder.disclosure.\(folder.id)")
-                            Spacer()
-                            Menu {
-                                TimelineFolderMenuItems(session: session, folderID: folder.id)
-                            } label: { Label("Folder Actions", systemImage: "ellipsis.circle") }
-                            .menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
-                            .accessibilityLabel("Actions for \(folder.name)")
-                            .accessibilityIdentifier("folder.actions.\(folder.id)")
-                            .helpTag("Open commands for the \(folder.name) folder.")
-                        }
-                        .padding(.leading, CGFloat(min(row.depth, 6)) * 12 + 12)
-                        .padding(.trailing, 12).padding(.vertical, 8)
-                        .background(Color(nsColor: .controlBackgroundColor))
-                        if expanded { lanes(in: folder.id, depth: row.depth + 1, states: states) }
+            // Let AppKit provide an outline with real rows. A lazy stack
+            // adds an opaque provider between the scroll area and the
+            // controls, and can recycle the row under an accessibility cursor.
+            List {
+                let states = Dictionary(uniqueKeysWithValues: TrackStatus(session).rows.map { ($0.id, $0) })
+                lanes(in: nil, states: states)
+                ForEach(session.folderRows(visibleOnly: true)) { row in
+                    folderHeader(row)
+                    if !session.collapsedFolders.contains(row.id) {
+                        lanes(in: row.id, depth: row.depth + 1, states: states)
                     }
                 }
             }
+            .listStyle(.plain)
             .onChange(of: session.keyboardFocusRequest, initial: true) {
                 // Scroll the requested track into view so keyboard focus can reach a lane outside
                 // the visible area.
                 if let request = session.keyboardFocusRequest { reader.scrollTo(request.track) }
             }
             .accessibilityLabel("Tracks")
+            .accessibilityIdentifier("timeline.trackList")
         }
+    }
+
+    private func folderHeader(_ row: TimelineSession.FolderRow) -> some View {
+        let folder = row.folder
+        let descendants = session.descendantFolderIDs(folder.id)
+        let count = session.project.tracks.filter { $0.folderID.map(descendants.contains) == true }.count
+        let expanded = !session.collapsedFolders.contains(folder.id)
+        return HStack(spacing: 8) {
+            Button {
+                if expanded {
+                    session.collapsedFolders.insert(folder.id)
+                    if let request = session.keyboardFocusRequest, !session.visibleTrackIDs.contains(request.track) {
+                        _ = session.consumeTrackFocus(request)
+                    }
+                } else { session.collapsedFolders.remove(folder.id) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption)
+                    Label(folder.name, systemImage: "folder").font(trackFont.weight(.medium))
+                    Text(count.formatted()).font(display.timeFont).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel((expanded ? "Collapse " : "Expand ") + folder.name)
+            .accessibilityValue(count == 1 ? "1 track" : "\(count.formatted()) tracks")
+            .accessibilityIdentifier("folder.disclosure.\(folder.id)")
+            Spacer()
+            Menu {
+                TimelineFolderMenuItems(session: session, folderID: folder.id)
+            } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Folder Actions") }
+            .menuStyle(.borderlessButton).fixedSize().labelStyle(.iconOnly)
+            .accessibilityLabel("Actions for \(folder.name)")
+            .accessibilityIdentifier("folder.actions.\(folder.id)")
+            .helpTag("Open commands for the \(folder.name) folder.")
+        }
+        .padding(.leading, CGFloat(min(row.depth, 6)) * 12 + rowInset)
+        .padding(.trailing, rowInset).padding(.vertical, 8)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(folder.name + " folder")
+        .accessibilityIdentifier("timeline.folderControls.\(folder.id)")
+        .listRowInsets(EdgeInsets())
     }
 
     private func lanes(in folder: UUID?, depth: Int = 0, states: [UUID: TrackStatus.Row]) -> some View {
@@ -82,7 +102,7 @@ struct TimelineTrackList: View {
                     if let findingsLane {
                         AnalysisFindingsLane(model: findingsLane,
                                              rows: findingsLane.laneRows(for: track.id, includesMix: audibleFindingTracks.contains(track.id)),
-                                             visible: session.visibleRange, trackName: track.name, compact: compact)
+                                             visible: session.visibleRange, trackName: session.trackNames[track], compact: compact)
                     }
                     heightGrip(track, height: height)
                     if session.panels.envelopes.contains(track.id) {
@@ -90,9 +110,9 @@ struct TimelineTrackList: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, rowInset)
             .id(track.id)
-            Divider()
+            .listRowInsets(EdgeInsets())
         }
     }
 
@@ -101,64 +121,74 @@ struct TimelineTrackList: View {
         let expanded = headerWidth > 0
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
-                Button {
+                Toggle(isOn: Binding(get: { selected }, set: { _ in
                     let event = NSApp.currentEvent
-                    let extend = event?.type == .leftMouseUp && event?.modifierFlags.contains(.shift) == true
+                    let click = event?.type == .leftMouseDown || event?.type == .leftMouseUp
+                    let extend = click && event?.modifierFlags.contains(.shift) == true
                     session.selectTrackFromHeader(track.id, extending: extend)
-                } label: {
-                    Label(row?.title ?? track.name, systemImage: selected ? "checkmark.circle.fill" : "circle")
-                        .labelStyle(EditorTransportLabel(showTitle: expanded))
-                        .font(trackFont.weight(.semibold)).lineLimit(1)
+                })) {
+                    if expanded {
+                        Text(row?.title ?? session.trackNames[track])
+                            .font(trackFont.weight(.semibold)).lineLimit(1).padding(.leading, 2)
+                    }
                 }
-                .buttonStyle(.borderless)
+                .toggleStyle(.checkbox)
                 .contextMenu {
                     TimelineTrackMenuItems(session: session, trackID: track.id)
                 }
                 .accessibilityIdentifier("track.select.\(track.id)")
-                .accessibilityLabel("Select \(row?.title ?? track.name)")
-                .accessibilityValue(row?.state ?? "")
-                .helpTag("Add or remove \(track.name) from the edit target.")
+                .accessibilityLabel("Select \(row?.title ?? session.trackNames[track])")
+                .helpTag("Add or remove \(session.trackNames[track]) from the edit target.")
                 .disabled(!session.canChangeTrackSelection(track.id))
                 .padding(.leading, expanded ? CGFloat(min(depth, 3)) * 4 : 0)
                 if expanded, track.locked { Image(systemName: "lock").accessibilityHidden(true) }
+                if expanded, height < 82, headerDisplay.hasButtons {
+                    // The shortest rows have no separate status line. Keep
+                    // arming visible even if the button is hidden or locked.
+                    if track.armed { armIndicator(row) }
+                    if !headerDisplay.mute, track.muted {
+                        Image(systemName: "speaker.slash.fill").accessibilityHidden(true)
+                    }
+                    if !headerDisplay.solo, track.solo {
+                        Image(systemName: "headphones").accessibilityHidden(true)
+                    }
+                    if row?.excluded == true, !track.muted {
+                        Text("S–").font(.caption).accessibilityHidden(true)
+                    }
+                }
                 Spacer(minLength: 0)
                 Menu {
                     TimelineTrackMenuItems(session: session, trackID: track.id)
                 } label: {
-                    Label("Track Actions", systemImage: "ellipsis.circle")
+                    Image(systemName: "ellipsis.circle").accessibilityLabel("Track Actions for \(session.trackNames[track])")
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .labelStyle(.iconOnly)
                 .fixedSize()
-                .accessibilityLabel("Track Actions for \(track.name)")
+                .accessibilityLabel("Track Actions for \(session.trackNames[track])")
                 .accessibilityIdentifier("track.actions.\(track.id)")
-                .helpTag("Open selection, mixing and track settings commands for \(track.name).")
+                .helpTag("Open selection, mixing and track settings commands for \(session.trackNames[track]).")
             }
-            // The state line keeps its place when a meter appears. Even the
-            // collapsed column identifies the track and the reason for silence.
-            HStack(spacing: 3) {
-                if !expanded { Text("\(row?.number ?? 0)").monospacedDigit() }
-                if track.armed { Image(systemName: "record.circle.fill").foregroundStyle(.red) }
-                if track.muted { Image(systemName: "speaker.slash.fill") }
-                if track.solo { Image(systemName: "headphones") }
-                if row?.excluded == true && !track.muted {
-                    if expanded { Text("Solo elsewhere").lineLimit(1) }
-                    else { Text("S–") }
-                }
-                if expanded && height >= 82 {
-                    Spacer(minLength: 0)
-                    Text(track.locked ? "Locked" : (selected ? "Selected" : "")).lineLimit(1)
-                }
-                if expanded && height < 82 && headerDisplay.hasButtons {
-                    Spacer(minLength: 0)
-                    trackControls(track)
-                }
-            }
-            .font(.caption)
-            .helpTag(row?.state ?? "")
-            if expanded, height >= 82, headerDisplay.hasButtons {
+            // Keep the buttons still under the pointer when their state
+            // changes. The status line belongs below them and its symbols
+            // are already described by the header's accessibility value.
+            if expanded, headerDisplay.hasButtons {
                 HStack(spacing: 3) { trackControls(track) }
+            }
+            if !expanded || height >= 82 || !headerDisplay.hasButtons {
+                HStack(spacing: 3) {
+                    if !expanded { Text("\(row?.number ?? 0)").monospacedDigit() }
+                    if track.armed { armIndicator(row) }
+                    if track.muted { Image(systemName: "speaker.slash.fill") }
+                    if track.solo { Image(systemName: "headphones") }
+                    if row?.excluded == true && !track.muted {
+                        Text(expanded ? "Solo elsewhere" : "S–").lineLimit(1)
+                    }
+                    if expanded, track.locked { Text("Locked").lineLimit(1) }
+                }
+                .font(.caption)
+                .accessibilityHidden(true)
             }
             if expanded, headerDisplay.meter { trackMeter(track) }
         }
@@ -166,23 +196,40 @@ struct TimelineTrackList: View {
         .padding(.top, height < 82 ? 2 : 5)
         .controlSize(headerWidth >= 184 && height >= 96 ? display.controlSize : headerWidth >= 144 && height >= 82 ? .small : .mini)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(track.name) track controls")
+        .accessibilityLabel("\(session.trackNames[track]) track controls")
+        .accessibilityValue(row?.state ?? "")
         .accessibilityIdentifier("track.header.\(track.id)")
+    }
+
+    /// Reserve the red dot for an available recording route. Keep the
+    /// warning in the same slot when the track needs setup or will be skipped.
+    @ViewBuilder private func armIndicator(_ row: TrackStatus.Row?) -> some View {
+        if row?.hasUsableInput == false || row?.omission != nil {
+            Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+        } else {
+            Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder private func trackControls(_ track: TimelineTrack) -> some View {
         if headerDisplay.mute { trackToggle(.muteTracks, track, "Mute", active: track.muted, symbol: "speaker.slash") }
         if headerDisplay.solo { trackToggle(.soloTracks, track, "Solo", active: track.solo, symbol: "headphones") }
-        if headerDisplay.arm { trackToggle(.armTracks, track, "Arm for recording", active: track.armed, symbol: "record.circle") }
+        if headerDisplay.arm {
+            if session.hasRecordingInput(track, available: session.availableInputs) {
+                trackToggle(.armTracks, track, "Arm for recording", active: track.armed, symbol: "record.circle")
+            } else {
+                TrackInputButton(session: session, track: track, id: "track.setupInput.\(track.id)", header: true)
+            }
+        }
         if headerDisplay.settings {
             Button("Track Settings…", systemImage: "slider.horizontal.3") {
                 session.performTrackMenuCommand(.trackSettings, trackID: track.id)
             }
             .labelStyle(.iconOnly)
             .accessibilityIdentifier("track.settings.\(track.id)")
-            .accessibilityLabel("Settings for \(track.name)")
+            .accessibilityLabel("Settings for \(session.trackNames[track])")
             .disabled(!session.canPerformTrackMenuCommand(.trackSettings, trackID: track.id))
-            .helpTag("Open recording, mixing and clip settings for \(track.name).")
+            .helpTag("Open recording, mixing and clip settings for \(session.trackNames[track]).")
         }
     }
 
@@ -205,8 +252,7 @@ struct TimelineTrackList: View {
             Label(label, systemImage: active ? (command == .soloTracks ? "headphones.circle.fill" : symbol + ".fill") : symbol)
         }
         .toggleStyle(.button).labelStyle(.iconOnly)
-        .helpTag(label + " · " + track.name)
-        .accessibilityLabel(label + " " + track.name)
+        .accessibilityLabel(label + " " + session.trackNames[track])
         .accessibilityIdentifier("track.\(command.rawValue).\(track.id)")
         .disabled(!session.canPerformTrackMenuCommand(command, trackID: track.id))
     }
@@ -237,16 +283,18 @@ private struct TimelineLaneHeightGrip: View {
         .contextMenu {
             TimelineTrackHeightMenuItems(session: session, trackID: track.id)
         }
-        .accessibilityElement()
-        .accessibilityLabel("Height of \(track.name)")
-        .accessibilityValue(Int(height.rounded()).formatted() + " points")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: session.performTrackMenuCommand(.increaseTimelineTrackHeight, trackID: track.id)
-            case .decrement: session.performTrackMenuCommand(.decreaseTimelineTrackHeight, trackID: track.id)
-            @unknown default: break
+        .accessibilityRepresentation {
+            // Native slider semantics expose both the current height and the
+            // available range without adding a second focusable grip.
+            Slider(value: Binding(get: { height }, set: { points in
+                guard session.timelineNavigationAvailable else { return }
+                session.setTrackHeight(track.id, points: points)
+            }), in: TimelineSession.trackHeightRange, step: 24) {
+                Text("Height of \(session.trackNames[track])")
             }
+            .accessibilityValue(Int(height.rounded()).formatted() + " points")
+            .disabled(!session.timelineNavigationAvailable)
         }
-        .helpTag("Drag to change track height, or use the context menu.")
+        .helpTag("Drag to change track height.")
     }
 }

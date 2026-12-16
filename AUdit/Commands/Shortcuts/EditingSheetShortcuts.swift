@@ -117,7 +117,12 @@ enum EditingSheetShortcuts {
                             ("plugin.disable", "Disable on This Mac")] {
             all.insert(.init(kind: "control", context: "AUdit Settings", name: id, action: "Activate", label: label))
         }
-        for (id, title) in [("rack.locate", "Locate Original…"), ("rack.copy", "New Rendered Copy")] {
+        controls("File Information", ["Choose Artwork…", "Remove Artwork", "Apply Information", "Cancel"])
+        controls("Amplitude Statistics", ["Analyse", "Done", "Cancel"])
+        for (key, label) in EmbeddedSoundInfo.fields {
+            all.insert(.init(kind: "control", context: "File Information", name: "fileInfo." + key, action: "Focus", label: label))
+        }
+        for (id, title) in [("fileInfo.dismiss", "Done or Cancel"), ("rack.locate", "Locate Original…"), ("rack.copy", "New Rendered Copy")] {
             all.insert(.init(kind: "control", context: "File Information", name: id, action: "Activate", label: title))
         }
         let timing = ["Add", "Update", "Remove", "Clear", "Play Original", "Play Corrected", "Stop", "Cancel", "Apply", "Channel", "Undo", "Redo", "Review", "Previous Suspect", "Next Suspect", "Find Nearest Point", "Previous Page", "Next Page", "Loop at point", "Keep Manual Changes and Merge", "Replace All Points"]

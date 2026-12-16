@@ -30,7 +30,10 @@ struct WaveformZoomReading: View {
         }
         .font(.callout.monospacedDigit())
         .accessibilityLabel("Specify Zoom").accessibilityValue(description)
-        .helpTag(description).accessibilityIdentifier(EditorCommand.specifyZoom.rawValue)
+        // The pointer needs the full reading when only the icon fits.
+        // VoiceOver already has it as the button's value.
+        .hoverHelpTag(description)
+        .accessibilityIdentifier(EditorCommand.specifyZoom.rawValue)
         .disabled(!session.canPerform(.specifyZoom))
     }
 }

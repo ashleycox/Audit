@@ -12,6 +12,8 @@ struct EditMacroView: View {
     @State private var library: [EditMacro]
     @State private var draft: EditMacro
     @State private var status = ""
+    @FocusState private var nameFocused: Bool
+    @AccessibilityFocusState private var nameAccessible: Bool
     private let save: ([EditMacro]) throws -> Void
     private let close: () -> Void
     private let workspace: AnalysisWorkspace?
@@ -32,21 +34,23 @@ struct EditMacroView: View {
                     library.first(where: { $0.id == draft.id })?.id
                 }, set: { id in
                     if let entry = library.first(where: { $0.id == id }) { draft = entry; status = "" }
+                    else { beginMacro() }
                 })) {
                     Text("New macro").tag(UUID?.none)
                     ForEach(library) { entry in Text(entry.name).tag(Optional(entry.id)) }
                 }.accessibilityIdentifier("macro.saved")
-                Button("New") { draft = EditMacro(name: "", script: "Selection\n"); status = "" }
+                Button("New", action: beginMacro)
                     .accessibilityIdentifier("macro.new")
             }
             TextField("Macro name", text: $draft.name).shortcutField("macro.name")
+                .focused($nameFocused).accessibilityFocused($nameAccessible)
             Text("Macro commands").font(.headline)
             TextEditor(text: $draft.script).font(.body.monospaced())
                 .accessibilityLabel("Macro commands").shortcutField("macro.commands")
                 .frame(height: 138).border(.separator)
-            Text("Enter one command per line. Select audio with Selection, All, Range 100 800, Named Breath, Exclude Breath 2 or Expand 10.")
-            Text("Use Gain -5, Normalize -1, Fade In, Fade Out, Mute, Invert, Reverse or Chain followed by its name. Finish with Cut to remove the selected audio.")
-            Text("For review, follow selection commands with Stage Cut or Stage Gain -5. Run a saved macro from Edit → Macros or assign it a key.")
+            Text("Enter one command per line. For example, use Selection followed by Gain -5 to lower the selected audio by 5 dB.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if !status.isEmpty { Text(status).font(.callout).textSelection(.enabled) }
             HStack {
                 Button("Delete Macro", role: .destructive) {
@@ -67,20 +71,37 @@ struct EditMacroView: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(20).frame(width: 526)
         .shortcutScope(Self.title)
+        .onAppear { focusName() }
         .sheet(item: $rehearsal) { preview in MacroReviewView(preview: preview) }
+    }
+
+    private func beginMacro() {
+        draft = EditMacro(name: "", script: "Selection\n")
+        status = ""
+        focusName()
+    }
+
+    private func focusName() {
+        nameFocused = true
+        nameAccessible = true
     }
 
     private func update(_ change: () throws -> [EditMacro]) {
         do {
             let updated = try change()
             try save(updated)
+            let previousIndex = library.firstIndex { $0.id == draft.id }
             library = updated
             if let saved = updated.first(where: { $0.id == draft.id }) {
                 draft = saved
                 status = "Saved " + saved.name + "."
             } else {
-                draft = updated.first ?? EditMacro(name: "", script: "Selection\n")
+                // Continue with the next macro, or the previous one when
+                // deleting the final row. Keep the name field reachable.
+                let index = min(previousIndex ?? 0, max(0, updated.count - 1))
+                draft = updated.isEmpty ? EditMacro(name: "", script: "Selection\n") : updated[index]
                 status = "Deleted macro."
+                focusName()
             }
         } catch { status = error.localizedDescription }
     }

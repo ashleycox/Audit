@@ -37,7 +37,7 @@ struct TrackDialogView: View {
                 Text(clip.name).font(.headline)
                 Picker("Destination track", selection: $destinationTrack) {
                     ForEach(session.project.tracks.filter { $0.id != source && !$0.locked }) { track in
-                        Text(track.name).tag(Optional(track.id))
+                        Text(session.trackNames[track]).tag(Optional(track.id))
                     }
                 }
                 HStack {
@@ -54,7 +54,7 @@ struct TrackDialogView: View {
             TimelineCrossfadeSheet(session: session, draft: draft)
         case .previewMono(let id):
             if let track = session.project.tracks.first(where: { $0.id == id }) {
-                MonoConversionSheet(name: track.name, canPreview: track.duration > 0) {
+                MonoConversionSheet(name: session.trackNames[track], canPreview: track.duration > 0) {
                     let first = track.regions.map(\.start).min() ?? 0
                     let marked = session.selection.clamped(to: 0..<track.duration)
                     let start = marked.isEmpty ? first : marked.lowerBound
@@ -74,7 +74,7 @@ struct TrackDialogView: View {
                 Text("Combine Audible Tracks").font(.headline)
                 Text("Mute and solo exclude these tracks from the audio mix. Restore Source Tracks recovers every selected track.")
                     .fixedSize(horizontal: false, vertical: true)
-                ScrollView { Text(session.selectionExcludedFromMix.map(\.name).joined(separator: ", ")).frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView { Text(session.selectionExcludedFromMix.map { session.trackNames[$0] }.joined(separator: ", ")).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 80)
                 HStack {
                     Spacer()

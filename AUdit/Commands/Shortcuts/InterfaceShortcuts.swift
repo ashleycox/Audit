@@ -92,7 +92,7 @@ final class InterfaceShortcuts: NSObject {
     }
 
     func beginTracking(_ menu: NSMenu, owner: String?, store: ShortcutStore = .shared) {
-        HelpTags.apply(to: menu)
+        HelpTags.apply(to: menu, timeline: (NSApp.keyWindow?.windowController?.document as? NSDocument)?.activeTimeline)
         trackingMenu = menu
         if let owner { menuOwners.setObject(owner as NSString, forKey: menu) }
         let path = menuPath(menu)
@@ -257,6 +257,9 @@ final class InterfaceShortcuts: NSObject {
 
     private func portableMenuName(_ item: NSMenuItem) -> String {
         if let chord = item.representedObject as? ShortcutChord { return chord.label }
+        // Analysis markers are now inserted immediately. Keep old menu
+        // bindings after removing the confirmation and its ellipsis.
+        if item.title == "Add All Shown" { return "Add All Shown…" }
         let identifier = AUditControlString(item, "AXIdentifier")
         if identifier.hasPrefix(ShortcutTarget.stableMenuChoiceMarker) { return identifier }
         return item.title
@@ -381,11 +384,21 @@ final class InterfaceShortcuts: NSObject {
         let settings = window.windowController as? SettingsWindowController
         if let settings { result += settings.navigationActions(scope: scope) }
         if scope == SettingsReviewView.scope { result += SettingsComparisonRows.actions(in: window) }
-        func visit(_ element: AnyObject, group: String) {
+        func visit(_ element: AnyObject, group: String, insideTracks: Bool = false) {
             let identity = ObjectIdentifier(element)
             guard visited[identity] == nil else { return }
             visited[identity] = element
             let role = AUditControlString(element, "AXRole")
+            // The native track list vends a row and a cell around each
+            // header and lane. Only the list and the controls inside it
+            // have independent actions. Avoid transient “Row (2)” and
+            // “Cell (2)” bindings as tracks scroll through the viewport.
+            if insideTracks, role == "AXRow" || role == "AXCell" {
+                for child in AUditControlChildren(element) {
+                    visit(child as AnyObject, group: group, insideTracks: true)
+                }
+                return
+            }
             let nativeControl = element as? NSControl ?? (element as? NSCell)?.controlView as? NSControl
             let label = ["AXDescription", "AXTitle", "AXPlaceholderValue"].lazy.map { AUditControlString(element, $0) }.first { !$0.isEmpty } ?? ""
             // Keep the original label for binding identity. A menu's image
@@ -415,7 +428,10 @@ final class InterfaceShortcuts: NSObject {
             // Transport layout and track-header containers can change with presentation. Do
             // not incorporate those wrappers into control identities.
             let transparentGroup = identifier == "editor.transportControls" || label == "Transport controls"
-                || identifier.hasPrefix("track.header.")
+                || identifier.hasPrefix("track.header.") || identifier.hasPrefix("mixer.group.")
+                || identifier == "editor.timeReadout" || identifier == "editor.emptyActions"
+                || ["timeline.projectControls", "timeline.trackDisplay", "timeline.overviewControls"].contains(identifier)
+                || identifier.hasPrefix("timeline.folderControls.") || identifier == "inspector.panel"
             let childGroup = !transparentGroup && ["AXGroup", "AXSplitGroup", "AXRow", "AXToolbar"].contains(role) && (!identifier.isEmpty || !label.isEmpty)
                 ? [group, name].filter { !$0.isEmpty }.joined(separator: " › ") : group
             let press: Set<String> = ["AXButton","AXCheckBox","AXRadioButton","AXSwitch","AXPopUpButton","AXMenuButton","AXDisclosureTriangle","AXLink","AXMenuItem","AXTabButton"]
@@ -449,6 +465,12 @@ final class InterfaceShortcuts: NSObject {
                         stableScope = scope
                     }
                     else if identifier.hasPrefix("batchReview.") || identifier.hasPrefix("macroReview.") { stableScope = scope }
+                    else if identifier.hasPrefix("status."), ["Multitrack", ProjectInspector.title].contains(scope) {
+                        stableScope = TrackStatusView.title
+                    }
+                    else if identifier.hasPrefix("editTarget."), identifier != "editTarget.show" {
+                        stableScope = EditTargetSheet.scope
+                    }
                     else if identifier.hasPrefix("editTarget.") || identifier.hasPrefix("mediaReview.") || identifier.hasPrefix("timeEntry.") { stableScope = scope }
                     else if identifier.hasPrefix("compareEdit.") { stableScope = EditComparisonView.scope }
                     else if identifier.hasPrefix("clipboards.") { stableScope = EditingSheetShortcuts.clipboards }
@@ -524,7 +546,7 @@ final class InterfaceShortcuts: NSObject {
                 if catalogueFrames.contains(where: { $0.intersects(viewport) }) { return }
             }
             for child in AUditControlChildren(element) {
-                visit(child as AnyObject, group: childGroup)
+                visit(child as AnyObject, group: childGroup, insideTracks: identifier == "timeline.trackList")
             }
         }
         visit(window, group: "")
@@ -533,6 +555,7 @@ final class InterfaceShortcuts: NSObject {
         if let content = window.contentView {
             for child in AUditControlChildren(content) { visit(child as AnyObject, group: "") }
         }
+        SelectionActionAliases.append(to: &result, in: window, scope: scope)
         return result
     }
 

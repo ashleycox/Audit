@@ -6,47 +6,49 @@ struct TransportControls: View {
     var showsPosition = true
     var compact = false
     @AppStorage("recordButtonDictation") private var useDictation = false
-    @AppStorage("showMeter") private var showMeter = true
     private var display = EditorDisplay()
     // Transport layouts reuse the same controls, with label visibility chosen for the
     // current size and display preferences.
     private var showsLabels: Bool { display.showsTransportLabels(compact: compact) }
 
     var body: some View {
-        Group {
-            if vertical {
-                VStack(alignment: .leading, spacing: 8) {
-                    buttons(.adaptive)
-                    indicators
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        buttons(.single)
-                        if showsPosition { readout }
-                        meter()
-                    }.fixedSize(horizontal: true, vertical: false)
-                    HStack(spacing: 12) {
-                        buttons(.double)
-                        indicators
-                    }.fixedSize(horizontal: true, vertical: false)
+        if !vertical && !showsPosition {
+            // The document transport already owns the playback group.
+            // A second group would require interacting twice with VoiceOver.
+            buttons(.adaptive)
+        } else {
+            Group {
+                if vertical {
                     VStack(alignment: .leading, spacing: 8) {
                         buttons(.adaptive)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 12) {
-                                if showsPosition { readout }
-                                meter(horizontal: !showsPosition)
-                            }.fixedSize(horizontal: true, vertical: false)
+                        if showsPosition { indicators }
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            buttons(.single)
+                            readout
+                            meter()
+                        }.fixedSize(horizontal: true, vertical: false)
+                        HStack(spacing: 12) {
+                            buttons(.double)
                             indicators
+                        }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 8) {
+                            buttons(.adaptive)
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 12) { readout; meter() }.fixedSize(horizontal: true, vertical: false)
+                                indicators
+                            }
                         }
                     }
                 }
             }
+            .controlSize(compact ? .regular : display.controlSize)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Transport controls")
+            .accessibilityIdentifier("editor.transportControls")
         }
-        .controlSize(compact ? .regular : display.controlSize)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Transport controls")
-        .accessibilityIdentifier("editor.transportControls")
     }
 
     private func buttons(_ layout: EditorTransportLayout) -> some View {
@@ -61,7 +63,8 @@ struct TransportControls: View {
             .disabled(!enabled)
             .labelStyle(EditorTransportLabel(showTitle: showsLabels))
             .foregroundStyle(enabled ? Color.red : .primary)
-            .helpTag(command.helpTagText)
+            .helpTag(useDictation ? "Record dictation at the playhead." :
+                        "Insert a recording at the playhead. Use Record in Selection to replace selected audio.")
             .accessibilityInputLabels(["Record"])
     }
 
@@ -73,26 +76,46 @@ struct TransportControls: View {
     }
 
     private var readout: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(session.dictation.active ? "Recording position" : "Playhead")
-                .font(display.font).foregroundStyle(.secondary)
-            Text(EditorTime.string(frame: session.dictation.active ? session.dictation.frame : session.position, rate: session.clip.sampleRate))
-                .font(display.enlarged ? display.timeFont.weight(.semibold) : .body.monospacedDigit())
-                .accessibilityIdentifier("playheadPosition")
-        }.fixedSize()
+        let label = session.dictation.active ? "Recording position" : "Playhead"
+        let frame = session.dictation.active ? session.dictation.frame : session.position
+        let value = EditorTime.string(frame: frame, rate: session.clip.sampleRate)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(label).font(display.font).foregroundStyle(.secondary)
+            Text(value).font(display.enlarged ? display.timeFont.weight(.semibold) : .body.monospacedDigit())
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
+        .accessibilityIdentifier("playheadPosition")
     }
 
-    @ViewBuilder private func meter(horizontal: Bool = false) -> some View {
+    private func meter() -> some View {
+        WaveformMeters(session: session)
+    }
+}
+
+/// The waveform and floating transport can share a meter. Hiding transport
+/// buttons should still honour a separate request to show levels.
+struct WaveformMeters: View {
+    let session: EditorSession
+    var horizontal = false
+    @AppStorage("showMeter") private var showMeter = true
+    private var display = EditorDisplay()
+
+    var body: some View {
         if showMeter {
             // Use input peaks during dictation and source levels otherwise. The shared meter
             // view keeps the spoken peak representation consistent between them.
             if session.dictation.active {
                 RecordingInputPeakView(peak: session.dictation.peak, meters: session.dictation.meters, compact: true)
                     .frame(width: display.numericMeters ? 172 : 128)
-            } else { SourceMeter(session: session, horizontal: horizontal) }
+            } else if session.clip.frameCount > 0 {
+                SourceMeter(session: session, horizontal: horizontal)
+            }
         }
     }
-
 }
 
 private struct SourceMeter: View {
@@ -113,14 +136,20 @@ private struct SourceMeter: View {
                     }
                 }
             } else {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(channels, id: \.self) { channel in
-                            channelMeter(channel).frame(height: rowHeight)
-                        }
+                // A scroll area that cannot scroll adds an unnecessary
+                // interaction level around the common mono and stereo meters.
+                let rows = VStack(alignment: .leading, spacing: 0) {
+                    ForEach(channels, id: \.self) { channel in
+                        channelMeter(channel).frame(height: rowHeight)
                     }
                 }
-                .frame(width: width, height: CGFloat(min(display.enlarged ? 2 : 4, channels.count)) * rowHeight)
+                let capacity = display.enlarged ? 2 : 4
+                if channels.count <= capacity {
+                    rows.frame(width: width)
+                } else {
+                    ScrollView(.vertical) { rows }
+                        .frame(width: width, height: CGFloat(capacity) * rowHeight)
+                }
             }
         }
         .contextMenu {
@@ -149,7 +178,7 @@ private struct SourceMeter: View {
         let label = "Reset Source Channel \(channel + 1) Hold"
         return HStack(spacing: 3) {
             EditorPeakMeter(name: "Source channel \(channel + 1)", shortName: "S\(channel + 1)",
-                            current: level?.value ?? 0, held: held?.peak ?? 0, profile: session.meter.profile,
+                            current: level?.value ?? 0, held: held?.peak, profile: session.meter.profile,
                             liveOverload: (level?.peak ?? 0) >= 1, heldOverload: held?.clipped)
                 .accessibilityActions {
                     if canReset { Button("Reset Channel Hold", action: reset) }

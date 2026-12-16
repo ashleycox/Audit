@@ -94,7 +94,7 @@ struct AutomationLane: View {
                         .onChanged { value in update(value.location, in: geometry.size) }
                         .onEnded { _ in finish() })
                     .accessibilityElement()
-                    .accessibilityLabel(track.name + " automation")
+                    .accessibilityLabel(session.trackNames[track] + " automation")
                     .accessibilityValue(readout)
                     .helpTag("Click to place a point. Shift-click to select several points. Drag a point to move the selection.")
             }
@@ -230,6 +230,6 @@ struct AutomationLane: View {
     private func button(_ label: String, _ icon: String, _ key: String, available: Bool, action: @escaping () -> Void) -> some View {
         Button(label, systemImage: icon, action: action).accessibilityIdentifier(identifier(key))
             .disabled(!available || !session.timelineNavigationAvailable)
-            .helpTag(label)
+            .hoverHelpTag(label)
     }
 }

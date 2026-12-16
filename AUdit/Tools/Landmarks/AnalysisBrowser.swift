@@ -150,7 +150,7 @@ struct AnalysisBrowser: View {
     }
 
     private var returnToEditor: some View {
-        Button("Return to Editor", systemImage: "arrow.backward") {
+        Button("Back to Editor", systemImage: "arrow.backward") {
             AnalysisWindows.perform(.focusAudioEditor, document: model.source.document)
         }
         .fixedSize().disabled(!AnalysisWindows.can(.focusAudioEditor, document: model.source.document))
@@ -164,7 +164,7 @@ struct AnalysisBrowser: View {
             if model.track != track { model.channel = nil; model.track = track }
         })) {
             Text("Project mix").tag(nil as UUID?)
-            ForEach(timeline.project.tracks) { Text($0.name).tag(Optional($0.id)) }
+            ForEach(timeline.project.tracks) { Text(timeline.trackNames[$0]).tag(Optional($0.id)) }
         }.disabled(model.busy).accessibilityIdentifier("analysis.source")
     }
 

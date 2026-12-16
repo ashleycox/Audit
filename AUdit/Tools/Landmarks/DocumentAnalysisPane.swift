@@ -3,7 +3,11 @@ import SwiftUI
 struct DocumentAnalysisPane: View {
     @Bindable var model: AnalysisWorkspace
     let compact: Bool
+    let singleLine: Bool
     @State private var showingStatus = false
+    @Namespace private var statusFocus
+    @FocusState private var actionsFocused: Bool
+    @AccessibilityFocusState private var actionsAccessible: Bool
     @AccessibilityFocusState private var focusedFinding: UUID?
     @FocusState private var findingsFocused: Bool
     @FocusState private var runFocused: Bool
@@ -34,7 +38,9 @@ struct DocumentAnalysisPane: View {
     private var channelCount: Int { model.source.channelCount(track: model.track) }
     private var track: TimelineTrack? { model.source.timeline?.project.tracks.first { $0.id == model.track } }
     private var scope: String {
-        let name = model.source.timeline == nil ? "Waveform" : track?.name ?? "Project mix"
+        let name = model.source.timeline.map { timeline in
+            track.map { timeline.trackNames[$0] } ?? "Project mix"
+        } ?? "Waveform"
         return [name, model.channel.map(channelName) ?? (channelCount == 1 ? "Mono" : "All channels"),
                 model.markedOnly ? "Marked range" : "Full length"].joined(separator: " · ")
     }
@@ -172,18 +178,21 @@ struct DocumentAnalysisPane: View {
 
     private var strip: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text("Analysis").font(.headline)
-                runMenu
-                if let index = model.selectedIndex {
-                    Text("\(index + 1)/\(model.visible.count) · \(model.pendingCount) left")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
-                        .accessibilityLabel(model.reviewPosition)
+            if !singleLine {
+                HStack(spacing: 8) {
+                    Text("Analysis").font(.headline)
+                    runMenu
+                    if let index = model.selectedIndex {
+                        Text("\(index + 1)/\(model.visible.count) · \(model.pendingCount) left")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                            .accessibilityLabel(model.reviewPosition)
+                    }
+                    Spacer(minLength: 0)
+                    windowControls
                 }
-                Spacer(minLength: 0)
-                windowControls
             }
             HStack(spacing: 6) {
+                if singleLine { runMenu }
                 if model.busy || model.operationError != nil { status }
                 // Offer a recovery action directly in the compressed layout when a filter hides the whole list. The
                 // full sidebar's filter field is absent at this size.
@@ -193,7 +202,9 @@ struct DocumentAnalysisPane: View {
                         .accessibilityIdentifier("analysis.pane.clearFilters")
                 }
                 else if let row = model.selected {
-                    Text(time(row.range.lowerBound) + "  " + row.title).font(.callout).lineLimit(1)
+                    Text(singleLine ? row.title : time(row.range.lowerBound) + "  " + row.title)
+                        .font(.callout).lineLimit(1)
+                        .helpTag(row.accessibleTitle(rate: model.source.rate))
                         .accessibilityLabel(row.accessibleTitle(rate: model.source.rate))
                         .accessibilityValue(model.findingValue(row))
                 } else if model.source.duration == 0 || model.source.timeline?.project.missingMedia.isEmpty == false {
@@ -206,6 +217,7 @@ struct DocumentAnalysisPane: View {
                     listen
                 }
                 more
+                if singleLine { windowControls }
             }
         }.padding(.horizontal, 10).padding(.vertical, 6)
     }
@@ -235,7 +247,7 @@ struct DocumentAnalysisPane: View {
             if let timeline = model.source.timeline {
                 Picker("Source", selection: Binding(get: { model.track }, set: { model.channel = nil; model.track = $0; model.synchronize() })) {
                     Text("Project mix").tag(nil as UUID?)
-                    ForEach(timeline.project.tracks) { Text($0.name).tag(Optional($0.id)) }
+                    ForEach(timeline.project.tracks) { Text(timeline.trackNames[$0]).tag(Optional($0.id)) }
                 }
             }
             Picker("Channels", selection: Binding(get: { model.channel }, set: { model.channel = $0; model.synchronize() })) {
@@ -294,14 +306,23 @@ struct DocumentAnalysisPane: View {
         } label: { Image(systemName: "ellipsis.circle") }
         .menuStyle(.borderlessButton).fixedSize()
         .accessibilityLabel("Finding actions").accessibilityIdentifier("analysis.pane.actions").helpTag("Finding actions")
+        .focused($actionsFocused).accessibilityFocused($actionsAccessible)
         .popover(isPresented: $showingStatus) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Analysis Status").font(.headline)
                 Text(model.operationError ?? model.lastAnalysisMessage ?? model.status)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                Button("Done") { showingStatus = false }.keyboardShortcut(.cancelAction)
+                // Restore only on explicit dismissal. Clicking elsewhere
+                // should leave the clicked control in charge of focus.
+                Button("Done") {
+                    showingStatus = false
+                    actionsFocused = true
+                    actionsAccessible = true
+                }.keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("analysis.pane.dismissStatus")
+                    .prefersDefaultFocus(in: statusFocus)
             }.padding(14).frame(idealWidth: 300, maxWidth: 340)
+                .focusScope(statusFocus)
         }
     }
 

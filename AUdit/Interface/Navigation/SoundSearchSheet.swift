@@ -19,7 +19,7 @@ struct SoundSearchSheet: View {
                 let followsSelection = silence.usesSelection(session.selection)
                 let validation = silence.validationError(sampleRate: session.clip.sampleRate, checkDuration: !followsSelection)
                 GeneratorPresetBar(signal: $silence, rate: session.clip.sampleRate, usesSelection: followsSelection,
-                                   defaults: session.defaults)
+                                   defaults: session.defaults, openingPreset: session.navigation.generatorPreset)
                     .disabled(session.isBusy)
                 Form {
                     if followsSelection { LabeledContent("Selection length", value: "\(session.selection.count.formatted()) frames") }

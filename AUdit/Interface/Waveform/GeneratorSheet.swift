@@ -45,7 +45,7 @@ struct GeneratorSheet: View {
                 EffectDependencyWarning(text: "Select at least one sample frame.")
             }
             GeneratorPresetBar(signal: $values, rate: session.clip.sampleRate, usesSelection: useSelectionLength,
-                               defaults: session.defaults)
+                               defaults: session.defaults, openingPreset: session.navigation.generatorPreset)
                 .disabled(session.isBusy)
             ViewThatFits(in: .vertical) {
                 fields.fixedSize(horizontal: false, vertical: true)

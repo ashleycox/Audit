@@ -38,7 +38,12 @@ enum NavigationDialog: Hashable, Identifiable {
     var preserveSpeechPitch = false
     var lastMatch: PassageLocation?
     var lastAddedMarker: Int?
-    var dialog: NavigationDialog?
+    // A preset is a one-shot request belonging to this generator sheet.
+    // Clear it even if the sheet closes before its preset picker appears.
+    var generatorPreset: GeneratorPreset?
+    var dialog: NavigationDialog? {
+        didSet { if dialog == nil { generatorPreset = nil } }
+    }
     var cutMeasurement: PreviewMeasurementView.Work?
     var showSpectrogram = false
     var spectrogramProbe: (clip: UUID, probe: SpectrogramProbe)?

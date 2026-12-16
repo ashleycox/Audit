@@ -3,14 +3,23 @@ import AVFAudio
 
 @MainActor
 final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
-    private let bar = NSMenu()
+    // Validation contexts for another window never install a menu bar.
+    private lazy var bar = NSMenu()
     private var macroTargets = Set<ShortcutTarget>()
     private var commandItems: [NSMenuItem] = []
+    // Toolbar validation and Run Command repeatedly resolve the same
+    // identifiers. Index the normal menu location once, separately from
+    // the Option-key alternates that also receive shortcut updates.
+    private var primaryItems: [EditorCommand: NSMenuItem] = [:]
+    // Capture only native actions installed by this app. AppKit adds a
+    // changing list of documents to Window, indexed separately by identity.
+    private var nativeCommands: [NSMenuItem] = []
     private var nativeItems: [NativeMenuShortcut: NSMenuItem] = [:]
+    var commandDefaults: UserDefaults { shortcuts.defaults }
     private let shortcuts: ShortcutStore
     private let softwareUpdater: (any UpdateControlling)?
     private let openExternalURL: (URL) -> Bool
-    private let keyWindow: () -> NSWindow?
+    let keyWindow: () -> NSWindow?
     init(shortcuts: ShortcutStore = .shared, softwareUpdater: (any UpdateControlling)? = nil,
          openExternalURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
          keyWindow: @escaping () -> NSWindow? = { NSApp.keyWindow }) {
@@ -20,7 +29,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         self.keyWindow = keyWindow
         super.init()
     }
-    private var document: NSDocument? { keyWindow()?.windowController?.document as? NSDocument ?? ApplicationActions.current }
+    var document: NSDocument? { keyWindow()?.windowController?.document as? NSDocument ?? ApplicationActions.current }
     private var analysisDocument: NSDocument? { AnalysisWindows.target(document, in: keyWindow()) }
     private var historyDocument: NSDocument? { UndoHistoryWindows.target(in: keyWindow()) }
     private var editor: EditorSession? { (document as? SoundDocument)?.session }
@@ -44,6 +53,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         InterfaceShortcuts.shared.register(CompressedEditView.targets.union([CompressedEditView.openTarget]))
         InterfaceShortcuts.shared.register(AnalysisBrowser.editingTargets)
         InterfaceShortcuts.shared.register(CommandPaletteView.targets)
+        InterfaceShortcuts.shared.register(NewDocumentView.targets)
         InterfaceShortcuts.shared.register(PrepareShareView.shortcutTargets)
         InterfaceShortcuts.shared.register(SpectrogramInspector.shortcutTargets)
         InterfaceShortcuts.shared.register(SpectrogramChannelSheet.shortcutTargets)
@@ -78,7 +88,11 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let app = menu("AUdit")
         item("About AUdit", in: app, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         if softwareUpdater != nil { add([.checkForUpdates, .toggleAutomaticUpdates], to: app) }
-        app.addItem(.separator()); add([.showSettings, .showShortcuts, .runCommand, .shortcutHelp, .assignFocusedShortcut, .shortcutPractice], to: app)
+        app.addItem(.separator())
+        add([.showSettings, .runCommand], to: app)
+        app.addItem(.separator())
+        add([.showShortcuts, .assignFocusedShortcut, .shortcutHelp, .shortcutPractice], to: app)
+        app.addItem(.separator())
         let services = NSMenu(title: "Services")
         let servicesItem = app.addItem(withTitle: "Services", action: nil, keyEquivalent: ""); servicesItem.submenu = services
         NSApp.servicesMenu = services
@@ -89,79 +103,59 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         app.addItem(.separator()); nativeItem(.quit, in: app)
 
         let file = menu("File")
-        add([.newSound, .newProject, .addMonoTrack, .addStereoTrack], to: submenu("New", in: file))
-        add([.importReplace, .importCreate], to: submenu("Import", in: file))
+        add([.newSound, .newProject], to: submenu("New", in: file))
         add([.openDocument, .openURL, .openRecentDocument, .clearRecentDocuments], to: file)
-        file.addItem(.separator()); add([.closeDocument, .closeAllDocuments, .saveDocument, .saveAs, .saveProjectAs, .saveAllDocuments, .fileInformation], to: file)
-        add([.importTimeline, .exportTimeline], to: file)
-        command(.projectSettings, in: file)
-        command(.exportSound, in: file)
-        command(.exportSelection, in: file)
-        command(.exportTracks, in: file)
+        file.addItem(.separator())
+        add([.closeDocument, .closeAllDocuments, .saveDocument, .saveAs, .saveProjectAs, .saveAllDocuments], to: file)
+        file.addItem(.separator())
+        let imports = submenu("Import", in: file)
+        add([.importCreate, .importAudioIntoTrack, .importReplace, .importTimeline], to: imports)
+        add([.exportSound, .exportSelection, .exportTracks, .exportTimeline], to: file)
         add([.shareSelection, .shareProjectMix, .shareProjectArchive], to: submenu("Share", in: file))
-        command(.revealDocument, in: file)
+        file.addItem(.separator())
+        add([.fileInformation, .projectSettings, .revealDocument], to: file)
 
         let edit = menu("Edit")
         add([.undo, .redo, .browseUndoHistory], to: edit); edit.addItem(.separator())
         command(.cut, in: edit)
         let alternateCut = command(.cutAllTracks, in: edit)
         alternateCut.isAlternate = true; alternateCut.keyEquivalentModifierMask = [.option, .command]
-        add([.copy, .paste, .audioClipboards], to: edit)
-        command(.sampleEditor, in: edit)
-        command(.deleteSelection, in: edit)
+        add([.copy, .paste, .deleteSelection], to: edit)
         let alternateDelete = command(.deleteAllTracks, in: edit)
         alternateDelete.isAlternate = true; alternateDelete.keyEquivalentModifierMask = [.option]
-        let macros = submenu("Macros", in: edit)
-        populateMacros(macros)
-        let allTracks = submenu("All Tracks", in: edit)
-        add([.previewCutAllTracks, .measureCutAllTracks, .cutAllTracks, .deleteAllTracks], to: allTracks)
+        add([.selectAll, .trim], to: edit)
         edit.addItem(.separator())
-        let tracks = submenu("Tracks", in: edit)
-        _ = item("Mix Automation…", in: tracks, action: #selector(automation(_:)), target: self)
-        InterfaceShortcuts.shared.register(MixAutomationView.targets.union([
-            ShortcutTarget(kind: "menu", context: "Edit › Tracks", name: "Mix Automation…", action: "Choose")
-        ]))
-        add([.previousTrack, .nextTrack, .extendTrackUp, .extendTrackDown, .toggleFocusedTrack, .selectOnlyFocusedTrack, .selectAllTracks], to: tracks)
-        tracks.addItem(.separator())
-        add([.trackSettings, .renameTrack, .muteTracks, .soloTracks, .armTracks], to: tracks)
-        add([.newTrackFolder, .newTrackSubfolder, .moveTracksToFolder, .selectFolderTracks, .renameTrackFolder, .moveTrackFolder], to: submenu("Folders", in: tracks))
-        tracks.addItem(.separator())
-        add([.convertTrackToMono, .convertTrackToStereo, .splitTrackToMono, .splitTrackToStereo,
-             .moveSelectionCloseGap, .moveSelectionLeaveSilence, .combineTracks, .restoreCombinedTracks], to: tracks)
-        add([.browseClipsAndCues, .previousClip, .nextClip, .readClipAtPlayhead, .selectClipRange, .clipSettings, .splitAtPlayhead,
-             .alignClipStartToPlayhead, .crossfadeAtCut, .moveClipToTrack, .importAudioIntoTrack], to: submenu("Clips", in: tracks))
         let selection = submenu("Selection", in: edit)
-        add([.selectAll, .setSelection, .selectionEnds, .compareEdit, .selectBetweenMarkers, .markStart, .markFinish], to: selection)
-        command(.saveNamedRange, in: selection)
+        add([.selectionDetails, .setSelection, .markStart, .markFinish, .selectionEnds, .selectBetweenMarkers, .saveNamedRange], to: selection)
+        selection.addItem(.separator())
+        add([.selectView, .previousSelection, .storeSelection, .recallSelection, .togglePreviewRangeTool], to: selection)
+        selection.addItem(.separator())
         add([.setSpectralSelection, .clearSpectralSelection], to: selection)
         selection.addItem(.separator())
-        add(EditorCommand.snapBrackets, to: selection)
-        add([.nudgeStartEarlier, .nudgeStartLater, .nudgeFinishEarlier, .nudgeFinishLater,
-             .coarseStartEarlier, .coarseStartLater, .coarseFinishEarlier, .coarseFinishLater,
-             .startToBeginning, .startToFinish, .finishToStart, .finishToEnd], to: selection)
-        selection.addItem(.separator())
-        add([.trimBeginning, .trimEnd, .trim, .trimSilence, .blendMarker, .copySelectionToFile], to: selection)
+        add([.trimBeginning, .trimEnd, .blendMarker], to: selection)
+        let adjust = submenu("Adjust Selection", in: edit)
+        add(EditorCommand.snapBrackets, to: adjust)
+        adjust.addItem(.separator())
+        add([.nudgeStartEarlier, .nudgeStartLater, .coarseStartEarlier, .coarseStartLater, .startToBeginning, .startToFinish], to: adjust)
+        adjust.addItem(.separator())
+        add([.nudgeFinishEarlier, .nudgeFinishLater, .coarseFinishEarlier, .coarseFinishLater, .finishToStart, .finishToEnd], to: adjust)
+        let channels = submenu("Channels", in: edit, previousPath: ["View", "Selection, Cues and Zoom"])
+        add([.selectChannels, .allChannels, .editLeftChannel, .editRightChannel, .toggleLeft, .toggleRight], to: channels)
         let replace = submenu("Replace", in: edit)
         add([.mute, .replaceSelectionWithTone, .replaceSelectionWithNoise], to: replace)
+        add([.compareEdit, .sampleEditor], to: edit)
+        edit.addItem(.separator())
+        command(.audioClipboards, in: edit)
         let clipboard = submenu("Clipboard Operations", in: edit)
-        add([.pasteFileStart, .pasteFileEnd, .pasteFinish, .pasteNew, .mixClipboard, .crossfadeClipboard,
-             .overwriteClipboard, .replaceClipboard], to: clipboard)
-
+        add([.pasteFileStart, .pasteFileEnd, .pasteFinish, .pasteNew], to: clipboard)
+        clipboard.addItem(.separator())
+        add([.mixClipboard, .crossfadeClipboard, .overwriteClipboard, .replaceClipboard], to: clipboard)
+        let macros = submenu("Macros", in: edit)
+        populateMacros(macros)
         let view = menu("View")
-        _ = item("Timecode and Video Reference…", in: view, action: #selector(timecode(_:)), target: self)
-        _ = item("Read SMPTE Timecode", in: view, action: #selector(timecode(_:)), target: self)
-        InterfaceShortcuts.shared.register(TimecodeView.targets.union([
-            ShortcutTarget(kind: "menu", context: "View", name: "Timecode and Video Reference…", action: "Choose"),
-            ShortcutTarget(kind: "menu", context: "View", name: "Read SMPTE Timecode", action: "Choose")
-        ]))
-        add([.toggleSelectionControls, .toggleTransportControls, .toggleTimelineTrackHeaders,
-             .configureTimelineTrackHeaders, .toggleTimelineRulerScrub, .restoreVisibleControls], to: view)
+        add([.toggleInspector, .toggleMixer, .toggleProjectOverview, .toggleAutomationLane], to: view)
         view.addItem(.separator())
         command(.browseNamedRanges, in: view)
-        let viewSelection = submenu("Selection", in: view, previousPath: ["View", "Selection, Cues and Zoom"])
-        add([.selectView, .previousSelection, .storeSelection, .recallSelection, .togglePreviewRangeTool], to: viewSelection)
-        viewSelection.addItem(.separator())
-        add([.selectChannels, .allChannels, .editLeftChannel, .editRightChannel, .toggleLeft, .toggleRight], to: viewSelection)
         let cues = submenu("Markers", in: view, previousPath: ["View", "Cues"])
         add([.browseWaveformMarkers, .cycleWaveformMark, .addCue, .editCue, .renameLastMarker, .cueAtStart, .cueAtFinish, .autoCue], to: cues)
         cues.addItem(.separator())
@@ -182,32 +176,20 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let spectrogramHeight = submenu("Spectrogram Height", in: view)
         add([.increaseSpectrogramHeight, .decreaseSpectrogramHeight, .resetSpectrogramHeight], to: spectrogramHeight)
         view.addItem(.separator())
+        add([.timecodeReference, .readSMPTE], to: view)
+        InterfaceShortcuts.shared.register(TimecodeView.targets)
+        view.addItem(.separator())
+        add([.toggleSelectionControls, .toggleTransportControls, .toggleTimelineTrackHeaders,
+             .configureTimelineTrackHeaders, .toggleTimelineRulerScrub, .restoreVisibleControls], to: view)
         add([.customizeToolbar, .resetMeterPeaks], to: view)
 
-        let effect = menu("Effects", previousTitle: "Effect")
-        add([.changeVolume, .normalize, .noiseReduction, .attenuateSpectralSelection], to: effect)
-        let builtins = submenu("More Effects", in: effect, previousPath: ["Effect", "More Effects"])
-        for value in WaveEffect.allCases where ![.gain, .normalize, .noise].contains(value) {
-            if let cmd = EditorCommand.command(for: .basic(value)) { command(cmd, in: builtins) }
-        }
-        var categories: [String: NSMenu] = [:]
-        for value in CatalogEffect.allCases {
-            let title = value.category == "Effect" ? "Processing" : value.category
-            let category = categories[value.category] ?? submenu(title, in: effect, previousPath: ["Effect", title])
-            categories[value.category] = category
-            if let cmd = EditorCommand.command(for: .catalog(value)) { command(cmd, in: category) }
-        }
-        effect.addItem(.separator())
-        command(.effectsRack, in: effect)
-        command(.editEffectChain, in: effect)
-        command(.editPluginChain, in: effect)
-        add([.applySelectionPlugins, .readPluginDisplay, .copyNoiseProfile, .trackEffects, .editMasterChain], to: effect)
-        let control = menu("Controls", previousTitle: "Control")
-        add([.playPause, .play, .pause, .stop, .stopAndReturn, .rewind, .fastForward, .playSlowBackward, .playSlowForward,
-             .record, .recordTake, .manageTakes, .recordSelection, .recordDictation, .dictationInput, .pauseRecording, .stopRecording], to: control)
-        add([.quickRecord, .openLatestTake, .showQuickRecording, .manageQuickRecordingPresets], to: submenu("Quick Recording", in: control))
-        command(.cancelProcessing, in: control)
+        let control = menu("Transport", previousTitle: "Control")
+        add([.playPause, .play, .pause, .stop, .stopAndReturn, .playSelection, .previewCut], to: control)
         control.addItem(.separator())
+        add([.record, .setupRecording, .pauseRecording, .stopRecording, .recordSelection, .recordDictation, .dictationInput, .recordTake, .manageTakes], to: control)
+        add([.quickRecord, .openLatestTake, .showQuickRecording, .manageQuickRecordingPresets], to: submenu("Quick Recording", in: control, previousPath: ["Controls", "Quick Recording"]))
+        control.addItem(.separator())
+        add([.rewind, .fastForward, .playSlowBackward, .playSlowForward], to: control)
         let navigate = submenu("Navigate", in: control, previousPath: ["View", "Navigate"])
         add([.goToTime, .findAudio, .jumpToBeginning, .jumpToEnd, .jumpToStart, .jumpToFinish], to: navigate)
         navigate.addItem(.separator())
@@ -220,11 +202,60 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
         let playback = submenu("Playback Ranges", in: control, previousPath: ["Control", "Playback Ranges"])
         add([.playOne, .playTwo, .playThree, .playFromPointer, .playPointerRange,
-             .playSelection, .playBeforePlayhead, .playAfterPlayhead, .playAroundPlayhead, .previewCut, .previewStart, .previewFinish, .playFromFinish], to: playback)
+             .playBeforePlayhead, .playAfterPlayhead, .playAroundPlayhead], to: playback)
+        playback.addItem(.separator())
+        add([.previewStart, .previewFinish, .playFromFinish, .measureCut], to: playback)
+        playback.addItem(.separator())
         add([.setPreviewRange, .markPreviewStart, .markPreviewFinish, .clearPreviewRange], to: playback)
-        command(.measureCut, in: playback)
         add([.speedSlower, .speedNormal, .speedFaster, .preserveSpeechPitch], to: submenu("Playback Speed", in: control, previousPath: ["Control", "Playback Speed"]))
-        add([.playbackOutput, .showControl], to: control)
+        control.addItem(.separator())
+        add([.playbackOutput, .showControl, .cancelProcessing], to: control)
+
+        // Keep existing shortcut identities even where a group has moved to another menu.
+        let tracks = submenu("Tracks", in: bar, previousPath: ["Edit", "Tracks"])
+        InterfaceShortcuts.shared.register(MixAutomationView.targets)
+        add([.addDefaultTrack, .addMonoTrack, .addStereoTrack], to: tracks)
+        tracks.addItem(.separator())
+        add([.trackSettings, .renameTrack, .showTrackStatus, .muteTracks, .soloTracks, .armTracks], to: tracks)
+        let clips = submenu("Clips", in: tracks, previousPath: ["Edit", "Tracks", "Clips"])
+        add([.browseClipsAndCues, .previousClip, .nextClip, .selectClipRange], to: clips)
+        clips.addItem(.separator())
+        add([.clipSettings, .splitAtPlayhead, .alignClipStartToPlayhead, .crossfadeAtCut, .moveClipToTrack], to: clips)
+        let trackSelection = submenu("Selection", in: tracks)
+        add([.previousTrack, .nextTrack, .extendTrackUp, .extendTrackDown, .toggleFocusedTrack,
+             .selectOnlyFocusedTrack, .selectAllTracks], to: trackSelection)
+        let allTracks = submenu("All Tracks", in: tracks, previousPath: ["Edit", "All Tracks"])
+        add([.previewCutAllTracks, .measureCutAllTracks, .cutAllTracks, .deleteAllTracks], to: allTracks)
+        tracks.addItem(.separator())
+        let folders = submenu("Folders", in: tracks, previousPath: ["Edit", "Tracks", "Folders"])
+        add([.newTrackFolder, .newTrackSubfolder, .moveTracksToFolder, .selectFolderTracks, .renameTrackFolder, .moveTrackFolder], to: folders)
+        add([.convertTrackToMono, .convertTrackToStereo, .splitTrackToMono, .splitTrackToStereo], to: submenu("Channels", in: tracks))
+        add([.linkTrackMoves, .unlinkTrackMoves, .moveSelectionCloseGap, .moveSelectionLeaveSilence,
+             .combineTracks, .restoreCombinedTracks], to: tracks)
+        tracks.addItem(.separator())
+        command(.mixAutomation, in: tracks)
+        let master = submenu("Master Gain", in: tracks)
+        for adjustment in EditorCommand.masterGainCommands {
+            command(adjustment, in: master).title = String(Int(adjustment.masterGainDB ?? 0)) + " dB"
+        }
+        command(.checkProjectPlugins, in: tracks)
+
+        let effect = menu("Effects", previousTitle: "Effect")
+        add([.changeVolume, .normalize, .noiseReduction, .attenuateSpectralSelection], to: effect)
+        command(.copyNoiseProfile, in: effect)
+        effect.addItem(.separator())
+        // Group by the sound change, regardless of which processor
+        // implements it. Keep the identities of existing menu headings.
+        for section in EffectMenuSection.all {
+            let previous = section.previousTitle.map { ["Effect", $0] }
+            add(section.commands, to: submenu(section.title, in: effect, previousPath: previous))
+        }
+        effect.addItem(.separator())
+        add([.effectsRack, .editEffectChain, .editPluginChain, .applySelectionPlugins], to: effect)
+        effect.addItem(.separator())
+        add([.trackEffects, .editMasterChain, .readPluginDisplay], to: effect)
+
+        command(.effectSettings, in: effect)
 
         let oldAnalysis = ["Tools", "Audio Analysis"]
         let analysis = submenu("Analysis", in: bar, previousPath: oldAnalysis)
@@ -235,8 +266,6 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         analysis.addItem(.separator())
         let findings = submenu("Findings", in: analysis, previousPath: oldAnalysis + ["Findings"])
         command(.toggleFindingsLane, in: findings)
-        let stagedEdits = submenu("Staged Edits", in: findings)
-        add([.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain, .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .reviewStagedEdits], to: stagedEdits)
         add([.markFindingToReview, .keepFinding, .markFindingRepaired], to: submenu("Review Status", in: findings))
         findings.addItem(.separator())
         add([.nextFinding, .previousFinding, .auditionFinding, .auditionNextFinding, .stopFindingAudition], to: findings)
@@ -244,12 +273,20 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add([.moveToFinding, .setStartAtFinding, .setFinishAtFinding, .selectFinding, .addFindingCue, .addCueAtPosition], to: findings)
         command(.repairCentre, in: findings)
         command(.repairClipping, in: findings)
+        let stagedEdits = submenu("Staged Edits", in: analysis, previousPath: ["Analysis", "Findings", "Staged Edits"])
+        command(.reviewStagedEdits, in: stagedEdits)
+        stagedEdits.addItem(.separator())
+        add([.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain], to: stagedEdits)
+        stagedEdits.addItem(.separator())
+        add([.stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .chooseStagedRoomTone], to: stagedEdits)
         let music = submenu("Music", in: analysis, previousPath: oldAnalysis + ["Music"])
         add([.nextDownbeat, .nextMusicSection, .nextVocalEntry, .selectFourBars, .loopMusicalPhrase, .cueSectionBoundaries], to: music)
         let measurements = submenu("Measurements", in: analysis, previousPath: oldAnalysis + ["Measurements"])
         add([.compareAnalysisChannels, .nextSignificantChange], to: measurements)
         analysis.addItem(.separator())
-        command(.spatialAudioMix, in: analysis)
+        add([.soundStatistics, .measureSpeed, .alignRecording, .restoreSpeed, .transcribeAudio, .spatialAudioMix], to: analysis)
+        analysis.addItem(.separator())
+        command(.analysisSettings, in: analysis)
 
         let tool = menu("Tools", previousTitle: "Tool")
         let generate = submenu("Generate", in: tool, previousPath: ["Generate"])
@@ -257,31 +294,41 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         command(.generateNoise, in: generate).title = "Noise…"
         command(.generateTextToSpeech, in: generate).title = "Text to Speech…"
         command(.insertSilence, in: generate)
+        generate.addItem(.separator())
+        command(.generatorSettings, in: generate)
         tool.addItem(.separator())
         SoundTools.configure { [weak self] in self?.editor }
-        add([.batchFiles, .batchSplitFiles, .mergeFiles, .albumAssembly, .compareFiles, .soundStatistics, .splitCues, .readCD,
-             .expressionEvaluator, .speechConverter, .transcribeAudio, .measureSpeed, .alignRecording, .restoreSpeed], to: tool)
+        add([.batchFiles, .batchSplitFiles, .splitCues, .mergeFiles, .compareFiles, .albumAssembly, .readCD], to: tool)
+        tool.addItem(.separator())
+        add([.expressionEvaluator, .speechConverter], to: tool)
+        tool.addItem(.separator())
         let read = submenu("Read Aloud", in: tool, previousPath: ["Tool", "Read Aloud"])
         add([.readPosition, .readStart, .readFinish, .readLength, .readChannels, .readLevels, .readTrack, .readClipAtPlayhead, .readEditTarget], to: read)
 
-        for group in [macros, tracks, selection, replace, clipboard, viewSelection, cues, zoom, spectrogramHeight, effect, navigate, playback, tool, analysis] {
+        // Keep the main headings under AppKit validation. Manually validating
+        // their child groups lets disabled menus become available again as
+        // soon as the selection changes, even with a custom key equivalent.
+        for group in [imports, macros, selection, adjust, channels, replace, clipboard, cues, zoom,
+                      spectrogramHeight, navigate, playback, tracks, effect, analysis, tool] {
             configureCommandMenu(group)
         }
 
         let window = menu("Window")
         add([.nextSoundWindow, .switchControl], to: window)
         add([.nextEditorArea, .previousEditorArea, .returnToEditorControl], to: window)
+        window.addItem(.separator())
         command(.showEditStatus, in: window)
         command(.showActivity, in: window)
         window.addItem(.separator())
         add([.bringRelatedWindows, .returnToDocument, .arrangeRelatedWindows], to: window)
+        window.addItem(.separator())
         add([.cascadeDocuments, .tileDocumentsHorizontally, .tileDocumentsVertically], to: window)
         window.addItem(.separator())
         nativeItem(.minimise, in: window)
         item("Zoom", in: window, action: #selector(NSWindow.performZoom(_:)))
         item("Move Tab to New Window", in: window, action: #selector(NSWindow.moveTabToNewWindow(_:)))
         item("Merge All Windows", in: window, action: #selector(NSWindow.mergeAllWindows(_:)))
-        item("Float Editor Window", in: window, action: #selector(toggleFloat(_:)), target: self)
+        command(.floatEditorWindow, in: window)
         window.addItem(.separator()); NSApp.windowsMenu = window
         let help = menu("Help")
         command(.openHelp, in: help)
@@ -302,15 +349,12 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         _ = updateCommandAvailability(in: menu)
-        HelpTags.apply(to: menu)
+        HelpTags.apply(to: menu, timeline: timeline)
     }
 
     private func updateCommandAvailability(in menu: NSMenu) -> Bool {
         var hasAvailableCommand = false
         for item in menu.items where !item.isSeparatorItem {
-            if item.representedObject as? String == EditorCommand.toggleAnalysisPane.rawValue {
-                item.title = EditorCommand.toggleAnalysisPane.title(in: analysisDocument)
-            }
             // AppKit reports disabled descendants while a submenu heading is disabled.
             // Compute availability from the document so the heading can become enabled again.
             let available = item.submenu.map(updateCommandAvailability(in:)) ?? validateMenuItem(item)
@@ -339,6 +383,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @discardableResult private func item(_ title: String, in menu: NSMenu, action: Selector, target: AnyObject? = nil) -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
         item.target = target
+        if target == nil { nativeCommands.append(item) }
         return item
     }
     private func nativeItem(_ shortcut: NativeMenuShortcut, in menu: NSMenu) {
@@ -348,13 +393,17 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         item.keyEquivalentModifierMask = shortcut.factoryChord.modifierFlags
         item.representedObject = shortcut
         nativeItems[shortcut] = item
+        nativeCommands.append(item)
     }
     private func add(_ commands: [EditorCommand], to menu: NSMenu) { for cmd in commands { command(cmd, in: menu) } }
     @discardableResult private func command(_ cmd: EditorCommand, in menu: NSMenu) -> NSMenuItem {
         let result = item(cmd.title, in: menu, action: #selector(dispatch(_:)), target: self)
         // Keep the command identity independent of its current display title. Validation,
         // dispatch and shortcut updates all recover the command from this value.
-        result.representedObject = cmd.rawValue; commandItems.append(result); return result
+        result.representedObject = cmd.rawValue
+        commandItems.append(result)
+        primaryItems[cmd] = result
+        return result
     }
 
     @objc private func updateEquivalents() {
@@ -369,7 +418,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
         for item in commandItems {
             guard let key = item.representedObject as? String, let cmd = EditorCommand(rawValue: key) else { continue }
-            let equivalents = shortcuts.availableShortcuts(for: cmd).filter { $0.heldKey == nil }
+            let equivalents = cmd.menuShortcuts(in: shortcuts).filter { $0.heldKey == nil }
             // AppKit shows the all-track alternate only when it is an Option variant of the
             // corresponding base key. An independent assignment remains available through
             // the shortcut router.
@@ -411,28 +460,36 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     // Give native text editing and history stepping priority before document commands. The
     // same command identifier can have different behavior according to the active responder.
     private func perform(_ cmd: EditorCommand, from item: NSMenuItem, inputEvent: NSEvent?) {
-        if [.shortcutHelp, .assignFocusedShortcut, .shortcutPractice].contains(cmd) {
-            if inputEvent?.isARepeat != true { _ = handle(cmd) }
-            return
-        }
-        if cmd.managesRelatedWindows {
-            if inputEvent?.isARepeat != true { _ = RelatedDocumentWindows.shared.perform(cmd, from: keyWindow()) }
-            return
-        }
-        if cmd.routesEditorFocus {
-            if inputEvent?.isARepeat != true { _ = (keyWindow() as? DocumentWindow)?.focusRoute.perform(cmd) }
-            return
-        }
-        if cmd == .runCommand || cmd == .showEditStatus || cmd == .showActivity { _ = handle(cmd); return }
-        if cmd.isUpdateCommand {
-            // An assigned key can auto-repeat, which must never flip the preference again.
-            if inputEvent?.isARepeat != true { _ = handle(cmd) }
-            return
-        }
         if let text {
             if let selector = editSelector(for: cmd) { NSApp.sendAction(selector, to: text, from: item); return }
             if cmd == .undo { text.undoManager?.undo(); return }
             if cmd == .redo { text.undoManager?.redo(); return }
+        }
+        // Keep AppKit text behaviour above. Held editor keys may seek,
+        // scroll or nudge, but must never open multiple dialogs or toggle a
+        // setting twice. Run Command supplies its originating window here.
+        if inputEvent?.isARepeat == true && !cmd.allowsRepeat { return }
+        switch cmd {
+        case .timecodeReference, .readSMPTE: timecode(item, reading: cmd == .readSMPTE); return
+        case .mixAutomation: automation(item); return
+        case .commandMacros: editMacros(item); return
+        case .floatEditorWindow:
+            if let window = keyWindow() { window.level = window.level == .floating ? .normal : .floating }
+            return
+        case .analysisSettings, .generatorSettings, .effectSettings,
+             .shortcutHelp, .assignFocusedShortcut, .shortcutPractice, .runCommand,
+             .showEditStatus, .showActivity, .checkForUpdates, .toggleAutomaticUpdates:
+            _ = handle(cmd)
+            return
+        default: break
+        }
+        if cmd.managesRelatedWindows {
+            _ = RelatedDocumentWindows.shared.perform(cmd, from: keyWindow())
+            return
+        }
+        if cmd.routesEditorFocus {
+            _ = (keyWindow() as? DocumentWindow)?.focusRoute.perform(cmd)
+            return
         }
         if cmd == .undo || cmd == .redo, let history = UndoHistoryWindows.browser(in: keyWindow()) {
             _ = history.step(cmd)
@@ -442,9 +499,8 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             (editor.map(SelectionEndsTarget.waveform) ?? timeline.map(SelectionEndsTarget.project))?.toggleWindowControl(cmd)
             return
         }
-        if ApplicationActions.run(cmd) { return }
-        if inputEvent?.isARepeat == true && !cmd.allowsRepeat { return }
-        if let editor { editor.perform(cmd, inputEvent: inputEvent) }
+        if ApplicationActions.run(cmd, from: self) { return }
+        if let editor { editor.perform(cmd, inputEvent: inputEvent, applicationChecked: true) }
         else {
             // Timeline dispatch needs the key's event time on the audio host clock. Menu
             // clicks omit the timestamp and let the session determine the command position.
@@ -453,25 +509,45 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(timecode(_:)) {
-            guard let doc = keyWindow()?.windowController?.document as? NSDocument else { return false }
-            return AnalysisSource(document: doc).ready && keyWindow()?.attachedSheet == nil && text == nil
-        }
-        if item.action == #selector(automation(_:)) {
-            guard let timeline, timeline.editingAvailable, timeline.selectedTracks.count == 1,
-                  let track = timeline.selectedTrack, !track.locked,
-                  keyWindow()?.windowController?.document is NSDocument else { return false }
-            return text == nil && keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil
-        }
-        if item.action == #selector(editMacros(_:)) {
-            return keyWindow()?.windowController?.document is NSDocument && keyWindow()?.attachedSheet == nil
-        }
         if let macro = item.representedObject as? EditMacro {
             guard let document = keyWindow()?.windowController?.document as? NSDocument,
                   text == nil, keyWindow()?.attachedSheet == nil, keyWindow()?.sheetParent == nil else { return false }
             return macro.canStart(in: AnalysisWindows.model(document))
         }
         if item.action == #selector(dispatch(_:)), let raw = item.representedObject as? String, let cmd = EditorCommand(rawValue: raw) {
+            switch cmd {
+            case .toggleAnalysisPane: item.title = cmd.title(in: analysisDocument)
+            case .record, .addDefaultTrack, .saveDocument, .saveAs: item.title = cmd.title(in: document)
+            case .saveProjectAs:
+                // The project-only document has one writable format. Keep
+                // both shortcut identifiers but show the operation once.
+                item.isHidden = document is TimelineDocument
+                item.allowsKeyEquivalentWhenHidden = true
+            case .toggleInspector:
+                let target = editor.map(SelectionEndsTarget.waveform) ?? timeline.map(SelectionEndsTarget.project)
+                item.state = target?.windowControlIsVisible(cmd) == true ? .on : .off
+            case .toggleMixer: item.state = timeline?.panels.mixer == nil ? .off : .on
+            case .toggleProjectOverview: item.state = timeline?.panels.overview == true ? .on : .off
+            case .toggleAutomationLane:
+                item.state = timeline?.preferredTimelineLane.map { timeline?.panels.envelopes.contains($0) == true } == true ? .on : .off
+            case .analysisSettings, .effectSettings, .generatorSettings:
+                return NSApp.modalWindow == nil && keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil
+            default: break
+            }
+            if cmd.usesDocumentWindow {
+                guard let window = keyWindow(), let owner = window.windowController?.document as? NSDocument,
+                      window.attachedSheet == nil, window.sheetParent == nil else { return false }
+                switch cmd {
+                case .timecodeReference, .readSMPTE: return text == nil && AnalysisSource(document: owner).ready
+                case .mixAutomation:
+                    guard let timeline = owner.activeTimeline, timeline.editingAvailable,
+                          timeline.selectedTracks.count == 1, let track = timeline.selectedTrack else { return false }
+                    return !track.locked && text == nil
+                case .floatEditorWindow: item.state = window.level == .floating ? .on : .off
+                default: break
+                }
+                return true
+            }
             if cmd == .toggleSelectionControls || cmd == .toggleTransportControls || cmd == .restoreVisibleControls {
                 guard let target = editor.map(SelectionEndsTarget.waveform) ?? timeline.map(SelectionEndsTarget.project),
                       keyWindow()?.attachedSheet == nil else { return false }
@@ -515,7 +591,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             case .showEditStatus: return EditStatusWindow.canShow(in: keyWindow())
             case .newSound, .newProject, .openDocument, .showSettings, .showShortcuts, .openHelp, .donate, .playbackOutput: return true
             case .quickRecord, .openLatestTake, .showQuickRecording, .manageQuickRecordingPresets: return RecordingMenuController.shared.canPerform(cmd)
-            case .addMonoTrack where document == nil, .addStereoTrack where document == nil: return keyWindow()?.attachedSheet == nil && NSApp.modalWindow == nil
+            case .addDefaultTrack where document == nil, .addMonoTrack where document == nil, .addStereoTrack where document == nil: return keyWindow()?.attachedSheet == nil && NSApp.modalWindow == nil
             case .customizeToolbar: return keyWindow()?.toolbar?.allowsUserCustomization == true
             case .closeDocument: return keyWindow() != nil
             case .closeAllDocuments: return ApplicationActions.closeReview.canClose(.shared)
@@ -536,9 +612,18 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let text {
                 if cmd == .undo { return text.undoManager?.canUndo == true }
                 if cmd == .redo { return text.undoManager?.canRedo == true }
-                if editSelector(for: cmd) != nil { return text.window != nil }
+                if let selector = editSelector(for: cmd) {
+                    // The installed menu dispatches by command ID. Ask
+                    // the field editor about the actual native action so
+                    // empty selections and read-only text validate normally.
+                    guard text.window != nil else { return false }
+                    let native = NSMenuItem(title: item.title, action: selector, keyEquivalent: "")
+                    native.target = text
+                    return text.validateMenuItem(native)
+                }
             }
-            guard document != nil, keyWindow()?.attachedSheet == nil else { return false }
+            guard document != nil, keyWindow()?.attachedSheet == nil, keyWindow()?.sheetParent == nil,
+                  NSApp.modalWindow == nil else { return false }
             if cmd == .browseClipsAndCues { return keyWindow()?.windowController?.document != nil && timeline?.canPerform(cmd) == true }
             if [.saveDocument, .saveAs, .saveProjectAs].contains(cmd) { return document?.canSaveAudioDocument == true }
             if let available = (document as? SoundDocument)?.canPerformTrackCommand(cmd) { return available && text == nil }
@@ -546,21 +631,40 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             guard keyWindow()?.windowController?.document != nil else { return false }
             return editor?.canPerform(cmd) ?? timeline?.canPerform(cmd) ?? false
         }
-        if item.action == #selector(toggleFloat(_:)) { item.state = NSApp.mainWindow?.level == .floating ? .on : .off }
         return ApplicationActions.current != nil
     }
     func performShortcut(_ command: EditorCommand) -> Bool {
         performShortcut(command, inputEvent: nil)
     }
 
+    /// Revalidate the installed command even if the same key was enabled
+    /// before the document changed.
+    func shortcutItem(for command: EditorCommand) -> NSMenuItem? {
+        guard let item = primaryItems[command.menuCommand], validateMenuItem(item) else { return nil }
+        return item
+    }
+
     func performShortcut(_ command: EditorCommand, inputEvent: NSEvent?) -> Bool {
-        guard let item = commandItems.first(where: { $0.representedObject as? String == command.rawValue }),
-              validateMenuItem(item) else { return false }
+        guard let item = shortcutItem(for: command) else { return false }
         perform(command, from: item, inputEvent: inputEvent)
         return true
     }
 
     func handle(_ command: EditorCommand) -> Bool {
+        // A bare key in the waveform or a lane reaches the application
+        // responder without a menu click. Use the installed item's target,
+        // validation and originating window just as a menu click would.
+        if command.usesDocumentWindow {
+            // A responder scoped to another window has no installed menu.
+            // Its explicit document still owns this action.
+            return commandItems.isEmpty ? runPaletteCommand(command, in: keyWindow()) : performShortcut(command)
+        }
+        if let pane = command.specialistSettingsPane {
+            let owner = command == .analysisSettings ? analysisDocument?.activeTimeline : timeline
+            if let owner, owner.preferences != nil { owner.showProjectSettings(pane) }
+            else { ApplicationActions.showSettings(pane) }
+            return true
+        }
         if command.isUpdateCommand {
             guard let softwareUpdater else { return false }
             if command == .checkForUpdates {
@@ -587,9 +691,18 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             return true
         }
         if command == .shortcutPractice {
-            Task {
+            let row = ActivityLedger.shared.begin(.open, "Keyboard Practice", document: document)
+            Task { [weak editor, weak timeline] in
                 do { try ToolDocuments.open(await KeyboardPractice.sound(), name: "Keyboard Practice") }
-                catch { NSApp.presentError(error) }
+                catch {
+                    if let message = EditorNotices.description(error) {
+                        row.finish(.failed, message, error: error)
+                        editor?.warn(message)
+                        timeline?.warn(message)
+                    } else { row.finish(.cancelled) }
+                    return
+                }
+                row.finish(.completed)
             }
             return true
         }
@@ -607,10 +720,8 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             return DocumentSharing.perform(command, document: document, parent: keyWindow())
         }
         if let tool = command.soundTool { return SoundTools.perform(tool, document: document) }
-        if document == nil, command == .addMonoTrack || command == .addStereoTrack {
-            guard ApplicationActions.run(.newSound), let created = ApplicationActions.current as? SoundDocument else { return false }
-            created.performTrackCommand(command)
-            return true
+        if document == nil, command == .addDefaultTrack || command == .addMonoTrack || command == .addStereoTrack {
+            return ApplicationActions.openUntitled(command) != nil
         }
         if let sound = document as? SoundDocument, let available = sound.canPerformTrackCommand(command) {
             guard available else { return false }
@@ -646,7 +757,29 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     // so the same preset can be used again on a build that offers updates.
     func offers(_ command: EditorCommand) -> Bool { !command.isUpdateCommand || softwareUpdater != nil }
 
-    var paletteCommands: [EditorCommand] { EditorCommand.allCases.filter { $0 != .runCommand && offers($0) } }
+    var paletteCommands: [EditorCommand] { EditorCommand.allCases.filter { $0 != .runCommand && $0.menuCommand == $0 && offers($0) } }
+
+    func nativeDestinations(in owner: NSWindow?) -> [CommandDestination] {
+        nativeCommands.compactMap { item in
+            guard let menu = item.menu, let selector = item.action else { return nil }
+            let title = item.title
+            let isWindowAction = menu === NSApp.windowsMenu
+            let target = (item.representedObject as? NativeMenuShortcut)?.target
+                ?? ShortcutTarget(kind: "menu", context: menu.title, name: title, action: "Choose")
+            let valid = { @MainActor [weak owner, weak item] in
+                guard let item, !item.isHidden else { return false }
+                if !isWindowAction { return NSApp.responds(to: selector) }
+                guard let owner else { return false }
+                return owner.attachedSheet == nil && owner.responds(to: selector) && owner.validateMenuItem(item)
+            }
+            return CommandDestination(id: "native." + target.id, title: title, location: menu.title,
+                                      hint: title, help: ["file-and-window-commands"], shortcut: target, available: valid) { [weak owner, weak item] in
+                guard let item, valid() else { return false }
+                let receiver: AnyObject? = isWindowAction ? owner : NSApp
+                return NSApp.sendAction(selector, to: receiver, from: item)
+            }
+        }
+    }
 
     func paletteTitle(_ command: EditorCommand, in window: NSWindow?) -> String {
         command.title(in: (window?.windowController?.document as? NSDocument))
@@ -665,19 +798,25 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     private func paletteItem(_ command: EditorCommand) -> NSMenuItem {
-        commandItems.first { $0.representedObject as? String == command.rawValue } ?? {
+        primaryItems[command.menuCommand] ?? {
             let item = NSMenuItem(title: command.title, action: #selector(dispatch(_:)), keyEquivalent: "")
             item.representedObject = command.rawValue
             return item
         }()
     }
 
-    // The palette temporarily owns keyboard focus. Resolve validation in its originating
-    // window so availability reflects the editor or field receiving the command.
+    // The palette temporarily owns keyboard focus. Resolve commands in
+    // its originating window. A background toolbar must not change the
+    // visible titles and checkmarks in another document's File or View menu.
+    func scoped(to window: NSWindow?) -> ApplicationMenus {
+        guard window !== keyWindow() else { return self }
+        return ApplicationMenus(shortcuts: shortcuts, softwareUpdater: softwareUpdater,
+                                openExternalURL: openExternalURL, keyWindow: { [weak window] in window })
+    }
+
     func canRunPaletteCommand(_ command: EditorCommand, in window: NSWindow?) -> Bool {
-        let context = ApplicationMenus(shortcuts: shortcuts, softwareUpdater: softwareUpdater,
-                                       openExternalURL: openExternalURL, keyWindow: { window })
-        return context.validateMenuItem(paletteItem(command))
+        let context = scoped(to: window)
+        return context.validateMenuItem(context.paletteItem(command))
     }
 
     private var focusedShortcut: ShortcutTarget? {
@@ -689,16 +828,14 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// an explanation. Never show an unavailable reason for an enabled action.
     func unavailableReason(_ command: EditorCommand, in window: NSWindow?) -> String? {
         guard !canRunPaletteCommand(command, in: window) else { return nil }
-        let context = ApplicationMenus(shortcuts: shortcuts, softwareUpdater: softwareUpdater,
-                                       openExternalURL: openExternalURL, keyWindow: { window })
+        let context = scoped(to: window)
         let target = AnalysisWindows.commands.contains(command) ? context.analysisDocument : context.document
         return CommandGuidance.reason(command, document: target, window: window)
     }
 
     func runPaletteCommand(_ command: EditorCommand, in window: NSWindow?) -> Bool {
-        let context = ApplicationMenus(shortcuts: shortcuts, softwareUpdater: softwareUpdater,
-                                       openExternalURL: openExternalURL, keyWindow: { window })
-        let item = paletteItem(command)
+        let context = scoped(to: window)
+        let item = context.paletteItem(command)
         guard context.validateMenuItem(item) else { return false }
         context.perform(command, from: item, inputEvent: nil)
         return true
@@ -718,40 +855,74 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let source = editor.clip, range = editor.selection, channels = editor.selectedChannels
         ExportAudioPanel.choose(name: "Selection", downmix: .init(clip: source, range: range, channels: channels), beforePreview: { [weak editor] in
             if let editor, editor.playbackOrigin != nil { editor.halt() }
-        }) { url, settings in
+        }) { [weak editor] url, settings in
+            let row = ActivityLedger.shared.begin(.export, "Export Selection", document: editor?.analysisDocument, destination: url)
             Task {
                 do {
                     try await AudioExport.writeSelection(source, range: range, channels: channels, url: url,
                                                          codec: settings.encoding, settings: settings)
-                } catch { NSApp.presentError(error) }
+                    row.finish(.completed, outputs: [url])
+                } catch {
+                    if let message = EditorNotices.description(error) {
+                        row.finish(.failed, message, error: error)
+                        editor?.warn(message)
+                    } else { row.finish(.cancelled) }
+                }
             }
         }
     }
     @objc private func showChain(_ sender: Any?) { if let editor { EffectChainWindow.show(editor) } }
-    @objc private func showPlugins(_ sender: Any?) {
-        if let editor {
-            let range = editor.selection, revision = editor.waveformRevision
-            guard !range.isEmpty else { return }
-            editor.halt()
-            let channels = editor.selectedChannels
-            let preview = PluginAudition(audio: editor.clip.sliced(range), channels: channels, playhead: editor.position - range.lowerBound,
-                                         options: EffectPreviewOptions(defaults: editor.defaults))
-            PluginWindows.shared.edit([], title: "Selection Plug-in Chain", owner: editor.analysisDocument, preview: preview, defaults: editor.defaults) { [weak editor] chain in
-                guard let editor, !editor.isBusy, !chain.isEmpty, editor.waveformRevision == revision else { return }
-                editor.setChannelScope(IndexSet(channels))
-                editor.select(range)
-                editor.process(name: "Plug-in Chain") { try await PluginRenderer.render($0, inserts: chain) }
+    /// Validate the captured owner again after returning focus to it.
+    /// Selection plug-ins stay in an unapplied chain until the user accepts.
+    func openRecipe(_ command: EditorCommand, in window: NSWindow?, preset: String? = nil,
+                    plugin: PluginDescriptor? = nil) -> Bool {
+        guard let window, let document = window.windowController?.document as? NSDocument,
+              window.attachedSheet == nil, canRunPaletteCommand(command, in: window) else { return false }
+        let defaults = document.activeTimeline?.defaults ?? (document as? SoundDocument)?.session?.defaults ?? .standard
+        if let preset {
+            if command == .editEffectChain {
+                guard ProjectEffectLibrary.chains(in: defaults)[preset] != nil else { return false }
+            } else {
+                guard let effect = command.passageEffect,
+                      ProjectEffectLibrary.presets(effect, in: defaults)[preset] != nil ||
+                      EffectPresetStore.factory(for: effect)[preset] != nil else { return false }
             }
-        } else if let timeline {
-            timeline.editSelectedTrackEffects()
+        }
+        if let timeline = document.activeTimeline {
+            return timeline.performPassageCommand(command, in: window, presetName: preset, plugin: plugin)
+        }
+        guard let editor = (document as? SoundDocument)?.session else { return false }
+        if let plugin {
+            showSelectionPlugins(editor, chain: [PluginInsert(descriptor: plugin)])
+        } else if command == .editEffectChain {
+            EffectChainWindow.show(editor, in: window, presetName: preset)
+        } else if let effect = command.passageEffect {
+            EffectWindows.show(effect, editor: editor, in: window, presetName: preset)
+        } else { return false }
+        return true
+    }
+
+    @objc private func showPlugins(_ sender: Any?) {
+        if let editor { showSelectionPlugins(editor, chain: []) }
+        else { timeline?.editSelectedTrackEffects() }
+    }
+
+    private func showSelectionPlugins(_ editor: EditorSession, chain: [PluginInsert]) {
+        let range = editor.selection, revision = editor.waveformRevision
+        guard !range.isEmpty else { return }
+        editor.halt()
+        let channels = editor.selectedChannels
+        let preview = PluginAudition(audio: editor.clip.sliced(range), channels: channels, playhead: editor.position - range.lowerBound,
+                                     options: EffectPreviewOptions(defaults: editor.defaults))
+        PluginWindows.shared.edit(chain, title: "Selection Plug-in Chain", owner: editor.analysisDocument, preview: preview, defaults: editor.defaults) { [weak editor] chain in
+            guard let editor, !editor.isBusy, !chain.isEmpty, editor.waveformRevision == revision else { return }
+            editor.setChannelScope(IndexSet(channels))
+            editor.select(range)
+            editor.process(name: "Plug-in Chain") { try await PluginRenderer.render($0, inserts: chain) }
         }
     }
     @objc private func showMasterPlugins(_ sender: Any?) {
         if let timeline { PluginWindows.shared.edit(timeline.masterInsertChain, title: "Master Plug-in Chain", owner: timeline.analysisDocument, master: true, defaults: timeline.defaults, commit: timeline.setMasterInsertChain) }
-    }
-    @objc private func toggleFloat(_ sender: Any?) {
-        guard let window = NSApp.mainWindow else { return }
-        window.level = window.level == .floating ? .normal : .floating
     }
 }
 
@@ -760,7 +931,8 @@ extension ApplicationMenus {
     /// Refresh the catalogue on save, including when the menu was never opened.
     func populateMacros(_ menu: NSMenu) {
         menu.removeAllItems()
-        _ = item("Command Macros…", in: menu, action: #selector(editMacros(_:)), target: self)
+        commandItems.removeAll { $0.representedObject as? String == EditorCommand.commandMacros.rawValue }
+        command(.commandMacros, in: menu)
         let library = EditMacro.load(shortcuts.defaults)
         if !library.isEmpty { menu.addItem(.separator()) }
         for macro in library {
@@ -774,34 +946,44 @@ extension ApplicationMenus {
         macroTargets = targets
     }
 
+    func paletteMacro(_ macro: EditMacro, in window: NSWindow?, run: Bool) -> Bool {
+        let context = ApplicationMenus(shortcuts: shortcuts, keyWindow: { window })
+        let item = NSMenuItem()
+        item.representedObject = macro
+        guard context.validateMenuItem(item) else { return false }
+        if run {
+            guard EditMacro.load(shortcuts.defaults).contains(where: { $0.id == macro.id }) else { return false }
+            context.runMacro(item)
+        }
+        return true
+    }
+
     @objc private func runMacro(_ sender: NSMenuItem) {
         guard validateMenuItem(sender), let macro = sender.representedObject as? EditMacro,
               let document = keyWindow()?.windowController?.document as? NSDocument else { return }
         let workspace = AnalysisWindows.model(document)
         macro.run(in: workspace)
-        Task { [weak workspace, weak document] in
+        Task { [weak workspace] in
             guard let workspace else { return }
             await workspace.waitForOperation()
-            if workspace.operationError != nil, workspace.operationError != "Cancelled", let document,
-               let window = document.windowControllers.first?.window, window.attachedSheet == nil,
-               workspace.source.waveform != nil {
-                let alert = NSAlert()
-                alert.messageText = "Cannot run " + macro.name
-                alert.informativeText = workspace.status
-                await alert.beginSheetModal(for: window)
-            }
+            guard let error = workspace.operationError, error != "Cancelled" else { return }
+            let message = "Cannot run " + macro.name + ". " + workspace.status
+            workspace.source.waveform?.warn(message)
+            workspace.source.timeline?.warn(message)
         }
     }
 
-    @objc private func editMacros(_ sender: NSMenuItem) {
-        guard let window = keyWindow(), validateMenuItem(sender), let menu = sender.menu else { return }
+    private func editMacros(_ sender: NSMenuItem) {
+        guard let window = keyWindow(), validateMenuItem(sender), let menu = sender.menu,
+              let installed = sender.target as? ApplicationMenus else { return }
         let panel = NSPanel()
         panel.title = EditMacroView.title
         let workspace = (window.windowController?.document as? NSDocument).map { AnalysisWindows.model($0) }
-        panel.contentViewController = ShortcutSurface.hosting(EditMacroView(library: EditMacro.load(shortcuts.defaults), workspace: workspace) { [weak self] macros in
-            guard let self else { return }
-            shortcuts.defaults.set(try JSONEncoder().encode(macros), forKey: EditMacro.storage)
-            populateMacros(menu)
+        panel.contentViewController = ShortcutSurface.hosting(EditMacroView(library: EditMacro.load(shortcuts.defaults), workspace: workspace) { [weak installed] macros in
+            guard let installed else { return }
+            installed.shortcuts.defaults.set(try JSONEncoder().encode(macros), forKey: EditMacro.storage)
+            installed.populateMacros(menu)
+            installed.updateEquivalents()
         } close: { [weak panel] in
             if let panel { panel.sheetParent?.endSheet(panel) }
         })
@@ -810,7 +992,7 @@ extension ApplicationMenus {
 }
 
 extension ApplicationMenus {
-    @objc private func automation(_ item: NSMenuItem) {
+    private func automation(_ item: NSMenuItem) {
         guard validateMenuItem(item), let parent = keyWindow(), let timeline, let track = timeline.selectedTrack else { return }
         timeline.halt()
         let sheet = NSPanel()
@@ -823,13 +1005,25 @@ extension ApplicationMenus {
 }
 
 extension ApplicationMenus {
-    @objc private func timecode(_ item: NSMenuItem) {
+    private func timecode(_ item: NSMenuItem, reading: Bool) {
         guard validateMenuItem(item), let document = keyWindow()?.windowController?.document as? NSDocument else { return }
-        if item.title == "Read SMPTE Timecode" {
+        if reading {
             let source = AnalysisSource(document: document)
             if let label = try? source.clock.string(sample: source.pictureFrame, clock: source.rate) {
                 source.readTimecode(label)
             }
         } else { TimecodeWindows.show(document) }
+    }
+}
+
+private extension EditorCommand {
+    /// Open the defaults used by the tool in this document, including project overrides.
+    var specialistSettingsPane: SettingsPane? {
+        switch self {
+        case .analysisSettings: .analysis
+        case .generatorSettings: .generators
+        case .effectSettings: .effects
+        default: nil
+        }
     }
 }

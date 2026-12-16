@@ -24,23 +24,58 @@ enum ApplicationActions {
             (NSApp.mainWindow?.windowController?.document as? NSDocument) ?? NSDocumentController.shared.currentDocument
     }
 
+    /// The launch window and File → New use the same document factory.
+    /// Return the actual document so that a follow-up operation (such as
+    /// Paste into New Sound) cannot edit a previous or newly focused window.
+    static func openUntitled(
+        _ command: EditorCommand,
+        create: @MainActor (String) throws -> NSDocument = { try NSDocumentController.shared.makeUntitledDocument(ofType: $0) },
+        present: @MainActor (NSDocument) -> Void = { $0.makeWindowControllers(); $0.showWindows() },
+        report: @MainActor (Error) -> Void = { NSApp.presentError($0) }
+    ) -> NSDocument? {
+        let type: String
+        switch command {
+        case .newSound: type = "com.microsoft.waveform-audio"
+        case .newProject, .addDefaultTrack, .addMonoTrack, .addStereoTrack: type = SoundDocument.projectType
+        default: return nil
+        }
+        do {
+            let document = try create(type)
+            document.fileType = type
+            NSDocumentController.shared.addDocument(document)
+            present(document)
+            // With no document open, adding a track should honour the
+            // starting template and the project rate, just like New Project.
+            if command == .addDefaultTrack || command == .addMonoTrack || command == .addStereoTrack {
+                guard let session = (document as? TimelineDocument)?.session, session.perform(command) else { return nil }
+            }
+            return document
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
     @discardableResult static func run(_ command: EditorCommand) -> Bool {
+        run(command, from: auxiliaryMenus)
+    }
+
+    /// A palette or a toolbar can belong to a different window from the
+    /// application's current document. Keep validation and execution on
+    /// the same owner, including the auxiliary commands below.
+    @discardableResult static func run(_ command: EditorCommand, from menus: ApplicationMenus?) -> Bool {
+        let current = menus?.document ?? self.current
         let documents = NSDocumentController.shared
         switch command {
         case .newSound, .newProject:
-            do {
-                let type = command == .newSound ? "com.microsoft.waveform-audio" : "com.tbmw.audit.project"
-                let doc = try documents.makeUntitledDocument(ofType: type)
-                doc.fileType = type
-                documents.addDocument(doc)
-                doc.makeWindowControllers()
-                doc.showWindows()
-            } catch { NSApp.presentError(error) }
+            // A creation error has already been reported. Never dispatch
+            // the same command a second time to a document responder.
+            _ = openUntitled(command)
         case .openDocument: documents.openDocument(nil)
         case .saveDocument, .saveAs:
             guard let current, current.canSaveAudioDocument else { return false }
             if command == .saveDocument { current.save(nil) } else { current.saveAs(nil) }
-        case .closeDocument: NSApp.keyWindow?.performClose(nil)
+        case .closeDocument: (menus?.keyWindow() ?? NSApp.keyWindow)?.performClose(nil)
         case .closeAllDocuments: return closeReview.begin(documents)
         case .cascadeDocuments: return DocumentWindowArrangement.apply(.cascade)
         case .tileDocumentsHorizontally: return DocumentWindowArrangement.apply(.horizontal)
@@ -53,7 +88,7 @@ enum ApplicationActions {
             // A focused recording surface gets the first chance to stop or pause its own
             // take. If the timeline can handle the command, leave it to the caller's
             // timeline dispatch.
-            if quick.ownsControls(NSApp.keyWindow) { return quick.controlQuickTake(command) }
+            if quick.ownsControls(menus?.keyWindow() ?? NSApp.keyWindow) { return quick.controlQuickTake(command) }
             if WaveRecordingPanel.handle(command) { return true }
             if let editor = (current as? SoundDocument)?.session, editor.dictation.canPerform(command) {
                 editor.dictation.perform(command, in: editor)
@@ -85,7 +120,7 @@ enum ApplicationActions {
             }
             refreshListeningTarget()
             output?.window?.makeKeyAndOrderFront(nil)
-        case .customizeToolbar: NSApp.keyWindow?.toolbar?.runCustomizationPalette(nil)
+        case .customizeToolbar: (menus?.keyWindow() ?? NSApp.keyWindow)?.toolbar?.runCustomizationPalette(nil)
         case .showShortcuts:
             InterfaceShortcuts.shared.discoverOpenWindows()
             if shortcuts == nil {
@@ -99,7 +134,7 @@ enum ApplicationActions {
             shortcuts?.window?.makeKeyAndOrderFront(nil)
         case .showSettings:
             showSettings()
-        default: return auxiliaryMenus?.handle(command) ?? false
+        default: return (menus ?? auxiliaryMenus)?.handle(command) ?? false
         }
         return true
     }
@@ -114,7 +149,7 @@ enum ApplicationActions {
         // catalogue entry before showing the pane.
         if let pane, let controller = settings as? SettingsWindowController {
             let entry = key.flatMap { key in SettingEntry.catalogue(in: controller.navigation.defaults).first { $0.key == key } }
-            controller.navigation.show(pane, setting: entry)
+            controller.navigation.open(pane, setting: entry)
         }
         settings?.window?.makeKeyAndOrderFront(nil)
     }

@@ -14,7 +14,8 @@ struct EditorTimeRuler: View {
                       range: range, rate: rate, rulers: rulers, reference: reference, display: display, ink: .primary)
         }
         .frame(height: rulers.rows * (compact ? min(32, display.textSize.rulerHeight) : display.textSize.rulerHeight))
-        .accessibilityElement()
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("Timeline ruler")
         .accessibilityValue(rangeDescription)
         .helpTag("Shows the time or sample frames in the visible project range.")

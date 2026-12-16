@@ -125,6 +125,28 @@ import Testing
         #expect(!window.isVisible)
     }
 
+    @Test func stoppingAnEditorLeavesOnlyTheManuallyLatchedSourceOverload() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defaults.set(true, forKey: "meterResetWhenStopped")
+        defaults.set(MeterProfile.ClipReset.manual.rawValue, forKey: "meterClipReset")
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let clip = try AudioClip(samples: [[1.2, 0, 0], [0, 0, 0]], sampleRate: 8_000)
+        let session = EditorSession(clip: clip, displayName: "audit-demo.wav", speech: silentSpeech(in: defaults),
+                                    defaults: defaults, audio: SilentPlayback())
+        defer { session.close() }
+        session.meter.update(session, at: 0)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while session.meter.held.count < 2 && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(session.meter.held[1]?.peak == 0)
+        session.halt(state: "Stopped")
+        #expect(session.meter.held[1] == nil)
+        #expect(session.meter.held[0]?.peak == nil && session.meter.held[0]?.clipped == true)
+        try #require(session.canPerform(.resetMeterPeaks))
+        session.perform(.resetMeterPeaks)
+        #expect(session.meter.held.isEmpty && !session.canPerform(.resetMeterPeaks))
+    }
+
     @Test func trackAndMasterButtonsResetOnlyTheirDisplayedSignal() async throws {
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))
@@ -299,4 +321,50 @@ import Testing
     let last = min(bitmap.pixelsHigh - 1, Int((midpoint + 1.5) * scale))
     guard first <= last else { return false }
     return (first...last).contains { row in Set(columns.compactMap { bitmap.colorAt(x: $0, y: row) }).count > 2 }
+}
+
+/// Wait for actual audio peaks before inspecting a hosted timeline or capturing Help.
+@MainActor func waitForTimelineWaveform(in window: NSWindow, track: TimelineTrack, visible: Range<Int>) async throws {
+    let content = try #require(window.contentView)
+    let region = try #require(track.regions.first)
+    func lane(in view: NSView) -> LaneResponder? {
+        if let input = view as? LaneResponder, input.track.id == track.id { return input }
+        return view.subviews.lazy.compactMap { lane(in: $0) }.first
+    }
+    var passes = 0
+    var lastBounds = NSRect.zero
+    func hasWaveform() -> Bool {
+        content.layoutSubtreeIfNeeded()
+        passes += 1
+        guard !visible.isEmpty, let input = lane(in: content), input.bounds.width > 10 else { return false }
+        let rect = content.convert(input.bounds, from: input)
+        lastBounds = rect
+        // Cache only the lane. Discard each bitmap and its temporary
+        // colours before another pass, including when a probe fails.
+        return autoreleasepool {
+            guard let bitmap = content.bitmapImageRepForCachingDisplay(in: rect) else { return false }
+            content.cacheDisplay(in: rect, to: bitmap)
+            let first = (region.start + region.source.count / 5 - visible.lowerBound) * bitmap.pixelsWide / visible.count
+            let last = (region.start + region.source.count * 2 / 5 - visible.lowerBound) * bitmap.pixelsWide / visible.count
+            let columns = (first..<last).clamped(to: 0..<bitmap.pixelsWide)
+            return timelineWaveformIsDrawn(bitmap, in: input, channels: 2, columns: columns)
+        }
+    }
+
+    // Offscreen windows get no initial display pass. The first bitmap
+    // starts SwiftUI's asynchronous peak request and can itself be slow
+    // on a busy host. Give the result a chance to appear after that pass.
+    try Task.checkCancellation()
+    if hasWaveform() { return }
+    let deadline = ContinuousClock.now + .seconds(5)
+    repeat {
+        // Task.yield can reschedule ahead of AppKit. Let the main run
+        // loop install completed drawings before inspecting their pixels.
+        await withCheckedContinuation { continuation in
+            RunLoop.main.perform { continuation.resume() }
+        }
+        try Task.checkCancellation()
+        if hasWaveform() { return }
+    } while ContinuousClock.now < deadline
+    Issue.record("No waveform for \(track.name) at \(lastBounds) after \(passes) display passes.")
 }

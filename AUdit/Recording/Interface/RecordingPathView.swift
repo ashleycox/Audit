@@ -37,24 +37,32 @@ struct RecordingPathSummary: Sendable {
         var name: String
         var route: RecordingRoute?
         var monitor = false
+        var numberedName: String?
+        var displayName: String { numberedName ?? name }
     }
 
     var headline = ""
     var lines: [String] = []
     var problem: String?
     var warning: String?
+    var omitted: [String] = []
     var duration: Double?
     var awaitingInventory = false
 
     static func inspect(_ targets: [Target], rate: Double, project: Bool, standalone: Bool,
-                        defaults: UserDefaults, inventory: RecordingPathInventory) -> Self {
+                        defaults: UserDefaults, inventory: RecordingPathInventory,
+                        plan: ProjectRecordingPlan? = nil) -> Self {
         var summary = Self()
+        var warnings = [String]()
+        var problems = [String]()
+        var recordingNames = [String]()
         var devices = Set<CaptureSource>()
         var inputChannels = 0
         var rates = [Double]()
         var overview: [String] = []
         var monitoring = false
-        let maySkip = project && defaults.bool(forKey: "recordAvailableInputs")
+        let maySkip = plan?.skipsTracks == true
+        var needsPermission = false
         for target in targets {
             do {
                 guard let requested = target.route else { throw TimelineFailure.invalid("Choose an input.") }
@@ -62,9 +70,7 @@ struct RecordingPathSummary: Sendable {
                 guard let device = inventory.inputs.first(where: { route.isAvailable(in: $0) }) else {
                     throw TimelineFailure.invalid("Reconnect the input or choose available channels.")
                 }
-                if case .device = route.source, inventory.denied {
-                    summary.problem = "Allow microphone access for AUdit in System Settings."
-                }
+                if case .device = route.source, inventory.denied { needsPermission = true }
                 if devices.insert(route.source).inserted {
                     inputChannels += device.channels
                     if let rate = device.rate { rates.append(rate) }
@@ -73,7 +79,8 @@ struct RecordingPathSummary: Sendable {
                 let channels = route.channels == 1 ? "\(start)" : "\(start)–\(start + route.channels - 1)"
                 let label = "\(device.name) · Ch \(channels)"
                 overview.append(label)
-                var line = "\(target.name) ← \(label)"
+                recordingNames.append(target.name)
+                var line = "\(target.displayName) ← \(label)"
                 if let rate = device.rate { line += " · \(rate.formatted()) Hz" }
                 if let buffer = device.buffer { line += " · \(buffer) frames" }
                 if let latency = device.latency { line += " · Input latency \(latency) frames" }
@@ -86,43 +93,52 @@ struct RecordingPathSummary: Sendable {
                 if target.monitor { monitoring = true; line += "\nSoftware monitoring on" }
                 summary.lines.append(line)
             } catch {
-                let reason = target.name + " · " + error.localizedDescription
-                if maySkip && target.route != nil { summary.warning = "Skipped · " + reason }
-                else { summary.problem = reason }
-                summary.lines.append(reason)
+                let reason = target.displayName + " · " + error.localizedDescription
+                if maySkip && target.route != nil {
+                    summary.omitted.append(target.displayName)
+                    summary.lines.append("Will skip " + reason)
+                } else {
+                    problems.append(reason)
+                    summary.lines.append(reason)
+                }
             }
         }
-        if overview.isEmpty { summary.problem = summary.problem ?? "No available input." }
+        if overview.isEmpty && problems.isEmpty { problems.append("No available input.") }
+        if needsPermission { problems.append("Allow microphone access for AUdit in System Settings.") }
         if monitoring {
             do {
                 let output = try OutputRouting.liveRoute(defaults: defaults, devices: inventory.outputs, system: inventory.system)
                 let name = inventory.outputs.first { $0.device == output.device }?.name ?? "Monitoring output"
                 summary.lines.append("Monitor → \(name) · \(output.channels)")
             } catch {
-                if defaults.bool(forKey: "recordWithoutMonitor") { summary.warning = "Software monitoring will be off." }
-                else { summary.problem = error.localizedDescription }
+                if defaults.bool(forKey: "recordWithoutMonitor") { warnings.append("Software monitoring will be off.") }
+                else { problems.append(error.localizedDescription) }
                 summary.lines.append(error.localizedDescription)
             }
         } else { summary.lines.append("Software monitoring off") }
         let policy = TakeFilePolicy(defaults)
         let estimatedRate = rates.first ?? rate
         if Set(rates).count > 1 {
-            summary.warning = "The interfaces have different clocks. Starting may change their shared rate."
+            warnings.append("The interfaces have different clocks. Starting may change their shared rate.")
         }
         if let bytes = inventory.bytes {
             let reserve = Int64(min(1_000_000, max(0, defaults.integer(forKey: "minimumRecordingSpaceMB")))) * 1_000_000
             summary.duration = RecordingReadings.remaining(bytes: bytes, reserve: reserve, channels: inputChannels, rate: estimatedRate)
-            if bytes <= reserve { summary.problem = "The recording disk is at the free space reserve." }
+            if bytes <= reserve { problems.append("The recording disk is at the free space reserve.") }
             let reserved = RecordingReadings.remaining(bytes: reserve, reserve: 0, channels: inputChannels, rate: estimatedRate) ?? 0
             summary.lines.append("\(bytes.formatted(.byteCount(style: .file))) free · Reserve \(Self.time(reserved)) at \(estimatedRate.formatted()) Hz, \(inputChannels) channels")
         } else { summary.lines.append("Free space unavailable") }
-        let name = policy.name(tracks: targets.map(\.name), now: inventory.date, counter: 1, id: inventory.exampleID)
+        // Match the capture manifest. An omitted track must not lend
+        // its name to the folder example or count toward the time left.
+        let name = policy.name(tracks: recordingNames, now: inventory.date, counter: 1, id: inventory.exampleID)
         summary.lines.append("\(rate.formatted()) Hz destination · 32-bit float CAF · \(policy.rule.rawValue)")
         summary.lines.append(inventory.destination.path(percentEncoded: false) + "\nExample · " + name + "/Take.caf")
         let first = overview.first ?? "No input"
         summary.headline = overview.count > 1 ? "\(overview.count) armed · " + first : first
         summary.headline += " · \(estimatedRate.formatted()) Hz"
         if let duration = summary.duration { summary.headline += " · \(Self.time(duration)) left" }
+        summary.problem = problems.isEmpty ? nil : problems.joined(separator: " ")
+        summary.warning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         return summary
     }
 
@@ -137,35 +153,59 @@ struct RecordingPathView: View {
     let defaults: UserDefaults
     var standalone = false
     var session: TimelineSession?
+    var plan: ProjectRecordingPlan?
     var active: RecordingReadings?
     var preview: RecordingPathInventory?
     var check: RecordingLevelCheck?
     var canCheckInput = true
     var checkSetup: (() -> Void)?
     @State private var expanded = false
+    @FocusState private var pathFocused: Bool
+    @AccessibilityFocusState private var pathReading: Bool
+    @State private var returnToPath = false
     @State private var inventory: RecordingPathInventory?
     @State private var issue: String?
     @State private var refresh = UUID()
     @State private var localCheck = RecordingLevelCheck()
 
     private var summary: RecordingPathSummary {
-        guard let inventory = preview ?? inventory else {
+        guard var inventory = preview ?? inventory else {
             return RecordingPathSummary(headline: "Checking recording path…", problem: issue, awaitingInventory: true)
         }
-        return .inspect(targets, rate: rate, project: session != nil, standalone: standalone, defaults: defaults, inventory: inventory)
+        // The document listener may have newer inputs than this path's
+        // disk and output inventory. The setup list and F9 use that scan too.
+        if preview == nil, let discovered = session?.discoveredInputs { inventory.inputs = discovered }
+        return .inspect(targets, rate: rate, project: session != nil, standalone: standalone,
+                        defaults: defaults, inventory: inventory, plan: plan)
     }
 
     var body: some View {
         let path = active == nil ? summary : RecordingPathSummary()
         let title = headline(path)
-        let symbol = active == nil && path.problem != nil ? "exclamationmark.triangle" : "waveform.path"
+        let warning = path.problem != nil || path.warning != nil || plan?.skipsTracks == true || plan?.problem != nil
+        let symbol = warning ? "exclamationmark.triangle" : "waveform.path"
         Button {
             expanded = true
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                Text(title).lineLimit(check == nil ? 1 : nil).truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let plan {
+                    // Never truncate a list into what looks like a complete
+                    // set of tracks. Keep the full reading on the button.
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).fixedSize()
+                        if let issue = active?.interruption ?? path.problem, plan.problem == nil {
+                            Text(issue).fixedSize()
+                            Text("Check recording path").lineLimit(1)
+                        } else {
+                            Text(plan.summary).fixedSize()
+                            Text(plan.counts).lineLimit(1)
+                        }
+                    }
+                } else {
+                    Text(title).lineLimit(check == nil ? 1 : nil).truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Image(systemName: "chevron.down").font(.caption)
             }
         }
@@ -174,17 +214,19 @@ struct RecordingPathView: View {
         .accessibilityLabel("Recording path")
         .accessibilityValue(title)
         .accessibilityIdentifier("recordPath.open")
+        .focused($pathFocused)
+        .accessibilityFocused($pathReading)
         .helpTag("Check input channels, timing, monitoring, destination and free space.")
         .popover(isPresented: $expanded) {
-            RecordingPathDetails(path: path, session: check == nil ? session : nil, active: active,
+            RecordingPathDetails(path: path, session: check == nil ? session : nil, plan: plan, active: active,
                                  hasInput: canCheckInput && targets.first?.route != nil,
                                  meters: localCheck.running ? localCheck.meters : nil, issue: localCheck.error,
                                  checkInput: {
-                                     if let checkSetup { expanded = false; checkSetup() }
+                                     if let checkSetup { closePath(); checkSetup() }
                                      else if !localCheck.running { startCheck() }
                                      else { stop() }
                                  },
-                                 refresh: { refresh = UUID() }, done: { expanded = false })
+                                 refresh: { refresh = UUID() }, done: closePath)
         }
         .task(id: refresh) {
             // A system output switch or a reconnected interface can change
@@ -192,8 +234,10 @@ struct RecordingPathView: View {
             guard preview == nil, active == nil else { return }
             while !Task.isCancelled {
                 do {
+                    let revision = session?.inputRevision
                     let result = try await RecordingPathInventory.load(bookmark: defaults.data(forKey: "takesFolder"))
                     guard !Task.isCancelled else { return }
+                    if let revision { session?.acceptPathInputs(result.inputs, since: revision) }
                     inventory = result
                     issue = nil
                 } catch is CancellationError { return } catch {
@@ -206,14 +250,39 @@ struct RecordingPathView: View {
         }
         .onChange(of: active == nil) { stop(); refresh = UUID() }
         .onChange(of: targets) { stop(); refresh = UUID() }
-        .onChange(of: expanded) { if expanded { refresh = UUID() } else { stop() } }
+        .onChange(of: expanded) {
+            if expanded { refresh = UUID() }
+            else {
+                stop()
+                // Done and Escape restore the opener. A click outside
+                // the popover may deliberately choose another editor.
+                if returnToPath {
+                    returnToPath = false
+                    pathFocused = true
+                    pathReading = true
+                }
+            }
+        }
         .onDisappear { stop() }
+    }
+
+    private func closePath() {
+        returnToPath = true
+        expanded = false
     }
 
     /// Once a track is armed, the editor needs warnings and running time.
     /// Keep the full device, channel and timing report a single click away.
     func headline(_ path: RecordingPathSummary) -> String {
-        if let problem = active?.interruption ?? path.problem ?? path.warning { return problem }
+        if let problem = active?.interruption { return problem }
+        if let plan, !plan.isEmpty {
+            if let problem = plan.problem { return problem }
+            if let problem = path.problem { return problem + " " + plan.summary }
+            if let warning = path.warning { return plan.summary + " " + warning }
+            let remaining = active?.remaining ?? path.duration
+            return plan.summary + (remaining.map { " \(RecordingPathSummary.time($0)) left" } ?? "")
+        }
+        if let problem = path.problem ?? path.warning { return problem }
         guard session != nil else {
             // A take becomes active before the first hardware reading.
             // Keep the button legible and named during that handoff.
@@ -242,6 +311,7 @@ struct RecordingPathView: View {
 struct RecordingPathDetails: View {
     let path: RecordingPathSummary
     var session: TimelineSession?
+    var plan: ProjectRecordingPlan?
     var active: RecordingReadings?
     let hasInput: Bool
     let meters: RecordingMeters?
@@ -255,6 +325,7 @@ struct RecordingPathDetails: View {
             Text("Recording path").font(.headline)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let plan, !plan.isEmpty { Text(plan.summary).fontWeight(.medium) }
                     if let active {
                         RecordingHealthView(readings: active)
                         ForEach(Array(active.lines.enumerated()), id: \.offset) { _, text in Text(text) }

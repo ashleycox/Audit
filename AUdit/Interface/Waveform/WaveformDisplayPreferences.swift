@@ -35,7 +35,9 @@ enum FollowPlayhead: String, CaseIterable {
 }
 
 struct MeterHold {
-    private(set) var peak: Float = 0
+    // Zero is a measured block of silence. A cleared peak is absent
+    // even if the overload indicator still needs a manual reset.
+    private(set) var peak: Float?
     private var peakTime: TimeInterval = 0
     private(set) var clipped = false
     private var clipTime: TimeInterval = 0
@@ -52,15 +54,26 @@ struct MeterHold {
         }
     }
 
-    mutating func stop(_ profile: MeterProfile) {
-        if profile.resetWhenStopped { peak = 0; peakTime = 0 }
-        if profile.clipReset == .stop || (profile.resetWhenStopped && profile.clipReset == .hold) { clipped = false }
+    /// Source, track and master meters all use the same two reset
+    /// policies. Keep a channel's reset button available while either
+    /// the measured peak or a manually latched overload remains.
+    static func stop<Key>(_ holds: inout [Key: MeterHold], profile: MeterProfile) {
+        guard profile.resetWhenStopped || profile.clipReset == .stop else { return }
+        holds = holds.compactMapValues { previous in
+            var hold = previous
+            if profile.resetWhenStopped {
+                hold.peak = nil
+                hold.peakTime = 0
+            }
+            if profile.clipReset != .manual { hold.clipped = false }
+            return hold.peak != nil || hold.clipped ? hold : nil
+        }
     }
 
     // Refresh a held peak when a higher measurement arrives or the hold expires. The display
     // converts linear amplitude to dBFS separately.
     mutating func update(_ value: Float, at time: TimeInterval, seconds: Int) {
-        if value >= peak || (seconds > 0 && time - peakTime >= Double(seconds)) {
+        if value >= (peak ?? 0) || (seconds > 0 && time - peakTime >= Double(seconds)) {
             peak = value
             peakTime = time
         }

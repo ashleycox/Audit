@@ -17,13 +17,26 @@ struct TrackFocusRequest: Equatable {
 final class TimelineSession {
     private(set) var project = TimelineProject() {
         didSet {
+            cachedDuration = nil
             cachedCueIndex = nil
             cachedBrowserEntries = nil
+            cachedTrackNames = nil
             playbackPeakHold.removeMissingTracks(in: Set(project.tracks.map(\.id)))
         }
     }
     @ObservationIgnored private var cachedCueIndex: (frames: [Int], names: [Int: [String]])?
     @ObservationIgnored private var cachedBrowserEntries: (rows: [TimelineBrowserEntry], byID: [TimelineBrowserEntry.ID: TimelineBrowserEntry])?
+
+    // A meter refresh can touch every header and mixer strip. Build the
+    // name index once for this project snapshot and share it between them.
+    @ObservationIgnored private var cachedTrackNames: TrackNames?
+    var trackNames: TrackNames {
+        let tracks = project.tracks
+        if let cachedTrackNames { return cachedTrackNames }
+        let names = TrackNames(tracks: tracks)
+        cachedTrackNames = names
+        return names
+    }
 
     var browserEntries: [TimelineBrowserEntry] { browserIndex.rows }
     func browserEntry(_ id: TimelineBrowserEntry.ID) -> TimelineBrowserEntry? { browserIndex.byID[id] }
@@ -90,10 +103,27 @@ final class TimelineSession {
         didSet { if oldValue != status, !rulerScrubTracking { speech.report(.transport, state: speechState, text: status) } }
     }
     var speechState: SpeechTransport { recording ? .recording : SpeechTransport(label: status) }
-    var errorMessage: String?
+    let notices = EditorNotices()
+    var errorMessage: String? {
+        get { notices.latest }
+        set {
+            if let newValue { warn(newValue) }
+            else { notices.dismiss() }
+        }
+    }
+
+    func warn(_ message: String, playback: Bool = false) {
+        if notices.add(message, playback: playback) { speech.warning(message, in: analysisDocument) }
+    }
     var captureStarting = false
+    // A first recording has a route and live meters before there is
+    // anything to save, select or undo in the project.
+    var firstRecordingTrack: TimelineTrack?
     var cueSchedule: RecordingLeadIn.Schedule?
-    @ObservationIgnored var recordAfterCheck = false
+    // Preserve exactly which inputs were reviewed at the Record command
+    // while a level check shuts down and while the count-in prepares.
+    @ObservationIgnored var recordAfterCheck: ProjectRecordingPlan?
+    var activeRecordingPlan: ProjectRecordingPlan?
     @ObservationIgnored let prepareLead: RecordingLeadIn.Preparation
     var recording = false
     var recordingSeconds = 0.0
@@ -113,7 +143,25 @@ final class TimelineSession {
     var trackLevels: [UUID: Float] = [:]
     var playbackPeakHold = TimelinePlaybackPeakHold()
     @ObservationIgnored var liveEditors: [UUID: NSWindowController] = [:]
-    var availableInputs: [InputChoice] = []
+    // nil means discovery has not finished yet. An empty result, including
+    // one after a failed scan, cannot confirm any assigned input route.
+    private(set) var discoveredInputs: [InputChoice]?
+    @ObservationIgnored var inputRefreshToken: UUID?
+    @ObservationIgnored private(set) var inputRevision: UInt64 = 0
+    var availableInputs: [InputChoice] {
+        get { discoveredInputs ?? [] }
+        set {
+            inputRevision &+= 1
+            if discoveredInputs != newValue { discoveredInputs = newValue }
+        }
+    }
+
+    /// The recording path also polls for app audio and channel changes.
+    /// Never replace a newer scan, including the one read at capture start.
+    func acceptPathInputs(_ inputs: [InputChoice], since revision: UInt64) {
+        guard inputRevision == revision, inputRefreshToken == nil, recordingInventory == nil else { return }
+        availableInputs = EquipmentRole.inputChoices(defaults) + inputs
+    }
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored weak var undoHistory: DocumentUndoHistory?
     @ObservationIgnored weak var analysisDocument: NSDocument?
@@ -150,17 +198,26 @@ final class TimelineSession {
     @ObservationIgnored var meterRead: Task<Void, Never>?
     @ObservationIgnored var recordTask: Task<Void, Never>?
     @ObservationIgnored var captureTransition: Task<Bool, Never>?
+    // An isolated recording session can supply its own device inventory,
+    // source and take writer without consulting the Mac's inputs.
+    @ObservationIgnored let recordingInventory: RecordingPathInventory?
+    @ObservationIgnored let startCapture: ProjectCaptureRequest.Start
     @ObservationIgnored let finishCapture: @Sendable (isolated RecordingSession) async throws -> CaptureResult
     @ObservationIgnored var anchor = 0
     @ObservationIgnored var recordOrigin = 0
     @ObservationIgnored var recordingToLanes = false
     @ObservationIgnored var alignmentMeasured = false
+    /// Only an arrangement still owned by an audio file needs a save reminder.
+    /// This belongs to the open document, never the project or its undo stack.
+    var showsMixSaveNotice = false
     @ObservationIgnored var revisionDidChange: (() -> Void)?
     var revision = UUID() { didSet { revisionDidChange?() } }
     @ObservationIgnored var recoveryFolders: Set<URL> = []
     init(speech: EditorSpeech? = nil, defaults: UserDefaults = .standard, transport: (any TimelinePlayback)? = nil,
          preferences: ProjectPreferences? = nil,
          prepareLead: @escaping RecordingLeadIn.Preparation = RecordingLeadIn.preparation,
+         recordingInventory: RecordingPathInventory? = nil,
+         startCapture: @escaping ProjectCaptureRequest.Start = ProjectCaptureRequest.start,
          finishCapture: @escaping @Sendable (isolated RecordingSession) async throws -> CaptureResult = { try await $0.finish() }) {
         self.preferences = preferences
         let defaults = preferences?.defaults ?? defaults
@@ -168,6 +225,8 @@ final class TimelineSession {
         self.transport = transport ?? AudioTransport(defaults: defaults)
         self.speech = speech ?? EditorSpeech(defaults: defaults)
         self.prepareLead = prepareLead
+        self.recordingInventory = recordingInventory
+        self.startCapture = startCapture
         self.finishCapture = finishCapture
         preferences?.changed = { [weak self] data in
             guard let self, project.preferences != data else { return }
@@ -194,7 +253,7 @@ final class TimelineSession {
         case .time: return nil
         case .channel: return passageChannel.title
         case .track:
-            let names = project.tracks.filter { selectedTracks.contains($0.id) }.map(\.name)
+            let names = project.tracks.filter { selectedTracks.contains($0.id) }.map { trackNames[$0] }
             return names.isEmpty ? nil : names.joined(separator: ", ")
         case .cue:
             let index = cueIndex
@@ -207,9 +266,25 @@ final class TimelineSession {
     var selectedTrack: TimelineTrack? { project.tracks.first { selectedTracks.contains($0.id) } }
     var selectedInsertChain: [PluginInsert] { selectedTrack?.inserts ?? [] }
     var masterInsertChain: [PluginInsert] { project.masterInserts }
-    var duration: Int { project.duration }
+    // Playhead ticks, meter refreshes and command validation all read
+    // duration. Scan the clips once per project instead of once per read.
+    // Reading project on a hit keeps the observation dependency intact.
+    @ObservationIgnored private var cachedDuration: Int?
+    var duration: Int {
+        let snapshot = project
+        if let cachedDuration { return cachedDuration }
+        let end = snapshot.duration
+        cachedDuration = end
+        return end
+    }
+
     var rate: Double { project.sampleRate }
-    var editingAvailable: Bool { !busy && !recording && !checkingInputs && project.missingMedia.isEmpty && documentAllowsEdits() }
+    var editingAvailable: Bool {
+        // Buttons, context menus and assigned keys must honour the same
+        // capture transition, including the interval before the first sample.
+        !busy && !captureStarting && !finishingRecording && !recording && !checkingInputs
+            && project.missingMedia.isEmpty && documentAllowsEdits()
+    }
 
     func editSelectedTrackEffects() {
         guard selectedTracks.count == 1, let track = selectedTrack else { return }
@@ -219,7 +294,7 @@ final class TimelineSession {
     func editTrackEffects(_ id: UUID) {
         guard editingAvailable, let track = project.tracks.first(where: { $0.id == id }), !track.locked else { return }
         let format = project.format(of: track), original = track.inserts
-        PluginWindows.shared.edit(original, title: track.name + " Effects", owner: analysisDocument, channelInserts: format == .stereo, defaults: defaults, onClose: finishTrackPresentation) { [weak self] chain in
+        PluginWindows.shared.edit(original, title: trackNames[track] + " Effects", owner: analysisDocument, channelInserts: format == .stereo, defaults: defaults, onClose: finishTrackPresentation) { [weak self] chain in
             guard let self, chain != original else { return }
             guard self.editingAvailable, let current = self.project.tracks.first(where: { $0.id == id }),
                   !current.locked, self.project.format(of: current) == format, current.inserts == original else {
@@ -290,8 +365,8 @@ final class TimelineSession {
             ? Set(snapshot.tracks.map(\.id)) : Set(snapshot.tracks.prefix(1).map(\.id))
         requestTrackFocus(selectedTrack?.id)
         position = 0
-        selection = 0..<snapshot.duration
-        visibleRange = FollowPlayhead.openingRange(duration: snapshot.duration, rate: snapshot.sampleRate, defaults: defaults)
+        selection = 0..<duration
+        visibleRange = FollowPlayhead.openingRange(duration: duration, rate: snapshot.sampleRate, defaults: defaults)
         status = "Stopped"
     }
 
@@ -324,22 +399,26 @@ final class TimelineSession {
                 self.onRelink?()
                 completion?()
             } catch is CancellationError {} catch {
-                if completion != nil { self?.relinkIssue = error.localizedDescription }
-                else { self?.errorMessage = error.localizedDescription }
+                let issue = OperationIssue(error, context: .relink)
+                guard !issue.cancelled else { return }
+                if completion != nil { self?.relinkIssue = issue.explanation }
+                else { self?.errorMessage = issue.explanation }
             }
         }
     }
 
-    func showProjectSettings() {
+    func showProjectSettings(_ pane: SettingsPane? = nil, setting: SettingEntry? = nil) {
         guard let preferences else { return }
         let controller = projectSettings ?? SettingsWindowController(defaults: defaults, project: preferences)
         projectSettings = controller
+        if let pane { controller.navigation.open(pane, setting: setting) }
         controller.attach(self)
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
     func close() {
+        inputRefreshToken = nil
         panels.close()
         panels.mixer?.close()
         panels.mixer = nil
@@ -477,7 +556,7 @@ final class TimelineSession {
                 }
             }
         }
-        let end = next.duration
+        let end = duration
         position = min(position, end)
         selection = selection.clamped(to: 0..<end)
         visibleRange = visibleRange.upperBound == previousEnd ? min(visibleRange.lowerBound, end)..<end : visibleRange.clamped(to: 0..<end)
@@ -543,9 +622,18 @@ final class TimelineSession {
         keyboardFocusRequest = track.map { TrackFocusRequest(track: $0) }
     }
 
-    func setTrackCommandTarget(_ track: UUID?) {
-        keyboardFocusTrack = track
+    /// A request belongs to the session, not to an individual view. A lazy
+    /// stack can replace the responder after scrolling, closing a folder or
+    /// resizing the window. A replacement must not replay an earlier jump.
+    func consumeTrackFocus(_ request: TrackFocusRequest) -> Bool {
+        guard keyboardFocusRequest == request else { return false }
         keyboardFocusRequest = nil
+        return true
+    }
+
+    func setTrackCommandTarget(_ track: UUID?) {
+        if keyboardFocusTrack != track { keyboardFocusTrack = track }
+        if keyboardFocusRequest != nil { keyboardFocusRequest = nil }
     }
 
     func removeSelectedTracks() { removeTracks(selectedTracks) }
@@ -556,8 +644,18 @@ final class TimelineSession {
             errorMessage = "Unlock the selected tracks before removing them."
             return
         }
+        // Prefer the next visible neighbour, then the previous one. Focus
+        // may be on a different lane from the edit selection. Removing it
+        // must not select the replacement just to give it keyboard focus.
+        let order = visibleTrackIDs
+        let neighbour = keyboardFocusTrack.flatMap { id -> UUID? in
+            guard ids.contains(id), let index = order.firstIndex(of: id) else { return nil }
+            return order[index...].first { !ids.contains($0) }
+                ?? order[..<index].last { !ids.contains($0) }
+        }
         var next = project
         next.tracks.removeAll { ids.contains($0.id) }
+        guard next.tracks.count < project.tracks.count else { return }
         for index in next.tracks.indices {
             // If the comp goes away, keep its recordings as ordinary muted
             // tracks. Undo restores the complete set of relationships.
@@ -565,10 +663,12 @@ final class TimelineSession {
             if let id = next.tracks[index].automation?.output, ids.contains(id) { next.tracks[index].automation?.output = nil }
             for id in ids { next.tracks[index].automation?.sends.removeValue(forKey: id) }
         }
-        commit(next, action: "Remove Tracks")
+        guard commit(next, action: "Remove Tracks") else { return }
+        if let neighbour { requestTrackFocus(neighbour, preservingSelectionAnchor: true) }
     }
 
-    func importFiles(_ urls: [URL], at frame: Int? = nil, into trackID: UUID? = nil) {
+    func importFiles(_ urls: [URL], at frame: Int? = nil, into trackID: UUID? = nil,
+                     retryFromSound: (() -> Bool)? = nil) {
         guard editingAvailable, !urls.isEmpty,
               trackID == nil || project.tracks.contains(where: { $0.id == trackID && !$0.locked }) else { return }
         busy = true
@@ -579,8 +679,13 @@ final class TimelineSession {
             self?.operation?.cancel()
         }
         operation = WorkingFolders.task(in: defaults) { [weak self] in
-            defer { self?.busy = false }
+            defer {
+                self?.busy = false
+                self?.operation = nil
+                if retryFromSound != nil { self?.finishTrackPresentation?() }
+            }
             do {
+                try Task.checkCancellation()
                 let media = try await TimelinePCM.importMedia(urls, rate: targetRate) { index, file in
                     row.update("Reading " + file.lastPathComponent, completed: index)
                 }
@@ -619,11 +724,12 @@ final class TimelineSession {
                 row.finish(.completed, "Added audio to the project.")
             } catch {
                 row.failed(error, recovery: "No clips were added. Check that all the source files are available.") { [weak self] in
+                    if let retryFromSound { return retryFromSound() }
                     guard let self, editingAvailable, revision == version else { return false }
                     importFiles(urls, at: start, into: trackID)
                     return busy
                 }
-                if !(error is CancellationError) { self?.errorMessage = error.localizedDescription }
+                if row.state == .failed { self?.errorMessage = row.message + " " + row.recovery }
             }
         }
     }

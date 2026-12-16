@@ -10,7 +10,7 @@ struct LayeredSoundRecovery: Codable, Sendable {
     static func read(from directory: URL) throws -> Self? {
         let url = directory.appending(path: filename)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let value = try PropertyListDecoder().decode(Self.self, from: Data(contentsOf: url))
+        let value = try PropertyListDecoder().decode(Self.self, from: LocalAudioPackage.readManifest(at: url))
         guard SoundDocument.encoding(for: value.documentType, source: nil) != nil else { throw CocoaError(.fileReadCorruptFile) }
         try value.encoder?.validate()
         return value
@@ -18,6 +18,38 @@ struct LayeredSoundRecovery: Codable, Sendable {
 }
 
 final class AudioDocumentController: ConcurrentDocumentController {
+    weak var launch: DocumentLaunch?
+    private var opening = 0
+    var hasOpenOrOpeningDocuments: Bool { opening > 0 || !documents.isEmpty }
+
+    /// AppKit may still be reading an explicitly opened file or a restored
+    /// autosave on another queue. Neither appears in documents until the
+    /// read succeeds. Keep the counters and completions on the main actor.
+    override func openDocument(withContentsOf url: URL, display: Bool,
+                               completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
+        opening += 1
+        super.openDocument(withContentsOf: url, display: display) { [self] document, existing, error in
+            opening -= 1
+            completionHandler(document, existing, error)
+        }
+    }
+
+    override func reopenDocument(for url: URL?, withContentsOf contentsURL: URL, display: Bool,
+                                 completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
+        opening += 1
+        super.reopenDocument(for: url, withContentsOf: contentsURL, display: display) { [self] document, existing, error in
+            opening -= 1
+            completionHandler(document, existing, error)
+        }
+    }
+
+    /// All successful opens, including Finder, Open Recent and File → New,
+    /// reach this point. Cancelling an Open panel leaves the chooser intact.
+    override func addDocument(_ document: NSDocument) {
+        super.addDocument(document)
+        launch?.dismissChooser()
+    }
+
     override nonisolated func makeDocument(for url: URL?, withContentsOf contentsURL: URL, ofType typeName: String) throws -> NSDocument {
         if typeName == SoundDocument.projectType, url?.standardizedFileURL != contentsURL.standardizedFileURL {
             let saved = try LayeredSoundRecovery.read(from: contentsURL)

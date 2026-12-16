@@ -57,6 +57,7 @@ enum WaveRecordingPanel {
             if let target { editor.record(take, into: target, channels: channels, didRecord: attach) }
             else { editor.insertRecording(take, at: anchor, didRecord: attach) }
         }
+        model.reportWarning = { [weak editor] in editor?.warn($0) }
         model.waitForEdit = { [weak panel, weak parent, weak editor] in
             await editor?.awaitRecordingEdit()
             guard placed else { return false }

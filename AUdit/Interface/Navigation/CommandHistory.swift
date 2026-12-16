@@ -25,24 +25,33 @@ import Foundation
         additions = Self.pins(project?.explicitValues[Self.projectKey] as? String)
         let enabled = WorkPrivacy.enabled(WorkPrivacy.commands, in: project?.defaults ?? application)
         searches = enabled ? Array((application.stringArray(forKey: Self.queriesKey) ?? []).prefix(10)) : []
-        recent = enabled ? Array((application.stringArray(forKey: Self.commandsKey) ?? []).prefix(10)) : []
+        var seen = Set<String>()
+        recent = enabled ? (application.stringArray(forKey: Self.commandsKey) ?? []).prefix(10)
+            .map(Self.canonicalID).filter { seen.insert($0).inserted } : []
+    }
+
+    // A command may have two historic bindings for one menu action.
+    // Keep the stored shortcut IDs intact, combining only palette entries.
+    private static func canonicalID(_ id: String) -> String {
+        EditorCommand(rawValue: id)?.menuCommand.rawValue ?? id
     }
 
     private static func pins(_ encoded: String?) -> Set<String> {
-        Set((encoded ?? "").split(separator: ",").map(String.init))
+        Set((encoded ?? "").split(separator: ",").map { canonicalID(String($0)) })
     }
 
     func toggle(_ command: EditorCommand, inProject: Bool) {
         let key = inProject ? Self.projectKey : Self.personalKey
         guard let store = inProject ? project?.defaults : application else { return }
         var values = inProject ? additions : personal
-        if !values.insert(command.rawValue).inserted { values.remove(command.rawValue) }
+        let id = command.menuCommand.rawValue
+        if !values.insert(id).inserted { values.remove(id) }
         if values.isEmpty { store.removeObject(forKey: key) }
         else { store.set(values.sorted().joined(separator: ","), forKey: key) }
         if inProject { additions = values } else { personal = values }
     }
 
-    func remember(_ command: EditorCommand, query: String) {
+    func remember(_ command: EditorCommand?, query: String) {
         guard WorkPrivacy.enabled(WorkPrivacy.commands, in: project?.defaults ?? application) else { return }
         func adding(_ value: String, to values: [String]) -> [String] {
             [value] + values.filter { $0.caseInsensitiveCompare(value) != .orderedSame }.prefix(9)
@@ -52,7 +61,8 @@ import Foundation
             searches = adding(String(text.prefix(200)), to: searches)
             application.set(searches, forKey: Self.queriesKey)
         }
-        recent = adding(command.rawValue, to: recent)
+        guard let command else { return }
+        recent = adding(command.menuCommand.rawValue, to: recent)
         application.set(recent, forKey: Self.commandsKey)
     }
 
@@ -61,32 +71,5 @@ import Foundation
         recent.removeAll()
         application.removeObject(forKey: Self.queriesKey)
         application.removeObject(forKey: Self.commandsKey)
-    }
-}
-
-extension EditorCommand {
-    /// These are search terms, never alternative titles or identities.
-    /// Dispatch continues to validate the original menu command.
-    var searchAliases: String {
-        switch self {
-        case .trim: "crop keep selection"
-        case .cut, .deleteSelection, .cutAllTracks, .deleteAllTracks: "remove selection ripple close gap"
-        case .moveSelectionCloseGap: "ripple lift"
-        case .moveSelectionLeaveSilence: "lift leave gap"
-        case .processorPopClick, .sampleEditor, .processorInterpolate: "remove click declick repair pop"
-        case .manageTakes: "comp comping assemble takes performances"
-        case .shareProjectMix, .exportTracks, .exportSelection, .exportSound: "render bounce mixdown"
-        case .saveProjectAs: "save editable layers arrangement"
-        case .effectsRack, .editEffectChain, .editPluginChain, .trackEffects: "process render effects stack rack"
-        case .findAudio: "sound silence gaps detection"
-        case .projectSettings, .showSettings: "preferences options"
-        default: ""
-        }
-    }
-
-    func matchesSearch(_ terms: [Substring], title: String, menu: String) -> Bool {
-        guard !terms.isEmpty else { return true }
-        let index = [title, menu, helpTagText, searchAliases].joined(separator: " ")
-        return terms.allSatisfy { index.localizedStandardContains(String($0)) }
     }
 }

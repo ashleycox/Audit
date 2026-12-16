@@ -5,33 +5,33 @@ import UniformTypeIdentifiers
 struct TimelineView: View {
     @Bindable var session: TimelineSession
     @AppStorage("showMeter") private var showMeter = true
-    @AppStorage("layout.projectControls") private var showProjectControls = true
     @AppStorage(WaveformWindowLayout.toolbar) private var toolbarItems: Data?
     @AppStorage(WaveformWindowLayout.overview) private var overview = false
     @AppStorage(WaveformWindowLayout.inspector) private var inspector = false
-    @AppStorage(WaveformWindowLayout.analysis) private var analysis = false
     @AppStorage("showEditorTransport") private var showEditorTransport = true
     private var display = EditorDisplay()
 
     var body: some View {
         DocumentAnalysisLayout(document: session.analysisDocument) {
             TimelineBrowserLayout(session: session) {
-                TimelineWorkspace(session: session) { editorContent }
+                DocumentWorkspace(target: .project(session)) { editorContent }
             }
         }
         .editComparison(target: .project(session))
+        .onChange(of: session.project.tracks.isEmpty) { _, empty in
+            // Removing the last lane leaves no responder to receive a
+            // track request. An attached sheet has its own return path.
+            guard empty, let window = session.panels.editor as? DocumentWindow,
+                  window.attachedSheet == nil, window.firstResponder === window || window.firstResponder is LaneResponder else { return }
+            window.contentView?.layoutSubtreeIfNeeded()
+            _ = window.focusRoute.focusEmptyProject()
+        }
         .onChange(of: toolbarItems, initial: true) {
             let window = session.analysisDocument?.windowControllers.first?.window
             (window?.toolbar?.delegate as? DocumentToolbar)?.restore(toolbarItems)
         }
         .onChange(of: overview) { session.panels.overview = overview }
         .onChange(of: inspector) { session.panels.present(inspector ? .beside : .closed, in: session) }
-        .onChange(of: analysis) {
-            if let document = session.analysisDocument, AnalysisWindows.paneIsOpen(document) != analysis {
-                if analysis { document.analysisPresentation?.pane = AnalysisWindows.model(document) }
-                else { AnalysisWindows.perform(.toggleAnalysisPane, document: document) }
-            }
-        }
         // A track dialog can be launched from the timeline browser. Give the dialog's finish
         // handler and the browser a chance to restore their focus after it closes.
         .sheet(item: $session.trackDialog, onDismiss: {
@@ -60,26 +60,38 @@ struct TimelineView: View {
                 }
             }
         }
-        .alert("Timeline", isPresented: Binding(get: { session.errorMessage != nil }, set: { if !$0 { session.errorMessage = nil; session.finishTrackPresentation?() } })) {
-            Button("OK") { session.errorMessage = nil }
-        } message: { Text(session.errorMessage ?? "") }
+        .editorNotices(session)
+        // The inspector can replace the timeline in a compact window.
+        // Keep observing for the mixer and inspector until the document closes.
+        .task {
+            if session.recordingInventory != nil { await session.refreshInputs() }
+            else { await CaptureHardware.watchInputChanges(refresh: session.refreshInputs) }
+        }
     }
 
     private var editorContent: some View {
         GeometryReader { geometry in
             // Choose compact spacing from the available height. Horizontal layouts can adapt
             // independently as the window narrows.
-            editorLayout(compact: geometry.size.height < (display.enlarged ? 400 : 360))
+            editorLayout(compact: geometry.size.height < (display.enlarged ? 400 : 360),
+                         width: geometry.size.width)
         }
     }
 
-    private func editorLayout(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if showProjectControls {
-                projectControls(compact: compact)
-            } else {
-                Button("Show Project Controls", systemImage: "chevron.down") { showProjectControls = true }
-                    .accessibilityIdentifier("layout.expandProject").padding(.horizontal, 12).padding(.vertical, 4)
+    private func editorLayout(compact: Bool, width: CGFloat) -> some View {
+        let narrow = width < (display.enlarged ? 890 : 610)
+        return VStack(alignment: .leading, spacing: 0) {
+            if session.showsMixSaveNotice {
+                // A single static reading above the tracks remains available
+                // with the transport hidden and adds no keyboard stop.
+                Text("Audio files store the mix. Save Project As… keeps the tracks.")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .accessibilityIdentifier("timeline.mixSaveNotice")
+                Divider()
             }
             // An incomplete project remains open for recovery. Surface the missing-media state
             // alongside the editor so the user can relink it.
@@ -93,40 +105,48 @@ struct TimelineView: View {
                         Text(unavailable.joined(separator: "\n"))
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     }.frame(maxHeight: 80)
-                    Text("Playback skips these effects. Restore them or bypass the affected inserts before exporting their tracks.")
+                    Text("Playback skips these effects. The project keeps their settings. Restore or bypass them before exporting.")
                         .font(.callout)
                     Button("Recheck Plug-ins") { session.checkPlugins(force: true) }
                         .disabled(!session.editingAvailable)
                 }.padding(.horizontal, 12).padding(.bottom, 8)
             }
-            Divider()
-            if session.project.tracks.isEmpty {
+            if let track = session.firstRecordingTrack, session.project.tracks.isEmpty {
+                // Until the take succeeds the project is still empty.
+                // Replace the drop target and editing actions with the
+                // destination name and keep a stop control in reach.
+                VStack(spacing: 12) {
+                    Text(track.name).font(.title3).fontWeight(.semibold)
+                    if !showEditorTransport {
+                        Button(EditorCommand.stopRecording.title) { session.perform(.stopRecording) }
+                            .disabled(!session.canPerform(.stopRecording))
+                            .accessibilityIdentifier("recordSetup.stopFirst")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if session.project.tracks.isEmpty {
                 TimelineEmptyDropView(session: session)
             } else {
-                TimelineOverview(session: session)
+                TimelineOverview(session: session, compact: compact)
                 TimelineLanes(session: session, compact: compact)
             }
             Divider()
-            Group {
-                if showEditorTransport {
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            accessibleTransport(compact: compact)
-                            Spacer(minLength: 12)
-                            readout(compact: compact)
-                        }.fixedSize(horizontal: true, vertical: false)
-                        VStack(alignment: .leading, spacing: compact ? 4 : 8) {
-                            accessibleTransport(compact: compact)
-                            readout(compact: compact)
-                        }
+            // Record already appears on the empty canvas. Leave the
+            // recording menu available, then show Stop during the first take.
+            if showEditorTransport && (!session.project.tracks.isEmpty || session.firstRecordingTrack != nil) {
+                EditorTransportBar(target: .project(session), compact: compact) {
+                    EditorTransportButtons(target: .project(session), layout: .adaptive,
+                        showsLabels: display.showsTransportLabels(compact: compact), compact: compact) {
+                        recordButton(compact: compact)
                     }
-                } else {
-                    readout(compact: compact)
+                } options: {
+                    recordingMenu(narrow: narrow)
                 }
+            } else if showEditorTransport || session.recording || session.checkingInputs {
+                recordingMenu(narrow: false)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, compact ? 6 : 12)
-            EditorSelectionControlStrip(target: .project(session))
             TimelineRecordingPath(session: session).padding(.horizontal, 12)
             if session.recording || session.checkingInputs {
                 RecordingInputWarningsView(warnings: session.liveWarnings).padding(.horizontal, 12)
@@ -141,95 +161,45 @@ struct TimelineView: View {
                     if !session.busy, recent.revision == session.revision { session.seek(frame) }
                 }.padding(.horizontal, 12)
             }
-            HStack {
-                Menu {
-                    command(.readEditTarget)
-                    command(.allChannels)
-                    command(.editLeftChannel)
-                    command(.editRightChannel)
-                    if session.project.tracks.count > 1 {
-                        Divider()
-                        command(.previousTrack)
-                        command(.nextTrack)
-                        command(.extendTrackUp)
-                        command(.extendTrackDown)
-                        command(.toggleFocusedTrack)
-                        command(.selectOnlyFocusedTrack)
-                        command(.selectAllTracks)
-                    }
-                } label: {
-                    Label(targetLabel, systemImage: "scope").lineLimit(1)
-                }
-                .helpTag(session.passageTargetSummary)
-                .accessibilityLabel("Edit target")
-                .accessibilityValue(session.passageTargetSummary)
-                .accessibilityIdentifier("timeline.editTarget")
-                Menu("Selection") {
-                    Button("Set Start") { session.perform(.markStart) }.disabled(!session.canPerform(.markStart))
-                    Button("Set Finish") { session.perform(.markFinish) }.disabled(!session.canPerform(.markFinish))
-                    Button("Select All") { session.perform(.selectAll) }.disabled(!session.canPerform(.selectAll))
-                    command(.moveSelectionCloseGap)
-                    command(.moveSelectionLeaveSilence)
-                    Button("Go to Position…") { session.perform(.goToTime) }.disabled(!session.canPerform(.goToTime))
-                    Button("Set Selection…") { session.perform(.setSelection) }.disabled(!session.canPerform(.setSelection))
-                    command(.splitAtPlayhead)
-                    Button("Trim to Selection") { session.trimToSelection() }.disabled(!session.canPerform(.trim))
-                }.fixedSize()
-                Spacer()
-                if !session.project.tracks.isEmpty {
-                    TrackStatusButton(session: session)
-                }
-                Menu("Recording") {
-                    Button(session.checkingInputs ? "Finish Input Check" : "Check Armed Inputs") {
-                        if session.checkingInputs { session.endInputCheck() } else { session.startRecording(checking: true) }
-                    }.disabled(session.recording || !session.checkingInputs && !session.canPerform(.record))
-                    if session.recording || session.checkingInputs {
-                        if session.recording && session.anchor < session.duration || !session.project.monitoredTracks.isEmpty {
-                            ForEach(session.project.masterInserts.filter { !$0.bypassed }) { insert in
-                                liveEditorMenu(for: insert, owner: "Master")
-                            }
-                        }
-                        ForEach(session.project.monitoredTracks) { track in
-                            ForEach(track.inserts.filter { !$0.bypassed }) { insert in
-                                liveEditorMenu(for: insert, owner: track.name)
-                            }
-                        }
-                    }
-                    Button("Refresh Inputs") { Task { await session.refreshInputs() } }
-                    Button("Show Recorded Takes") { session.showRecordedTakes() }
-                }.fixedSize()
-            }
-            .controlSize(compact ? .small : display.controlSize)
-            .padding(.horizontal, 10).padding(.bottom, compact ? 5 : 12)
-        }
-        .task { await session.refreshInputs() }
-
-    }
-
-    private func projectControls(compact: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                collapse
-                projectMenus(compact: compact, overflow: false)
+            recordingLevels.padding(.horizontal, 12)
+            EditorTimeReadout(target: .project(session), width: width) {
                 masterMeters(horizontal: false)
-            }.fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    collapse
-                    projectMenus(compact: true, overflow: true)
-                }
-                masterMeters(horizontal: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, compact ? 4 : 8)
     }
 
-    private var collapse: some View {
-        Button("Hide Project Controls", systemImage: "chevron.up") { showProjectControls = false }
-            .labelStyle(.iconOnly).accessibilityIdentifier("layout.collapseProject")
-            .helpTag("Collapse the project menus and master meters.")
+    private func recordingMenu(narrow: Bool) -> some View {
+        Menu {
+            ProjectRecordingButton(session: session)
+            Button(session.checkingInputs ? "Finish Input Check" : "Check Armed Inputs") {
+                if session.checkingInputs { session.endInputCheck() } else { session.startRecording(checking: true) }
+            }.disabled(session.recording || !session.checkingInputs && !session.canCheckArmedInputs)
+            if session.recording || session.checkingInputs {
+                // A skipped input has no live plug-in editor.
+                let monitored = session.captureProject.monitoredTracks.filter {
+                    session.activeRecordingPlan?.routes[$0.id] != nil
+                }
+                if session.recording && session.anchor < session.duration || !monitored.isEmpty {
+                    ForEach(session.project.masterInserts.filter { !$0.bypassed }) { insert in
+                        liveEditorMenu(for: insert, owner: "Master")
+                    }
+                }
+                ForEach(monitored) { track in
+                    ForEach(track.inserts.filter { !$0.bypassed }) { insert in
+                        liveEditorMenu(for: insert, owner: session.trackNames[track])
+                    }
+                }
+            }
+            Button("Refresh Inputs") { Task { await session.refreshInputs() } }
+            Button("Show Recorded Takes") { session.showRecordedTakes() }
+        } label: {
+            Label("Recording", systemImage: "mic")
+                .labelStyle(EditorTransportLabel(showTitle: !narrow))
+        }
+        .accessibilityLabel("Recording")
+        .accessibilityIdentifier("Recording")
+        .helpTag("Check armed inputs, refresh devices or show recorded takes.")
+        .fixedSize()
     }
 
     private func liveEditorMenu(for insert: PluginInsert, owner: String) -> some View {
@@ -242,83 +212,29 @@ struct TimelineView: View {
     @State private var locatingMedia = false
 
     private var missingMedia: some View {
-        HStack {
-            Text("Missing project media (\(session.project.missingMedia.count))").font(.headline)
-            Button("Locate Project Media…") {
-                session.relinkIssue = nil
-                locatingMedia = true
-            }.accessibilityIdentifier("mediaReview.show")
-        }.disabled(session.busy).padding(.horizontal, 12)
-            .sheet(isPresented: $locatingMedia) { RelinkMediaSheet(session: session) }
+        ViewThatFits(in: .horizontal) {
+            HStack { missingMediaControls }.fixedSize()
+            VStack(alignment: .leading, spacing: 4) { missingMediaControls }
+        }
+        .disabled(session.busy).padding(.horizontal, 12).padding(.vertical, 4)
+        .sheet(isPresented: $locatingMedia) { RelinkMediaSheet(session: session) }
     }
 
-    private func projectMenus(compact: Bool, overflow: Bool) -> some View {
-        HStack {
-            Menu("Tracks", systemImage: "waveform") {
-                Button("Add Track (\(session.newTrackFormat == .mono ? "Mono" : "Stereo"))") { session.addTrack() }
-                    .accessibilityIdentifier("timeline.addDefaultTrack")
-                    .disabled(!session.canPerform(.addMonoTrack))
-                command(.addMonoTrack)
-                command(.addStereoTrack)
-                Divider()
-                command(.trackSettings)
-                command(.trackEffects)
-                command(.exportTracks)
-                command(.renameTrack)
-                Menu("Organise") {
-                    Button("Link Track Moves") { session.groupSelection(true) }
-                        .accessibilityIdentifier("timeline.linkMoves").disabled(!session.canGroupSelection)
-                    Button("Unlink Track Moves") { session.groupSelection(false) }
-                        .accessibilityIdentifier("timeline.unlinkMoves").disabled(!session.canUngroupSelection)
-                    Divider()
-                    command(.newTrackFolder)
-                    command(.newTrackSubfolder)
-                    command(.renameTrackFolder)
-                    command(.moveTrackFolder)
-                    command(.moveTracksToFolder)
-                    command(.selectFolderTracks)
-                }
-                Menu("Channels") {
-                    command(.convertTrackToMono)
-                    command(.convertTrackToStereo)
-                    command(.splitTrackToMono)
-                    command(.splitTrackToStereo)
-                }
-                command(.combineTracks)
-                command(.restoreCombinedTracks)
-            }
-            Menu("Import", systemImage: "waveform.badge.plus") {
-                command(.importCreate)
-                command(.importReplace)
-                command(.importAudioIntoTrack)
-            }.disabled(!session.editingAvailable)
-            Menu("Mix") {
-                Button("Master Effects…") {
-                    PluginWindows.shared.edit(session.masterInsertChain, title: "Master Effects", owner: session.analysisDocument, master: true, defaults: session.defaults, commit: session.setMasterInsertChain)
-                }.disabled(!session.editingAvailable)
-                Menu("Master Gain") {
-                    ForEach([-12, -6, -3, 0, 3, 6], id: \.self) { value in
-                        Button("\(value) dB") { session.setMasterGain(Double(value)) }
-                    }
-                }.disabled(!session.editingAvailable)
-                Button("Recheck Project Plug-ins") { session.checkPlugins(force: true) }
-                    .disabled(session.project.pluginDescriptors.isEmpty)
-                Button("Export Mix…") { session.showAudioExport(.project) }.disabled(!session.canPerform(.exportSound))
-            }
-            if overflow {
-                Menu("More") { TimelineWorkspaceButtons(session: session).actions }
-                    .accessibilityIdentifier("layout.projectMore")
-            } else {
-                TimelineWorkspaceButtons(session: session)
-            }
+    @ViewBuilder private var missingMediaControls: some View {
+        Text("Missing project media (\(session.project.missingMedia.count))")
+            .font(.headline)
+        Button("Locate Project Media…") {
+            session.relinkIssue = nil
+            locatingMedia = true
         }
-        .disabled(!session.editingAvailable && !session.canPerform(.exportSound))
-        .controlSize(overflow ? .small : compact ? .regular : display.controlSize)
-        .labelStyle(ProjectMenuLabel(icons: !overflow))
+        .accessibilityIdentifier("mediaReview.show")
+        .helpTag("The project keeps its edits. Locate the recordings to resume editing and saving.")
     }
 
     @ViewBuilder private func masterMeters(horizontal: Bool) -> some View {
-        if showMeter && (session.masterLevels.count == 2 || !session.playbackPeakHold.master.isEmpty) {
+        // Reserve the stereo pair before Play so the first peak and a
+        // later reset cannot move the lanes under the pointer.
+        if showMeter && (session.duration > 0 || session.masterLevels.count == 2 || !session.playbackPeakHold.master.isEmpty) {
             let layout = horizontal ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 2))
             layout {
                 ForEach(0..<2, id: \.self) { channel in
@@ -329,20 +245,10 @@ struct TimelineView: View {
         }
     }
 
-    private func accessibleTransport(compact: Bool) -> some View {
-        EditorTransportButtons(target: .project(session), layout: .adaptive,
-                               showsLabels: display.showsTransportLabels(compact: compact),
-                               compact: compact) { recordButton(compact: compact) }
-            .controlSize(compact ? .regular : display.controlSize)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Transport controls")
-            .accessibilityIdentifier("editor.transportControls")
-    }
-
     private func recordButton(compact: Bool) -> some View {
         // Use a stable accessibility identifier for the shared Record command as it changes its
         // title to finish the active take.
-        let label = session.recording ? "Finish Recording" : "Record Armed Tracks"
+        let label = session.recordButtonTitle
         let enabled = session.canPerform(.record)
         return Button { session.perform(.record) } label: {
             Label(compact ? (session.recording ? "Finish" : "Record") : label,
@@ -351,40 +257,25 @@ struct TimelineView: View {
         .labelStyle(EditorTransportLabel(showTitle: display.showsTransportLabels(compact: compact)))
         .foregroundStyle(enabled ? Color.red : .primary)
         .accessibilityLabel(label)
+        .accessibilityValue(session.recordButtonValue)
         .accessibilityIdentifier("Record Armed Tracks")
         .accessibilityInputLabels(["Record", "Finish Recording"])
-        .helpTag("Start recording on the armed tracks, or finish the current take.")
+        .helpTag(session.recordButtonHint)
         .disabled(!enabled)
     }
 
-    @ViewBuilder private func readout(compact: Bool) -> some View {
-        if session.captureStarting && !session.recording && !session.checkingInputs {
-            RecordingLeadInView(schedule: session.cueSchedule, preparing: session.status)
-        } else if session.recording || session.checkingInputs {
-            VStack(alignment: .trailing, spacing: 2) {
-                let text = session.recording ? "Recording" : session.status
-                let time = EditorTime.string(frame: session.position, rate: session.rate)
-                Text("\(text)  \(time)").font(display.timeFont.weight(.semibold))
-                    .accessibilityLabel("Transport").accessibilityValue("\(text), \(time)")
+    @ViewBuilder private var recordingLevels: some View {
+        // Keep the clocks present through count-in, recording and input
+        // checks. Change only the live indicators, never the selected range.
+        VStack(alignment: .leading, spacing: 3) {
+            if session.captureStarting && !session.recording && !session.checkingInputs {
+                RecordingLeadInView(schedule: session.cueSchedule, preparing: session.status)
+            } else if session.recording || session.checkingInputs {
                 if let problem = session.monitorStatus { Text(problem).font(.caption).foregroundStyle(.secondary) }
-                RecordingInputPeakView(peak: session.inputPeak, meters: session.playbackPeakHold.input, compact: true).frame(minWidth: 160)
+                RecordingInputPeakView(peak: session.inputPeak, meters: session.playbackPeakHold.input, compact: true)
+                    .frame(minWidth: 160)
             }
-        } else {
-            EditorTimeReadout(target: .project(session), showsDuration: !compact)
         }
-    }
-
-    private var targetLabel: String {
-        guard !session.selectedTracks.isEmpty else { return "No tracks selected" }
-        if session.passageChannel == .both {
-            return session.selectedTracks.count == 1 ? session.selectedTrack?.name ?? "Track" : "\(session.selectedTracks.count) tracks"
-        }
-        let side = session.passageChannel == .right ? "Right only" : "Left only"
-        return session.selectedTracks.count == 1 ? side + " · " + (session.selectedTrack?.name ?? "Track") : "\(side) · \(session.selectedTracks.count) tracks"
-    }
-
-    private func command(_ command: EditorCommand) -> some View {
-        TimelineCommandMenuItem(command: command, enabled: session.canPerform(command)) { session.perform(command) }
     }
 
 }
@@ -430,9 +321,13 @@ private struct TimelineLanes: View {
                 TimelineTrackList(session: session, highlight: highlight, compact: compact, findingsLane: lane,
                                   audibleFindingTracks: audible, headerWidth: headerWidth, interaction: interaction)
             }
-            TimelineViewportBar(session: session)
-                .padding(.leading, 12 + inset).padding(.trailing, 12)
-                .padding(.vertical, 4)
+            // A full-project view cannot pan. Give those points to the
+            // tracks, particularly with both compact panes open.
+            if session.visibleRange.count < session.duration {
+                TimelineViewportBar(session: session)
+                    .padding(.leading, 12 + inset).padding(.trailing, 12)
+                    .padding(.vertical, 4)
+            }
         }
     }
 
@@ -457,6 +352,9 @@ private struct TimelineLanes: View {
         .buttonStyle(.borderless)
         .controlSize(.small)
         .padding(.horizontal, 5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Track headers")
+        .accessibilityIdentifier("timeline.trackDisplay")
     }
 
     private func singleLane(_ track: TimelineTrack, highlight: AnalysisHighlight?, findings: AnalysisWorkspace?,
@@ -478,15 +376,5 @@ private struct TimelineLanes: View {
                 }
             } else { content }
         }
-    }
-}
-
-private struct ProjectMenuLabel: LabelStyle {
-    let icons: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            if icons { configuration.icon }
-            configuration.title
-        }.fixedSize()
     }
 }

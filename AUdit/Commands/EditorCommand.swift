@@ -1,6 +1,19 @@
 import Foundation
 
 enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
+    // These used to be native menu-only targets. Preserve their serialized
+    // ShortcutTarget(kind: "menu", ..., action: "Choose") identifiers so
+    // old bindings work without modifying any saved or imported layout.
+    case mixAutomation = "menu/RWRpdCDigLogVHJhY2tz/TWl4IEF1dG9tYXRpb27igKY=/Q2hvb3Nl"
+    case timecodeReference = "menu/Vmlldw==/VGltZWNvZGUgYW5kIFZpZGVvIFJlZmVyZW5jZeKApg==/Q2hvb3Nl"
+    case readSMPTE = "menu/Vmlldw==/UmVhZCBTTVBURSBUaW1lY29kZQ==/Q2hvb3Nl"
+    case floatEditorWindow = "menu/V2luZG93/RmxvYXQgRWRpdG9yIFdpbmRvdw==/Q2hvb3Nl"
+    case commandMacros = "menu/RWRpdCDigLogTWFjcm9z/Q29tbWFuZCBNYWNyb3PigKY=/Q2hvb3Nl"
+
+    case toggleInspector, selectionDetails, showTrackStatus, toggleMixer, toggleProjectOverview, toggleAutomationLane
+    case addDefaultTrack, linkTrackMoves, unlinkTrackMoves, setupRecording, checkProjectPlugins
+    case masterGainMinus12, masterGainMinus6, masterGainMinus3, masterGainZero, masterGainPlus3, masterGainPlus6
+    case analysisSettings, generatorSettings, effectSettings
     case newTrackSubfolder, renameTrackFolder, moveTrackFolder
     case addMonoTrack, addStereoTrack, importReplace, importCreate
     case previousClip, nextClip, readClipAtPlayhead, selectClipRange, clipSettings, alignClipStartToPlayhead, crossfadeAtCut
@@ -91,12 +104,41 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     // names for bindings.
     var id: Self { self }
 
+    /// Both identifiers have always shared the same export dialog. Keep
+    /// the old shortcut usable while presenting a single visible action.
+    var menuCommand: Self { self == .copySelectionToFile ? .exportSelection : self }
+
     var isUpdateCommand: Bool { self == .checkForUpdates || self == .toggleAutomaticUpdates }
 
     // Raw values are used in saved shortcut presets. Change visible wording here and keep
     // the existing raw value when an action is renamed.
     var title: String {
         switch self {
+        case .toggleInspector: "Inspector"
+        case .selectionDetails: "Selection Details"
+        case .showTrackStatus: "Track Status"
+        case .toggleMixer: "Mixer"
+        case .toggleProjectOverview: "Project Overview"
+        case .toggleAutomationLane: "Automation Lane"
+        case .addDefaultTrack: "Add Track"
+        case .linkTrackMoves: "Link Track Moves"
+        case .unlinkTrackMoves: "Unlink Track Moves"
+        case .setupRecording: "Set Up Recording…"
+        case .masterGainMinus12: "Master Gain -12 dB"
+        case .masterGainMinus6: "Master Gain -6 dB"
+        case .masterGainMinus3: "Master Gain -3 dB"
+        case .masterGainZero: "Master Gain 0 dB"
+        case .masterGainPlus3: "Master Gain 3 dB"
+        case .masterGainPlus6: "Master Gain 6 dB"
+        case .analysisSettings: "Analysis Settings…"
+        case .generatorSettings: "Generator Settings…"
+        case .effectSettings: "Effect Settings…"
+        case .checkProjectPlugins: "Recheck Project Plug-ins"
+        case .mixAutomation: "Mix Automation…"
+        case .timecodeReference: "Timecode and Video Reference…"
+        case .readSMPTE: "Read SMPTE Timecode"
+        case .floatEditorWindow: "Float Editor Window"
+        case .commandMacros: "Command Macros…"
         case .newTrackSubfolder: "New Subfolder…"
         case .renameTrackFolder: "Rename Folder…"
         case .moveTrackFolder: "Move Folder…"
@@ -199,7 +241,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .addCueAtPosition: "Add Marker Here"
         case .setStartAtFinding: "Set Start at Finding"
         case .setFinishAtFinding: "Set Finish at Finding"
-        case .cueSectionBoundaries: "Add Markers at Section Boundaries…"
+        case .cueSectionBoundaries: "Add Markers at Section Boundaries"
         case .nextFinding: "Next Finding"
         case .previousFinding: "Previous Finding"
         case .auditionFinding: "Audition Finding"
@@ -232,8 +274,8 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .selectionEnds: "Selection Ends…"
         case .compareEdit: "Compare Edit…"
         case .restoreVisibleControls: "Restore Visible Controls"
-        case .toggleSelectionControls: "Show Selection Controls"
-        case .toggleTransportControls: "Show Transport Controls"
+        case .toggleSelectionControls: "Selection Playback Controls"
+        case .toggleTransportControls: "Transport Controls"
         case .togglePreviewRangeTool: "Draw Preview Range"
         case .toggleTimelineTrackHeaders: "Show Track Headers"
         case .configureTimelineTrackHeaders: "Track Header Controls…"
@@ -511,3 +553,20 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+
+extension EditorCommand {
+    /// These values also identify the former project strip menu actions.
+    static let masterGainCommands: [Self] = [.masterGainMinus12, .masterGainMinus6, .masterGainMinus3, .masterGainZero, .masterGainPlus3, .masterGainPlus6]
+
+    var masterGainDB: Double? {
+        switch self {
+        case .masterGainMinus12: -12
+        case .masterGainMinus6: -6
+        case .masterGainMinus3: -3
+        case .masterGainZero: 0
+        case .masterGainPlus3: 3
+        case .masterGainPlus6: 6
+        default: nil
+        }
+    }
+}

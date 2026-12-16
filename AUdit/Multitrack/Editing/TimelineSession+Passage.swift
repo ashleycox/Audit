@@ -41,7 +41,7 @@ final class ProjectEffectTarget {
 extension TimelineSession {
     var passageTargetSummary: String {
         let tracks = project.tracks.filter { selectedTracks.contains($0.id) }
-        let names = tracks.count > 2 ? "\(tracks.count) tracks" : tracks.map(\.name).joined(separator: ", ")
+        let names = tracks.count > 2 ? "\(tracks.count) tracks" : tracks.map { trackNames[$0] }.joined(separator: ", ")
         guard !names.isEmpty else { return "No tracks selected" }
         return names + " · " + (passageChannel == .both && tracks.contains { project.format(of: $0) == .mono } ? "All channels" : passageChannel.title)
     }
@@ -70,7 +70,8 @@ extension TimelineSession {
     }
 
     @discardableResult
-    func performPassageCommand(_ command: EditorCommand, in parent: NSWindow? = NSApp.mainWindow, defaults: UserDefaults? = nil) -> Bool {
+    func performPassageCommand(_ command: EditorCommand, in parent: NSWindow? = NSApp.mainWindow, defaults: UserDefaults? = nil,
+                               presetName: String? = nil, plugin: PluginDescriptor? = nil) -> Bool {
         guard canProcessPassage(command) == true else { return false }
         switch command {
         case .editLeftChannel: passageChannel = .left
@@ -81,7 +82,7 @@ extension TimelineSession {
                 try AudioClip.silence(frames: $0.frameCount, sampleRate: $0.sampleRate, channels: $0.channelCount)
             }
         case .copy: copyPassageChannels()
-        default: openPassage(command, in: parent, defaults: defaults ?? self.defaults)
+        default: openPassage(command, in: parent, defaults: defaults ?? self.defaults, presetName: presetName, plugin: plugin)
         }
         return true
     }
@@ -109,7 +110,8 @@ extension TimelineSession {
         }
     }
 
-    private func openPassage(_ command: EditorCommand, in parent: NSWindow?, defaults: UserDefaults) {
+    private func openPassage(_ command: EditorCommand, in parent: NSWindow?, defaults: UserDefaults,
+                             presetName: String?, plugin: PluginDescriptor?) {
         let target = ProjectEffectTarget(session: self), passage = target.passage
         guard let first = passage.tracks.first else { return }
         let audioWrite = command == .copyNoiseProfile ? AudioClipboard.shared.beginWrite() : nil
@@ -134,13 +136,14 @@ extension TimelineSession {
             editor.select(passage.range)
             editor.navigation.channelScope = channels.count == source.channelCount ? nil : IndexSet(channels)
             if let effect = command.passageEffect {
-                EffectWindows.show(effect, editor: editor, in: parent)
+                EffectWindows.show(effect, editor: editor, in: parent, presetName: presetName)
             } else if command == .editEffectChain {
-                EffectChainWindow.show(editor, in: parent)
+                EffectChainWindow.show(editor, in: parent, presetName: presetName)
             } else {
                 let preview = PluginAudition(audio: source, channels: channels, target: target.summary, passage: passage,
                                              playhead: position - passage.range.lowerBound, options: EffectPreviewOptions(defaults: defaults))
-                PluginWindows.shared.edit([], title: "Selection Plug-in Chain", owner: analysisDocument, preview: preview, defaults: defaults) { chain in
+                let initial = plugin.map { [PluginInsert(descriptor: $0)] } ?? []
+                PluginWindows.shared.edit(initial, title: "Selection Plug-in Chain", owner: analysisDocument, parent: parent, preview: preview, defaults: defaults) { chain in
                     guard !chain.isEmpty else { return }
                     target.apply(name: "Selection Plug-in Chain") { try await PluginRenderer.render($0, inserts: chain) }
                 }
@@ -150,7 +153,7 @@ extension TimelineSession {
     }
 }
 
-private extension EditorCommand {
+extension EditorCommand {
     var passageEffect: EffectDefinition? {
         switch self {
         case .changeVolume: .basic(.gain)

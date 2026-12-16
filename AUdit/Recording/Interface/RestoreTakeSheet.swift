@@ -37,12 +37,12 @@ struct RestoreTakeSheet: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 ViewThatFits(in: .horizontal) {
                                     HStack {
-                                        Text(input.name).font(.headline).fixedSize()
+                                        Text(input.displayName).font(.headline).fixedSize()
                                         Spacer(minLength: 8)
                                         routeControls(input, source: source)
                                     }
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(input.name).font(.headline)
+                                        Text(input.displayName).font(.headline)
                                         HStack { routeControls(input, source: source) }
                                     }
                                 }
@@ -87,18 +87,18 @@ struct RestoreTakeSheet: View {
     }
 
     @ViewBuilder private func routeControls(_ input: RestorableTake.Input, source: RestorableTake) -> some View {
-        Picker("Destination for " + input.name, selection: Binding(get: { mapping[input.id] ?? .skip }, set: { mapping[input.id] = $0 })) {
+        Picker("Destination for " + input.displayName, selection: Binding(get: { mapping[input.id] ?? .skip }, set: { mapping[input.id] = $0 })) {
             Text("New track").tag(RestorableTake.Destination.newTrack)
             ForEach(timeline?.project.tracks.filter { !$0.locked } ?? []) { track in
-                Text(track.name).tag(RestorableTake.Destination.track(track.id))
+                Text(timeline?.trackNames[track] ?? track.name).tag(RestorableTake.Destination.track(track.id))
             }
             Text("Skip input").tag(RestorableTake.Destination.skip)
-        }.labelsHidden().accessibilityLabel("Destination for " + input.name)
+        }.labelsHidden().accessibilityLabel("Destination for " + input.displayName)
             .accessibilityIdentifier("restore.destination." + input.id.uuidString)
             .disabled(restoring)
         Button(playing == input.id ? "Stop" : "Audition") { listen(input, source: source) }
             .accessibilityIdentifier("restore.audition." + input.id.uuidString)
-            .accessibilityLabel((playing == input.id ? "Stop " : "Audition ") + input.name)
+            .accessibilityLabel((playing == input.id ? "Stop " : "Audition ") + input.displayName)
             .disabled(restoring)
     }
 

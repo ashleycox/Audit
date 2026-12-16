@@ -8,9 +8,15 @@ import Foundation
         func add(_ scope: String, _ id: String, _ title: String, _ verb: String = "Activate") {
             controls.insert(.init(kind: "control", context: scope, name: id, action: verb, label: title))
         }
+        add("Waveform", "emptyEditor.addTrack", "Add Track")
+        add("Multitrack", EmptyEditorActions.identifier(for: .record), EmptyEditorActions.label(for: .record))
         for command in [EditorCommand.openDocument, .record, .paste, .importCreate, .addMonoTrack, .addStereoTrack] {
             let scope = [.importCreate, .addMonoTrack, .addStereoTrack].contains(command) ? "Multitrack" : "Waveform"
             add(scope, EmptyEditorActions.identifier(for: command), EmptyEditorActions.label(for: command))
+        }
+        for scope in ["Waveform", "Multitrack"] {
+            add(scope, "editorNotice.details", "Show or Hide Warning Details")
+            add(scope, "editorNotice.dismiss", "Dismiss Warnings")
         }
         add("Multitrack", "meter.reset.track", "Reset Track Hold")
         add(WaveEffect.normalize.rawValue, "effectPeak.channels", "Peak ranking by channel")

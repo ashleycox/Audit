@@ -17,10 +17,10 @@ private struct BrowserLayoutContent<Editor: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let beside = session.browser.visible && browserBesideEditor && geometry.size.width >= 1080 && geometry.size.height >= 360
+            let beside = session.browser.visible && browserBesideEditor && geometry.size.width >= EditorPaneLayout.browserMinimum && geometry.size.height >= 360
             HStack(spacing: 0) {
-                // | beside|Show the browser beside the timeline when space permits. In the compact
-                // layout the browser takes the editor's place.
+                // Keep the user's side-by-side choice through a narrow resize.
+                // The compact browser returns to the editor when dismissed.
                 if !session.browser.visible || beside {
                     editor().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -30,6 +30,14 @@ private struct BrowserLayoutContent<Editor: View>: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .frame(width: beside ? min(500, geometry.size.width * 0.43) : nil)
                         .background(Color(nsColor: .windowBackgroundColor))
+                }
+            }
+            .onChange(of: session.keyboardFocusRequest) { _, request in
+                // A full-width browser has no mounted lanes to consume a
+                // jump from the mixer or Run Command. Preserve the request
+                // while the editor remounts. A side-by-side browser can stay.
+                if request != nil, session.browser.visible, !beside {
+                    session.closeBrowser(restoreEditorFocus: false)
                 }
             }
         }

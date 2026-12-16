@@ -906,10 +906,14 @@ extension FindingReviewTests {
         try #require(window.focusRoute.perform(.nextEditorArea))
         await Task.yield()
         #expect(window.focusRoute.currentArea == .transport)
+        #expect(window.focusRoute.showsGuide)
         #expect(window.firstResponder !== input)
         try captureQualityWindow(window, name: "focus-transport", appearance: .aqua)
         try #require(window.focusRoute.perform(.returnToEditorControl))
         #expect(window.firstResponder === input)
+        #expect(window.focusRoute.showsGuide)
         try captureQualityWindow(window, name: "focus-waveform", appearance: .darkAqua)
+        window.focusRoute.clearGuide()
+        #expect(!window.focusRoute.showsGuide)
     }
 }

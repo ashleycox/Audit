@@ -34,6 +34,9 @@ import AppKit
         case .revealDocument: return "Save the document to a local file first."
         default: break
         }
+        if command == .setupRecording && document?.activeTimeline == nil {
+            return "Open a project to set up its recording inputs."
+        }
         guard let document else { return "Open a sound or project and focus its editor." }
         if !AnalysisWindows.commands.contains(command), command.soundTool == nil {
             if window?.firstResponder is NSTextView {
@@ -69,7 +72,8 @@ import AppKit
         case .cycleWaveformMark: return "Stop playback in a waveform editor with audio first."
         case .previousZoom: return "Change the visible time range or amplitude scale first."
         case .browseNamedRanges: return "Mark a passage and save it as a named range."
-        case .readLevels, .albumAssembly: return audio
+        case .mixAutomation: return source.timeline == nil ? project : "Select one unlocked track in the project."
+        case .timecodeReference, .readSMPTE, .readLevels, .albumAssembly: return audio
         default: break
         }
         if let session = source.timeline {
@@ -107,6 +111,8 @@ import AppKit
                 "Choose a supported number of channels in Edit channels. " + choices.map(String.init).joined(separator: ", ") + "."
         }
         switch command {
+        case .armTracks:
+            return "Choose an input in Tracks → Track Settings, or set an input for new tracks in Recording settings."
         case .paste, .pasteFileStart, .pasteFileEnd, .pasteFinish, .pasteNew, .mixClipboard, .overwriteClipboard, .replaceClipboard:
             return clipboard
         case .alignRecording, .restoreSpeed, .effectsRack, .sampleEditor:
@@ -164,14 +170,12 @@ import AppKit
             }
         case .manageTakes:
             return session.selectedTracks.count == 1 ? "Record a new take or select a track with takes." : "Select one comp track or take lane."
-        case .record, .recordTake:
-            if command == .recordTake && session.project.tracks.contains(where: { $0.armed && $0.takeLane != nil }) {
+        case .setupRecording, .record: return focus
+        case .recordTake:
+            if session.project.tracks.contains(where: { $0.armed && $0.takeLane != nil }) {
                 return "Disarm the take lanes and arm their recording tracks instead."
             }
-            let armed = session.project.tracks.filter(\.armed)
-            if let item = armed.first(where: \.locked) { return unlock(item) }
-            if let item = armed.first(where: { $0.input == nil }) { return "Choose a recording input for " + item.name + "." }
-            return "Arm at least one track for recording."
+            return session.recordingPlan.problem ?? "Arm at least one track for recording."
         case .previousTrack, .extendTrackUp: return "Choose a track with another track above it."
         case .nextTrack, .extendTrackDown: return "Choose a track with another track below it."
         case .toggleTimelineTrackHeaders, .configureTimelineTrackHeaders, .increaseTimelineTrackHeight,
@@ -198,7 +202,7 @@ import AppKit
             if session.selection.isEmpty { return select }
             if !channels && !all && command != .copy && command != .mute { return both }
             if targets.isEmpty { return track }
-            if command != .copy, let locked { return unlock(locked) }
+            if command != .copy, let locked { return unlock(locked, names: session.trackNames) }
             if command == .moveSelectionCloseGap || command == .moveSelectionLeaveSilence {
                 return selected.count == 1 ? overlap : one
             }
@@ -206,7 +210,7 @@ import AppKit
         case .paste:
             if !channels { return both }
             if selected.isEmpty && !session.project.tracks.isEmpty { return track }
-            if let locked { return unlock(locked) }
+            if let locked { return unlock(locked, names: session.trackNames) }
             if let contents = AudioClipboard.shared.reference.timeline, contents.rate != session.rate {
                 return "Copy from a project at \(session.rate.formatted()) Hz or paste a waveform."
             }
@@ -215,7 +219,7 @@ import AppKit
              .moveClipToTrack, .importReplace, .importAudioIntoTrack, .splitTrackToMono, .splitTrackToStereo,
              .convertTrackToMono, .convertTrackToStereo, .restoreCombinedTracks:
             if selected.count != 1 { return one }
-            if let locked { return unlock(locked) }
+            if let locked { return unlock(locked, names: session.trackNames) }
             if [.splitTrackToMono, .splitTrackToStereo, .restoreCombinedTracks].contains(command),
                !session.project.busIDs.isDisjoint(with: session.selectedTracks) {
                 return "Redirect the tracks feeding this bus in Mix Automation first."
@@ -229,7 +233,12 @@ import AppKit
             default: return "Select a clip on an unlocked track."
             }
         case .splitAtPlayhead, .combineTracks, .armTracks, .muteTracks, .soloTracks, .newTrackFolder, .moveTracksToFolder:
-            if let locked { return unlock(locked) }
+            if let locked { return unlock(locked, names: session.trackNames) }
+            if command == .armTracks, let missing = selected.first(where: {
+                !session.hasRecordingInput($0, available: session.availableInputs)
+            }) {
+                return "Choose an input for " + session.trackNames[missing] + " in Set Up Recording."
+            }
             if command == .combineTracks, !session.project.routesContained(in: session.selectedTracks) {
                 return "Select each bus and all tracks feeding it before combining."
             }
@@ -242,7 +251,7 @@ import AppKit
             if selected.isEmpty { return track }
             if session.selection.isEmpty { return select }
             if command == .copyNoiseProfile && selected.count != 1 { return one }
-            if let locked, command != .copyNoiseProfile { return unlock(locked) }
+            if let locked, command != .copyNoiseProfile { return unlock(locked, names: session.trackNames) }
             if command.effectDefinition?.changesFormat == true { return waveform }
             if !selected.contains(where: { $0.regions.contains { session.selection.overlaps($0.start..<$0.end) } }) { return overlap }
             return "Choose channels supported by the effect on every selected track."
@@ -250,7 +259,7 @@ import AppKit
         return nil
     }
 
-    static func unlock(_ track: TimelineTrack) -> String {
-        "Unlock " + track.name + " in Track Settings before editing it."
+    static func unlock(_ track: TimelineTrack, names: TrackNames? = nil) -> String {
+        "Unlock " + (names?[track] ?? track.name) + " in Track Settings before editing it."
     }
 }

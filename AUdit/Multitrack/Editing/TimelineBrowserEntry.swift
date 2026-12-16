@@ -99,6 +99,7 @@ extension TimelineProject {
         var entries: [TimelineBrowserEntry] = []
         var cueFrames: Set<Int> = []
         let end = duration
+        let names = TrackNames(tracks: tracks)
         for cue in projectCues where (0...end).contains(cue.frame) && cueFrames.insert(cue.frame).inserted {
             entries.append(.init(id: .projectCue(cue.frame), name: cue.name.isEmpty ? "Unnamed marker" : cue.name,
                                  trackName: nil, folderPath: nil, trackID: nil, regionID: nil, trackIndex: -1,
@@ -108,7 +109,7 @@ extension TimelineProject {
             let folder = track.folderID.map(folderPath)
             for region in track.regions {
                 let missing = assets[region.asset] == nil
-                entries.append(.init(id: .clip(region.id), name: region.name.isEmpty ? "Unnamed clip" : region.name, trackName: track.name,
+                entries.append(.init(id: .clip(region.id), name: region.name.isEmpty ? "Unnamed clip" : region.name, trackName: names[track],
                                      folderPath: folder, trackID: track.id, regionID: region.id, trackIndex: index,
                                      start: region.start, finish: region.end, locked: track.locked, missing: missing))
                 let media = assets[region.asset]
@@ -119,7 +120,7 @@ extension TimelineProject {
                     guard region.source.contains(cue.frame) || (cue.frame == frames && cue.frame == region.source.upperBound),
                           seen.insert(cue.frame).inserted else { continue }
                     entries.append(.init(id: .sourceCue(region: region.id, frame: cue.frame),
-                                         name: cue.name.isEmpty ? "Unnamed marker" : cue.name, trackName: track.name,
+                                         name: cue.name.isEmpty ? "Unnamed marker" : cue.name, trackName: names[track],
                                          folderPath: folder, trackID: track.id, regionID: region.id, trackIndex: index,
                                          start: region.start + (cue.frame - region.source.lowerBound), finish: nil,
                                          locked: track.locked, missing: missing))

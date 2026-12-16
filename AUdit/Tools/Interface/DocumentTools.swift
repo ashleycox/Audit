@@ -58,7 +58,10 @@ struct DocumentInformationView: View {
     @State private var original: EmbeddedSoundInfo.Values
     @State private var draft: EmbeddedSoundInfo.Values
 
-    init(document: NSDocument, job: ToolWork) {
+    private let dismiss: (() -> Void)?
+
+    init(document: NSDocument, job: ToolWork, dismiss: (() -> Void)? = nil) {
+        self.dismiss = dismiss
         self.document = document
         self.job = job
         let values = (document as? SoundDocument)?.session?.clip.sourceFormat?.fileInformation?.values ?? .init()
@@ -98,13 +101,18 @@ struct DocumentInformationView: View {
                 }
             }.formStyle(.grouped).disabled(job.running)
             ToolResults(job: job)
-            if let editor {
-                HStack {
-                    Spacer()
+            HStack {
+                Spacer()
+                if let dismiss {
+                    Button(draft == original ? "Done" : "Cancel", action: dismiss)
+                        .accessibilityIdentifier("fileInfo.dismiss")
+                        .keyboardShortcut(.cancelAction)
+                }
+                if let editor {
                     Button("Apply Information") { apply(to: editor) }
                         .keyboardShortcut(.defaultAction).disabled(draft == original || job.running || editor.isBusy)
-                }.padding([.bottom, .horizontal], 16)
-            }
+                }
+            }.padding([.bottom, .horizontal], 16)
         }.frame(minWidth: 360, minHeight: 320)
     }
 
@@ -140,6 +148,7 @@ struct DocumentInformationView: View {
         clip.sourceFormat = format
         editor.change(to: clip, playhead: editor.position, selected: editor.selection, name: "Edit File Information")
         original = draft
+        dismiss?()
         job.outputs = [.init(text: "Information updated. Save the document to write it to the file.")]
     }
 }

@@ -116,9 +116,11 @@ struct SpeedMeasurementView: View {
                                 channelPicker(count: device.channels, selection: $model.channel)
                             }
                         } else {
+                            let tracks = model.tracks
+                            let names = TrackNames(tracks: tracks)
                             Picker("Track", selection: $model.track) {
                                 if model.selectedTrack == nil { Text("Choose a track").tag(Optional<UUID>.none) }
-                                ForEach(model.tracks) { track in Text(track.name).tag(Optional(track.id)) }
+                                ForEach(tracks) { track in Text(names[track]).tag(Optional(track.id)) }
                             }
                             .accessibilityIdentifier("speedMeasurement.track")
                             .disabled(model.tracks.isEmpty)

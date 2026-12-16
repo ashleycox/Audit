@@ -4,6 +4,7 @@ struct AmplitudeStatisticsView: View {
     let clip: AudioClip
     let selection: Range<Int>
     let job: ToolWork
+    var dismiss: (() -> Void)?
     @State private var entireFile = false
     @State private var results: [ChannelStatistics] = []
 
@@ -33,6 +34,12 @@ struct AmplitudeStatisticsView: View {
                 }
             }.textSelection(.enabled)
             ToolResults(job: job)
+            if let dismiss {
+                HStack {
+                    Spacer()
+                    Button("Done", action: dismiss).keyboardShortcut(.cancelAction)
+                }
+            }
         }.padding(16).frame(minWidth: 380, minHeight: 300)
             .onAppear { entireFile = selection.isEmpty; analyse() }
             .onChange(of: entireFile) { _, _ in analyse() }

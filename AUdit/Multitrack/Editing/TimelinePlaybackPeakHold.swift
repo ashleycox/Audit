@@ -27,10 +27,8 @@ struct TimelinePlaybackPeakHold {
 
     mutating func stop() {
         live = TimelineMeterLevels()
-        for channel in master.keys { master[channel]?.stop(profiles.master) }
-        for track in tracks.keys { tracks[track]?.stop(profiles.track) }
-        if profiles.master.resetWhenStopped { master = master.filter(\.value.clipped) }
-        if profiles.track.resetWhenStopped { tracks = tracks.filter(\.value.clipped) }
+        MeterHold.stop(&master, profile: profiles.master)
+        MeterHold.stop(&tracks, profile: profiles.track)
     }
 
     mutating func reset() { tracks = [:]; master = [:] }

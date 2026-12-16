@@ -9,6 +9,7 @@ extension EditorSession {
         if AnalysisWindows.commands.contains(command), let analysisDocument {
             return AnalysisWindows.can(command, document: analysisDocument)
         }
+        if command == .toggleInspector || command == .selectionDetails { return true }
         if command == .toggleSelectionControls || command == .toggleTransportControls || command == .restoreVisibleControls { return true }
         if command == .compareEdit { return showsEditComparison || SelectionEndsTarget.waveform(self).canCompareCurrentSelection }
         // Stop stays reachable when a separate edit audition owns playback, regardless of the

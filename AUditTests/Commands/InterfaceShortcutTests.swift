@@ -279,7 +279,7 @@ import Testing
         #expect(!topLevel.perform())
     }
 
-    @Test func effectMenuDisablesCategoriesAndCommandsForEmptyAudio() throws {
+    @Test func effectsMenuSeparatesTrackSetupFromProcessingSelectedSamples() throws {
         let previous = NSApp.mainMenu
         let doc = SoundDocument()
         NSDocumentController.shared.addDocument(doc)
@@ -292,11 +292,15 @@ import Testing
         window.makeMain()
         window.makeKey()
         let effects = try #require(NSApp.mainMenu?.item(withTitle: "Effects")?.submenu)
-        func leaves(_ menu: NSMenu) -> [NSMenuItem] {
-            menu.items.filter { !$0.isSeparatorItem }.flatMap { item in [item] + (item.submenu.map(leaves) ?? []) }
+        func entries(_ menu: NSMenu) -> [NSMenuItem] {
+            menu.items.filter { !$0.isSeparatorItem }.flatMap { item in [item] + (item.submenu.map(entries) ?? []) }
         }
         menus.menuNeedsUpdate(effects)
-        #expect(leaves(effects).allSatisfy { !$0.isEnabled })
+        // A new sound can be set up with track inserts before recording.
+        // Compare every item, including submenu headings, to catch any
+        // enabled processor hidden behind a disabled category.
+        let empty = entries(effects).filter(\.isEnabled).map(\.title)
+        #expect(empty == [EditorCommand.trackEffects.title, EditorCommand.effectSettings.title])
         let editor = try #require(doc.session)
         #expect(editor.canPerform(.record))
         #expect(editor.canPerform(.insertSilence))
@@ -306,6 +310,10 @@ import Testing
         #expect(effects.item(withTitle: EditorCommand.changeVolume.title)?.isEnabled == true)
         editor.select(1..<1)
         menus.menuNeedsUpdate(effects)
-        #expect(leaves(effects).allSatisfy { !$0.isEnabled })
+        // The rack can be set up on the whole sound at a collapsed cursor.
+        let collapsed = entries(effects).filter(\.isEnabled).map(\.title)
+        #expect(collapsed == [
+            EditorCommand.effectsRack.title, EditorCommand.trackEffects.title, EditorCommand.effectSettings.title
+        ])
     }
 }

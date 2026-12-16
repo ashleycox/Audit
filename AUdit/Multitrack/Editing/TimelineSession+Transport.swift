@@ -154,6 +154,7 @@ extension TimelineSession {
                     readMeters = source.cachedLevels(at:)
                 }
                 guard let self else { return }
+                self.notices.playbackResumed()
                 self.playing = true
                 self.activeMeterRead = readMeters
                 self.status = self.playbackPurpose.status(rate: velocity)
@@ -176,31 +177,37 @@ extension TimelineSession {
                         // Use the audible clock for both the playhead and meter bin. The producer
                         // works ahead of the device and can already have rendered a later block.
                         let audibleFrame = self.transport.currentFrame
-                        let levels = readMeters(audibleFrame)
-                        self.masterLevels = levels.master
-                        self.trackLevels = levels.tracks
-                        if !levels.master.isEmpty || !levels.tracks.isEmpty {
-                            self.playbackPeakHold.update(levels, at: ProcessInfo.processInfo.systemUptime,
-                                                         profiles: profiles)
-                        }
-                        if !self.timelineRulerScrubbing, let peak = levels.master.max() {
-                            self.speech.reportMeter(peak: levels.masterOverloads.isEmpty ? 0 : 1, name: "Master output",
-                                                    state: self.speechState, reading: profiles.master.label(peak))
-                        }
-                        if !self.keepsPlayhead {
-                            self.position = min(self.duration, max(0, audibleFrame))
-                            self.follow()
-                        } else if self.auditionPosition != nil {
-                            self.auditionPosition = min(self.duration, max(0, audibleFrame))
-                        }
+                        self.refreshPlayback(at: audibleFrame, levels: readMeters(audibleFrame), profiles: profiles,
+                                             time: ProcessInfo.processInfo.systemUptime)
                     }
                 }
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
                 self?.halt()
                 self?.status = "Stopped"
-                self?.reportPlaybackError(error.localizedDescription, purpose: purpose)
+                self?.reportPlaybackError(OperationIssue(error, context: .playback).explanation, purpose: purpose)
             }
+        }
+    }
+
+    /// Apply one reading from the audible clock. Meter hold times use the UI
+    /// clock, independent of transport speed and jumps in the project timeline.
+    func refreshPlayback(at audibleFrame: Int, levels: TimelineMeterLevels,
+                         profiles: TimelineMeterProfiles, time: TimeInterval) {
+        masterLevels = levels.master
+        trackLevels = levels.tracks
+        if !levels.master.isEmpty || !levels.tracks.isEmpty {
+            playbackPeakHold.update(levels, at: time, profiles: profiles)
+        }
+        if !timelineRulerScrubbing, let peak = levels.master.max() {
+            speech.reportMeter(peak: levels.masterOverloads.isEmpty ? 0 : 1, name: "Master output",
+                               state: speechState, reading: profiles.master.label(peak))
+        }
+        if !keepsPlayhead {
+            position = min(duration, max(0, audibleFrame))
+            follow()
+        } else if auditionPosition != nil {
+            auditionPosition = min(duration, max(0, audibleFrame))
         }
     }
 
@@ -266,6 +273,11 @@ extension TimelineSession {
 
     @discardableResult func perform(_ command: EditorCommand, at hostTime: UInt64?, inputEvent: NSEvent? = nil,
                                     holdingSlowPlayback: Bool = false) -> Bool {
+        if command == .toggleInspector || command == .selectionDetails || command == .showTrackStatus {
+            guard canPerform(command) else { return false }
+            SelectionEndsTarget.project(self).performInspectorCommand(command)
+            return true
+        }
         if command == .toggleSelectionControls || command == .toggleTransportControls || command == .restoreVisibleControls {
             SelectionEndsTarget.project(self).toggleWindowControl(command)
             return true
@@ -283,6 +295,11 @@ extension TimelineSession {
         if let available = canPerformTimelineViewCommand(command) {
             guard available else { return false }
             switch command {
+            case .toggleMixer: toggleMixer()
+            case .toggleProjectOverview: panels.overview.toggle()
+            case .toggleAutomationLane:
+                guard let id = preferredTimelineLane else { return false }
+                toggleAutomationLane(id)
             case .toggleTimelineTrackHeaders: trackHeadersVisible.toggle()
             case .configureTimelineTrackHeaders: trackDialog = .headerControls
             case .toggleTimelineRulerScrub:
@@ -307,8 +324,9 @@ extension TimelineSession {
         }
         if command == .readEditTarget { guard canPerform(command) else { return false }; readEditTarget(); return true }
         if captureStarting {
+            if command == .readTrack, canPerform(command) { readTracks(); return true }
             guard command == .stop || command == .stopRecording else { return false }
-            captureTransition?.cancel()
+            cancelRecordingStart()
             return true
         }
         if recording || checkingInputs {
@@ -343,6 +361,10 @@ extension TimelineSession {
         }
         if let interval = command.timeSeek {
             seek(interval.destination(from: frame, end: duration, rate: rate, forward: command == interval.forward), input: seekInput)
+            return true
+        }
+        if let gain = command.masterGainDB {
+            setMasterGain(gain)
             return true
         }
         if performTrackCommand(command) || performPassageCommand(command) { return true }
@@ -449,6 +471,8 @@ extension TimelineSession {
             halt()
             TimingEditor(command: command, source: target.clip, defaults: defaults, clip: target).show(defaults: defaults)
         case .exportTimeline: InterchangeWindow(project, defaults: defaults).show(in: NSApp.mainWindow)
+        case .linkTrackMoves, .unlinkTrackMoves: groupSelection(command == .linkTrackMoves)
+        case .checkProjectPlugins: checkPlugins(force: true)
         case .projectSettings: showProjectSettings()
         case .importAudioIntoTrack: return chooseAudioForTrack(at: frame)
         case .crossfadeAtCut: return openCrossfade(at: frame)
@@ -461,7 +485,10 @@ extension TimelineSession {
         case .readFinish: speech.read("Selection finish", frames: selection.upperBound, rate: rate)
         case .readLength: speech.read("Selection length", frames: selection.count, rate: rate, contextFrame: selection.lowerBound)
         case .readPosition: speech.read("Playhead", frames: frame, rate: rate)
-        case .record: if recording { finishRecording() } else { startRecording() }
+        case .setupRecording: return showRecordingSetup()
+        case .record:
+            if canCheckArmedInputs { startRecording() }
+            else { return showRecordingSetup() }
         default: return false
         }
         return true
@@ -490,7 +517,7 @@ extension TimelineSession {
 
     private func reportPlaybackError(_ message: String, purpose: TimelinePlaybackPurpose) {
         if case .previewCrossfade = purpose { crossfadePreviewError = message }
-        else { errorMessage = message }
+        else { warn(message, playback: true) }
     }
 
     private func readPlaybackLevels() {
@@ -544,19 +571,26 @@ extension TimelineSession {
                 + (levels.masterOverloads.contains(side) ? ", clipped" : "")
         }
         for track in tracks {
-            fields.append("\(track.name), \(profiles.track.measurementName), \(profiles.track.label(levels.tracks[track.id] ?? 0))"
+            fields.append("\(trackNames[track]), \(profiles.track.measurementName), \(profiles.track.label(levels.tracks[track.id] ?? 0))"
                           + (levels.trackOverloads.contains(track.id) ? ", clipped" : ""))
         }
         speech.speak(fields.joined(separator: ". "))
     }
 
     private func readTracks() {
-        let descriptions = project.tracks.filter { selectedTracks.contains($0.id) }.map { track in
-            var fields = [track.name, "\(track.regions.count) clips", "Gain \(track.gainDB.formatted()) decibels"]
+        let plan = displayedRecordingPlan
+        let descriptions = recordingReadTargets.map { track in
+            var fields = [trackNames[track], "\(track.regions.count) clips", "Gain \(track.gainDB.formatted()) decibels"]
             if track.muted { fields.append("muted") }
             if track.solo { fields.append("solo") }
-            if track.armed { fields.append("armed") }
-            if let value = trackLevels[track.id] {
+            if track.armed {
+                fields.append("armed")
+                if plan.routes[track.id] == nil {
+                    if plan.skipsTracks { fields.append(recording ? "skipped in this take" : "will skip") }
+                    else { fields.append("check recording input") }
+                }
+            }
+            if !captureStarting, let value = trackLevels[track.id] {
                 let input = recording || checkingInputs
                 let profile = input ? playbackPeakHold.input.current.profile : playbackPeakHold.profiles.track
                 fields.append("\(input ? "Input" : "Track") \(profile.measurementName) \(profile.label(value))")

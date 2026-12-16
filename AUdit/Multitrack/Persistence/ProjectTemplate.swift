@@ -89,11 +89,20 @@ enum DocumentDefaults {
         return templates
     }
 
-    static func newProject(in defaults: UserDefaults = .standard) -> TimelineProject {
-        if let name = defaults.string(forKey: "newProjectTemplate"),
-           let templates = try? templates(in: defaults),
-           let template = templates.first(where: { $0.name == name }) { return template.project }
+    /// Resolve the saved name against the same validated library for both
+    /// the launch window and the project it creates. A missing template
+    /// falls back to the empty project and its own sample rate.
+    static func startingTemplate(in defaults: UserDefaults) -> ProjectTemplate? {
+        guard let name = defaults.string(forKey: "newProjectTemplate"), !name.isEmpty else { return nil }
+        return try? templates(in: defaults).first { $0.name == name }
+    }
+
+    static func emptyProjectRate(in defaults: UserDefaults) -> Double {
         let rate = defaults.integer(forKey: "newProjectRate")
-        return TimelineProject(sampleRate: Double(rates.contains(rate) ? rate : 48_000))
+        return Double(rates.contains(rate) ? rate : 48_000)
+    }
+
+    static func newProject(in defaults: UserDefaults = .standard) -> TimelineProject {
+        startingTemplate(in: defaults)?.project ?? TimelineProject(sampleRate: emptyProjectRate(in: defaults))
     }
 }

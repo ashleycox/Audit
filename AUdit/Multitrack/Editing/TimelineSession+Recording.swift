@@ -4,12 +4,24 @@ import CoreAudioKit
 import SwiftUI
 
 extension TimelineSession {
+    /// Stop may arrive while a line check is still releasing its device.
+    /// Cancel only the pending take then, allowing the check to finish saving
+    /// live effect edits. Once startup owns the device it handles cancellation.
+    func cancelRecordingStart() {
+        if recordAfterCheck != nil {
+            recordAfterCheck = nil
+            captureStarting = false
+            status = "Finishing input check"
+        } else {
+            captureTransition?.cancel()
+        }
+    }
+
     /// Capture may still be opening the device, switching from monitoring, or committing a stopped take.
     func finishCaptureForClose() -> Task<Bool, Never>? {
-        recordAfterCheck = false
         // Close must settle whichever capture phase is active. Cancel startup, finish a recording,
         // or end input checking before reviewing the document.
-        if captureStarting { captureTransition?.cancel() }
+        if captureStarting { cancelRecordingStart() }
         else if recording { finishRecording() }
         else if checkingInputs { endInputCheck() }
         guard let transition = captureTransition else { return nil }
@@ -32,11 +44,32 @@ extension TimelineSession {
     }
 
     func refreshInputs() async {
-        do {
-            let choices = try await Task.detached { try CaptureHardware.sources() }.value
-            availableInputs = EquipmentRole.inputChoices(defaults) + choices
+        await refreshInputs { try await Task.detached { try CaptureHardware.sources() }.value }
+    }
+
+    /// Manual refreshes, a setup sheet and hardware changes can overlap.
+    /// A slow scan must not roll the displayed routes back to older devices.
+    func refreshInputs(discover: @Sendable () async throws -> [InputChoice]) async {
+        guard !Task.isCancelled else { return }
+        if let recordingInventory {
+            availableInputs = recordingInventory.inputs
+            return
         }
-        catch { errorMessage = error.localizedDescription }
+        let request = UUID()
+        inputRefreshToken = request
+        defer { if inputRefreshToken == request { inputRefreshToken = nil } }
+        do {
+            let choices = try await discover()
+            try Task.checkCancellation()
+            guard inputRefreshToken == request else { return }
+            availableInputs = EquipmentRole.inputChoices(defaults) + choices
+        } catch {
+            guard !Task.isCancelled, inputRefreshToken == request else { return }
+            // Preserve assigned routes but invalidate a previous scan so
+            // an unavailable input cannot still be reported as ready.
+            availableInputs = []
+            errorMessage = OperationIssue(error, context: .recording).explanation
+        }
     }
 
     /// Resolve the requested folder before opening the hardware. A temporary
@@ -61,21 +94,48 @@ extension TimelineSession {
         }
     }
 
-    func startRecording(checking: Bool = false, intoLanes: Bool = false) {
+    /// The first recording is staged outside the document so cancelling a
+    /// count-in or losing a device cannot leave a silent, armed track behind.
+    /// This snapshot also gives monitoring and preflight the same route.
+    var captureProject: TimelineProject {
+        var snapshot = project
+        if let firstRecordingTrack, snapshot.tracks.isEmpty { snapshot.tracks = [firstRecordingTrack] }
+        return snapshot
+    }
+
+    /// Read input levels during a first take without inserting a fictitious
+    /// selection in the empty project.
+    var recordingReadTargets: [TimelineTrack] {
+        if let firstRecordingTrack { return [firstRecordingTrack] }
+        return project.tracks.filter { selectedTracks.contains($0.id) }
+    }
+
+    func startRecording(checking: Bool = false, intoLanes: Bool = false,
+                        firstTrack: TimelineTrack? = nil, after inputCheck: Task<Void, Never>? = nil) {
         if checkingInputs {
             endInputCheck(andRecord: !checking)
             return
         }
-        guard editingAvailable else { return }
-        let armed = project.tracks.filter(\.armed)
-        guard !armed.isEmpty, armed.allSatisfy({ !$0.locked && $0.input != nil }) else {
-            errorMessage = "Choose an input and arm at least one unlocked track. Each armed track needs a recording input."
+        guard canSetUpRecording else { return }
+        if let firstTrack {
+            guard project.tracks.isEmpty, !checking, !intoLanes, firstTrack.armed,
+                  firstTrack.input != nil, !firstTrack.locked else { return }
+        }
+        var snapshot = project
+        if let firstTrack { snapshot.tracks = [firstTrack] }
+        let plan = recordingPlan(for: snapshot.tracks)
+        guard plan.canRecord else {
+            errorMessage = plan.problem ?? "Choose an input and arm at least one unlocked track."
             return
         }
+        let armed = snapshot.tracks.filter(\.armed)
+        let destinations = armed.filter { plan.routes[$0.id] != nil }
+        firstRecordingTrack = firstTrack
+        activeRecordingPlan = plan
         // Arm tracks for capture independently of the monitor mix. A muted or unsoloed armed track
         // can write a take without feeding the listening output.
-        let monitored = Set(project.monitoredTracks.map(\.id))
-        let inputs = Self.recordingInputs(armed, monitoring: monitored)
+        let monitored = Set(snapshot.monitoredTracks.map(\.id)).intersection(plan.routes.keys)
+        let inputs = recordingInputs(armed, monitoring: monitored)
         halt()
         anchor = position
         recordOrigin = anchor
@@ -85,7 +145,7 @@ extension TimelineSession {
         captureStarting = true
         recordingSeconds = 0
         playbackPeakHold.input = RecordingMeters()
-        recordingSource = armed.map(\.name).joined(separator: ", ")
+        recordingSource = plan.connected.joined(separator: ", ")
         status = checking ? "Preparing input check" : "Preparing recording"
         let projectDomain = preferences?.domain
         let requestedFolder = defaults.data(forKey: "takesFolder")
@@ -100,22 +160,28 @@ extension TimelineSession {
         let captionSettings = SpeechAnalysisPreferences(defaults: defaults)
         let captionLocale = !checking && defaults.bool(forKey: SpeechAnalysisPreferences.Key.live) ? captionSettings.locale : nil
         let captionConfidence = captionSettings.minimumConfidence
-        let captionTrack = armed.first { selectedTracks.contains($0.id) }?.id
+        let captionTrack = destinations.first { selectedTracks.contains($0.id) }?.id ?? destinations.first?.id
         let capture = recorder
-        let snapshot = project
+        let startCapture = self.startCapture
         let availability = pluginCheck
         captureTransition = Task { [weak self] in
             defer {
                 self?.captureTransition = nil
                 self?.captureStarting = false
                 self?.busy = false
-                if self?.recording == false, self?.checkingInputs == false { self?.status = "Stopped" }
+                if self?.recording == false, self?.checkingInputs == false {
+                    self?.firstRecordingTrack = nil
+                    self?.activeRecordingPlan = nil
+                    self?.status = "Stopped"
+                }
             }
             do {
+                await inputCheck?.value
+                try Task.checkCancellation()
                 let destination = checking ? nil : try await Self.recordingFolder(requestedFolder)
                 let missing = try await availability?.value ?? []
                 try Task.checkCancellation()
-                for track in armed where monitored.contains(track.id) {
+                for track in destinations where monitored.contains(track.id) {
                     let affected = track.inserts.filter { !$0.bypassed && missing.contains($0.descriptor) }.map { $0.descriptor.name }
                     guard affected.isEmpty else {
                         throw TimelineFailure.invalid("Restore or bypass the unavailable effects on “\(track.name)” before monitoring, or turn off input monitoring.\n" + affected.joined(separator: "\n"))
@@ -155,14 +221,17 @@ extension TimelineSession {
                     cue = try await prepareLead(lead, before)
                 }
                 try Task.checkCancellation()
-                try await capture.start(inputs, projectRate: projectRate, at: start, checking: checking, mix: master, cue: cue,
-                                        captionLocale: captionLocale, soundConfidence: captionConfidence, captionTrack: captionTrack,
-                                        warningOptions: warnings, projectDomain: projectDomain, takeFolder: destination, leadIn: lead) { [weak self] schedule in
+                let request = ProjectCaptureRequest(inputs: inputs, plan: plan, rate: projectRate, frame: start, checking: checking,
+                                                    mix: master, cue: cue, captionLocale: captionLocale,
+                                                    captionConfidence: captionConfidence, captionTrack: captionTrack,
+                                                    warnings: warnings, domain: projectDomain, destination: destination,
+                                                    lead: lead) { [weak self] schedule in
                     if self?.captureStarting == true { self?.cueSchedule = schedule }
                 }
+                try await startCapture(capture, request)
                 let source = await capture.sourceSummary()
                 guard let self, !Task.isCancelled else { await capture.discardActiveResources(); return true }
-                self.recordingSource = source
+                self.recordingSource = source ?? self.recordingSource
                 self.recording = !checking
                 self.checkingInputs = checking
                 self.monitorStatus = nil
@@ -221,7 +290,12 @@ extension TimelineSession {
                 }
                 return true
             } catch is CancellationError { return true }
-            catch { self?.errorMessage = error.localizedDescription; return false }
+            catch {
+                guard !Task.isCancelled else { return true }
+                if let changed = error as? ProjectRecordingPlan.ChangedInputs { self?.applyInputChange(changed) }
+                self?.errorMessage = OperationIssue(error, context: .recording).explanation
+                return false
+            }
         }
     }
 
@@ -242,6 +316,10 @@ extension TimelineSession {
             defer {
                 captureTransition = nil
                 finishingRecording = false
+                firstRecordingTrack = nil
+                activeRecordingPlan = nil
+                // A failed first take has no project frames to navigate.
+                position = min(position, duration)
                 busy = false
                 status = "Stopped"
             }
@@ -253,12 +331,12 @@ extension TimelineSession {
                 recoveryFolders.insert(result.recoveryFolder)
                 do { try placeRecording(result, at: result.origin ?? measuredOrigin) }
                 catch {
-                    throw TimelineFailure.invalid(error.localizedDescription + " The original audio is in " + result.recoveryFolder.path(percentEncoded: false) + ".")
+                    throw TimelineFailure.invalid(OperationIssue(error, context: .recording).explanation + " The original audio is in " + result.recoveryFolder.path(percentEncoded: false) + ".")
                 }
                 if let message = result.warning ?? warning { errorMessage = message; return false }
                 return true
             } catch is CancellationError { return false }
-            catch { errorMessage = error.localizedDescription; return false }
+            catch { errorMessage = OperationIssue(error, context: .recording).explanation; return false }
         }
     }
 
@@ -266,7 +344,7 @@ extension TimelineSession {
         guard origin > Int.min else { throw AudioEditError.invalidRange }
         var firstStart: Int?
         var warningBounds: [UUID: Range<Int>] = [:]
-        var next = project
+        var next = captureProject
         next.masterInserts = result.masterInserts
         let pass = UUID(), originalPass = UUID()
         var end = 0
@@ -299,6 +377,9 @@ extension TimelineSession {
         guard commitCapture(next, action: recordingToLanes ? "Record New Take" : "Record Tracks", selecting: start..<end) else {
             throw TimelineFailure.invalid("The take could not be added to the project.")
         }
+        // Only a completed first take should move keyboard focus away
+        // from the empty editor. Undo removes both its track and its clip.
+        if let firstRecordingTrack { requestTrackFocus(firstRecordingTrack.id) }
         // Repeat from the requested punch position, not a latency-adjusted
         // region boundary. Otherwise each successive pass drifts.
         if recordingToLanes { position = min(duration, max(0, anchor)) }
@@ -349,7 +430,14 @@ extension TimelineSession {
         closeLiveEditors()
         recordTask?.cancel()
         checkingInputs = false
-        recordAfterCheck = andRecord
+        recordAfterCheck = andRecord ? recordingPlan : nil
+        if let plan = recordAfterCheck {
+            activeRecordingPlan = plan
+            recordingSource = plan.connected.joined(separator: ", ")
+            cueSchedule = nil
+            captureStarting = true
+            status = "Preparing recording"
+        }
         busy = true
         inputPeak = 0
         trackLevels = [:]
@@ -357,6 +445,10 @@ extension TimelineSession {
         captureTransition = Task { [weak self] in
             let chains = await capture.stopChecking()
             guard let self else { return false }
+            let plan = self.recordAfterCheck
+            self.recordAfterCheck = nil
+            self.captureStarting = false
+            self.activeRecordingPlan = nil
             self.captureTransition = nil
             self.busy = false
             guard !Task.isCancelled else { return false }
@@ -372,7 +464,13 @@ extension TimelineSession {
             self.status = "Stopped"
             if changed, !self.commitCapture(next, action: "Monitor Effects") { return false }
             if let warning = chains.warning { self.errorMessage = warning; return false }
-            if self.recordAfterCheck { self.recordAfterCheck = false; self.startRecording() }
+            if let plan {
+                guard self.recordingPlan == plan else {
+                    self.errorMessage = ProjectRecordingPlan.ChangedInputs(available: self.availableInputs).localizedDescription
+                    return false
+                }
+                self.startRecording()
+            }
             return true
         }
     }
@@ -400,7 +498,7 @@ extension TimelineSession {
 
     func showRecordedTakes() {
         do { NSWorkspace.shared.open(try WorkingFolders.takes(in: defaults)) }
-        catch { errorMessage = error.localizedDescription }
+        catch { errorMessage = OperationIssue(error, context: .recording).explanation }
     }
 
     func exportMix(to url: URL, codec: AudioEncoding) {
@@ -427,63 +525,83 @@ extension TimelineSession {
     /// Setting up a track and starting a take are distinct operations.
     /// Check Armed Inputs and Record Take must never open a setup sheet or
     /// start with incomplete routes just because Record is now available.
-    var canSetUpRecording: Bool { editingAvailable && !project.tracks.isEmpty }
+    var canSetUpRecording: Bool { editingAvailable && !captureStarting && !finishingRecording }
 
-    enum ArmedInputs {
-        case unconfigured, unavailable, ready, partial
-
-        var canRecord: Bool { self == .ready || self == .partial }
+    func recordingPlan(for tracks: [TimelineTrack], available: [InputChoice]? = nil) -> ProjectRecordingPlan {
+        ProjectRecordingPlan(tracks: tracks, names: trackNames, available: available ?? discoveredInputs,
+                             defaults: defaults, maySkip: preferences != nil && defaults.bool(forKey: "recordAvailableInputs"))
     }
 
-    /// Use the last inventory only to decide whether to open setup. A take
-    /// always validates its own fresh inventory before opening any device.
-    /// Never substitute another microphone for a missing input or role.
-    func armedInputs(in tracks: [TimelineTrack], available: [InputChoice]) -> ArmedInputs {
-        let armed = tracks.filter(\.armed)
-        guard !armed.isEmpty, armed.allSatisfy({ !$0.locked && $0.input != nil }) else { return .unconfigured }
-        guard !available.isEmpty else { return .ready }
-        let connected = armed.count { track in
-            guard let input = track.input, let route = try? EquipmentRole.resolved(input, defaults: defaults) else { return false }
-            return available.contains { route.isAvailable(in: $0) }
-        }
-        if connected == armed.count { return .ready }
-        return connected > 0 && preferences != nil && defaults.bool(forKey: "recordAvailableInputs") ? .partial : .unavailable
+    var recordingPlan: ProjectRecordingPlan { recordingPlan(for: project.tracks) }
+
+    /// During a line check, the recording controls describe the next take,
+    /// including a device that has just returned. Freeze that list from the
+    /// moment the take starts, so reconnecting cannot rewrite its history.
+    var displayedRecordingPlan: ProjectRecordingPlan {
+        if captureStarting || recording, let activeRecordingPlan { return activeRecordingPlan }
+        return recordingPlan
+    }
+
+    func applyInputChange(_ change: ProjectRecordingPlan.ChangedInputs) {
+        inputRefreshToken = nil
+        availableInputs = EquipmentRole.inputChoices(defaults) + change.available
     }
 
     /// Keep monitoring, panning and plug-in routing identical between
     /// checking a draft in setup and recording its committed tracks.
-    static func recordingInputs(_ armed: [TimelineTrack], monitoring: Set<UUID>) -> [ArmedInput] {
+    func recordingInputs(_ armed: [TimelineTrack], monitoring: Set<UUID>) -> [ArmedInput] {
         armed.compactMap { track in
             guard let input = track.input else { return nil }
-            return ArmedInput(track: track.id, route: input, name: track.name, monitors: monitoring.contains(track.id),
+            let label = trackNames[track]
+            return ArmedInput(track: track.id, route: input, name: track.name,
+                              numberedName: label == track.name ? nil : label, monitors: monitoring.contains(track.id),
                               gainDB: track.gainDB, pan: track.pan, stereoPanning: track.usesStereoPan,
                               depth: track.depth, format: track.format, inserts: track.inserts)
         }
     }
 
-    var canCheckArmedInputs: Bool {
-        canSetUpRecording && armedInputs(in: project.tracks, available: availableInputs).canRecord
-    }
+    var canCheckArmedInputs: Bool { canSetUpRecording && recordingPlan.canRecord }
 
     var recordButtonTitle: String {
         if recording { return "Finish Recording" }
-        if checkingInputs || canCheckArmedInputs { return "Record Armed Tracks" }
+        if checkingInputs || canCheckArmedInputs {
+            return recordingPlan.skipsTracks ? "Record Available Tracks" : "Record Armed Tracks"
+        }
         return "Record…"
+    }
+
+    var recordButtonValue: String {
+        guard !recording, checkingInputs || canSetUpRecording else { return "" }
+        let plan = recordingPlan
+        return plan.isEmpty ? "" : plan.summary
+    }
+
+    /// SwiftUI can announce the reviewed tracks as a value even when
+    /// help tags are off. Its hint only needs to describe the action.
+    var recordButtonHint: String {
+        if recording || !canSetUpRecording && !checkingInputs { return recordButtonHelp }
+        if checkingInputs { return recordingPlan.canRecord ? "Finish the input check and record." : "Finish the input check to change inputs." }
+        if recordingPlan.isEmpty { return recordButtonHelp }
+        return canCheckArmedInputs ? "Record at the playhead." : "Open recording setup."
     }
 
     var recordButtonHelp: String {
         if recording { return "Stop recording and keep this take." }
-        if checkingInputs { return "Finish the input check and record the armed tracks." }
         if captureStarting || finishingRecording { return status }
-        if project.tracks.isEmpty { return "Add a track to set up recording." }
-        if !editingAvailable { return "Finish the current operation before recording." }
-        switch armedInputs(in: project.tracks, available: availableInputs) {
-        case .unconfigured: return "Choose inputs, arm tracks and check recording levels."
-        case .unavailable: return "Reconnect an armed input or change it in recording setup."
-        case .partial: return "Record the connected inputs and skip unavailable armed tracks."
-        case .ready: break
-        }
-        return project.tracks.filter(\.armed).count == 1
-            ? "Start recording on the armed track." : "Start recording on the armed tracks."
+        if !checkingInputs && !editingAvailable { return "Finish the current operation before recording." }
+        if project.tracks.isEmpty { return "Choose an input and record on a new track." }
+        let plan = recordingPlan
+        if let problem = plan.problem { return problem }
+        if plan.isEmpty { return "Choose inputs, arm tracks and check recording levels." }
+        if checkingInputs { return "Finish the input check. " + plan.summary }
+        return plan.summary
+    }
+
+    /// Keep the shortcut, menu and toolbar guidance in sync while continuing
+    /// to use the existing command IDs and custom keyboard assignments.
+    func recordingHelp(for command: EditorCommand) -> String? {
+        if command == .record { return recordButtonHelp }
+        if command == .recordTake, canPerform(command) { return "Record a separate take and return to the starting frame. " + recordingPlan.summary }
+        return nil
     }
 }

@@ -36,7 +36,7 @@ import AppKit
     static func alert(for url: URL, summary: String? = nil) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Save the mix to “" + url.lastPathComponent + "”?"
-        alert.informativeText = "This writes the audible mix to the audio file. To keep separate tracks, effects and recording settings for later editing, save a project."
+        alert.informativeText = "Save Mix writes the audio you hear. Choose Save Project As to keep the tracks, effects and recording settings editable."
         if let summary { alert.informativeText += "\n\n" + summary }
         alert.addButton(withTitle: "Save Mix")
         alert.addButton(withTitle: "Save Project As…")

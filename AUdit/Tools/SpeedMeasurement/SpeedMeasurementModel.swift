@@ -124,8 +124,10 @@ import UniformTypeIdentifiers
                   SpeedInputCapture.channelCounts.contains(route.channels), (0..<route.channels).contains(trackChannel),
                   let choice = choices.first(where: { $0.id == route.source }),
                   route.firstChannel < choice.channels, route.channels <= choice.channels - route.firstChannel else { return nil }
+            let name = TrackNames(tracks: tracks)[selectedTrack]
+            let label = name.hasPrefix("Track ") ? name : "Track " + name
             return Input(route: route, offset: trackChannel,
-                         label: "Track \(selectedTrack.name), \(choice.name), channel \(route.firstChannel + trackChannel + 1)")
+                         label: "\(label), \(choice.name), channel \(route.firstChannel + trackChannel + 1)")
         }
     }
 

@@ -80,6 +80,9 @@ struct ClipGainTests {
         }
         try #require(try control("clip.gain", action: "Focus").perform())
         let field = try #require(window.firstResponder as? NSTextView)
+        // Leaving a numeric field should not trigger a pending spell check
+        // or let data detectors reinterpret a gain or frame position.
+        #expect(field.enabledTextCheckingTypes == 0)
         field.insertText("25", replacementRange: NSRange(location: 0, length: field.string.utf16.count))
         await Task.yield()
         #expect(try !control("Apply", action: "Activate").perform())
@@ -87,7 +90,9 @@ struct ClipGainTests {
         field.insertText("-6", replacementRange: NSRange(location: 0, length: field.string.utf16.count))
         await Task.yield()
         try captureQualityWindow(window, name: "clip-settings-valid-compact-dark", appearance: .darkAqua)
-        window.setContentSize(NSSize(width: 620, height: 420))
+        // A 420-point height would crop both buttons in an offscreen host.
+        // Exercise the expanded layout above the sheet's minimum height.
+        window.setContentSize(NSSize(width: 620, height: 580))
         try captureQualityWindow(window, name: "clip-settings-valid-large-light", appearance: .aqua)
 
         let undo = UndoManager()

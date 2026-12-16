@@ -173,3 +173,53 @@ extension ShortcutCatalogueTests {
         try captureQualityWindow(window, name: "review-keys-dark", appearance: .darkAqua)
     }
 }
+
+extension ShortcutCatalogueTests {
+    /// Use the live field editor and the same actions as a user binding.
+    /// Choosing a conflicting name must leave the text available to correct.
+    @Test func correctingAPresetNameKeepsTheDraftAndCopiesTheBindings() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ShortcutStore(defaults: defaults)
+        let original = store.active
+        let host = ShortcutSurface.hosting(ShortcutPresetCopy(store: store).background(Color(nsColor: .windowBackgroundColor)))
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let router = InterfaceShortcuts()
+        func control(_ name: String, action: String = "Activate") throws -> InterfaceShortcuts.Action {
+            host.view.layoutSubtreeIfNeeded()
+            // Text fields also expose a native context menu. Request Focus
+            // explicitly to keep this check within the offscreen responder.
+            let item = try #require(router.controls(in: window).first {
+                $0.target.controlName == name && $0.target.controlAction == action
+            }, "\(name)")
+            #expect(SettingsControlShortcuts.targets.contains(item.target))
+            return item
+        }
+        await Task.yield()
+        #expect(try control("shortcuts.cancelCopy").enabled)
+        #expect(try !control("shortcuts.copy").enabled)
+        let input = try control("shortcuts.copyName", action: "Focus")
+        _ = input.perform()
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.insertText("Default", replacementRange: .init(location: 0, length: 0))
+        await Task.yield()
+        #expect(try !control("shortcuts.copy").enabled)
+        #expect(store.active == original)
+        #expect(editor.string == "Default")
+        window.setContentSize(host.view.fittingSize)
+        try captureQualityWindow(window, name: "shortcut-copy-error", appearance: .darkAqua)
+        editor.insertText("Interview", replacementRange: .init(location: 0, length: 7))
+        await Task.yield()
+        let copy = try control("shortcuts.copy")
+        #expect(copy.enabled)
+        window.setContentSize(host.view.fittingSize)
+        try captureQualityWindow(window, name: "shortcut-copy", appearance: .aqua)
+        _ = copy.perform()
+        #expect(store.activeName == "Interview")
+        #expect(store.active.bindings == original.bindings)
+        #expect(!window.isVisible)
+    }
+}

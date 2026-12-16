@@ -85,9 +85,21 @@ final class HelpTags: NSObject, NSViewToolTipOwner {
         let role = AUditControlString(element, NSAccessibility.Attribute.role.rawValue)
         let attributes: [NSAccessibility.Attribute] = role == NSAccessibility.Role.staticText.rawValue
             ? [.title, .description, .value] : [.title, .description, .placeholderValue]
-        let label = attributes.lazy.map { AUditControlString(element, $0.rawValue) }.first { !$0.isEmpty }
+        let label = attributes.lazy.map {
+            $0 == .title ? AUditControlTitle(element) : AUditControlString(element, $0.rawValue)
+        }.first { !$0.isEmpty }
         guard let label, !label.isEmpty else { return "" }
         switch role {
+        case NSAccessibility.Role.button.rawValue:
+            // If AppKit asks for the window's fallback tooltip instead
+            // of SwiftUI's own, keep the reading on compact buttons too.
+            let selector = #selector(NSAccessibilityProtocol.accessibilityValue)
+            if let button = element as? NSObject, button.responds(to: selector),
+               let value = button.perform(selector)?.takeUnretainedValue() as? String,
+               !value.isEmpty, value != label {
+                return String("\(label) · \(value)".prefix(200))
+            }
+            return String(label.prefix(200))
         case NSAccessibility.Role.checkBox.rawValue, "AXSwitch": return "Turn \(label) on or off."
         case NSAccessibility.Role.slider.rawValue, NSAccessibility.Role.incrementor.rawValue: return "Adjust \(label)."
         case NSAccessibility.Role.popUpButton.rawValue, NSAccessibility.Role.menuButton.rawValue: return "Choose an option for \(label)."
@@ -99,15 +111,16 @@ final class HelpTags: NSObject, NSViewToolTipOwner {
 
     // Propagate the preference recursively so nested and visible menu items apply the same
     // policy.
-    static func apply(to menu: NSMenu, defaults: UserDefaults = .standard) {
+    static func apply(to menu: NSMenu, defaults: UserDefaults = .standard, timeline: TimelineSession? = nil) {
         let enabled = enabled(in: defaults)
         for item in menu.items where !item.isSeparatorItem {
             let contextCommand = EditorCommand.contextMenuCommand(for: item)
             if let contextCommand { item.setAccessibilityIdentifier(contextCommand.contextMenuIdentifier) }
             let command = (item.representedObject as? String).flatMap(EditorCommand.init(rawValue:)) ?? contextCommand
-            item.toolTip = enabled ? command?.helpTagText ?? item.title : nil
-            if let command { item.setAccessibilityHelp(enabled ? command.helpTagText : nil) }
-            if let submenu = item.submenu { apply(to: submenu, defaults: defaults) }
+            let hint = command.flatMap { timeline?.recordingHelp(for: $0) ?? $0.helpTagText }
+            item.toolTip = enabled ? hint ?? item.title : nil
+            if let hint { item.setAccessibilityHelp(enabled && hint != item.title ? hint : nil) }
+            if let submenu = item.submenu { apply(to: submenu, defaults: defaults, timeline: timeline) }
         }
     }
 }
@@ -116,6 +129,12 @@ extension View {
     /// Supplies native hover help and an accessibility hint when help tags are enabled.
     func helpTag(_ explanation: String) -> some View {
         modifier(HelpTagModifier(explanation: explanation))
+    }
+
+    /// Icon buttons and compact readings need their full label or value
+    /// on hover. VoiceOver already speaks that information when focused.
+    func hoverHelpTag(_ reading: String) -> some View {
+        helpTag(reading).accessibilityHint("")
     }
 }
 

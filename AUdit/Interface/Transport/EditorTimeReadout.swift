@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Both editors present the same four clocks. Drop the optional duration
-/// first, then stack values instead of hiding a selection boundary or length.
-struct EditorTimeReadout: View {
+/// Use one status bar in both editors. The reading order stays playhead,
+/// duration, selection, then levels. Put the levels beside the first two
+/// clocks when a single line would clip the selection.
+struct EditorTimeReadout<Meters: View>: View {
     let target: SelectionEndsTarget
-    let showsDuration: Bool
+    let width: CGFloat
+    @ViewBuilder var meters: () -> Meters
     private var display = EditorDisplay()
 
     private var transport: (state: String, frame: Int, recording: Bool) {
@@ -19,37 +21,92 @@ struct EditorTimeReadout: View {
 
     private func time(_ frame: Int) -> String { EditorTime.string(frame: frame, rate: target.rate) }
 
+    /// With nothing to play, show the format the user is about to work
+    /// in. Keep the active clipboard available for the first paste.
+    private var emptyFormat: String? {
+        switch target {
+        case .waveform(let session) where session.clip.frameCount == 0 && !session.isBusy:
+            NewDocumentView.Formats.waveform(session.clip)
+        case .project(let session) where session.project.tracks.isEmpty && session.firstRecordingTrack == nil
+            && !session.busy && !session.captureStarting && !session.checkingInputs && !session.recording:
+            "Multitrack timeline · \(session.rate.formatted()) Hz"
+        default: nil
+        }
+    }
+
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            if showsDuration {
-                HStack(spacing: 12) {
-                    position
-                    boundaries(stacked: false)
-                    activeSlot(compact: false)
-                    Spacer(minLength: 0)
-                    Text("Duration  \(time(target.frames))").foregroundStyle(.secondary)
-                }.fixedSize(horizontal: true, vertical: false)
+        if let emptyFormat {
+            HStack {
+                Text(emptyFormat).accessibilityIdentifier("editor.emptyFormat")
+                Spacer(minLength: 0)
+                activeSlot
             }
-            HStack(spacing: 12) { position; boundaries(stacked: false); activeSlot(compact: true) }.fixedSize()
-            VStack(alignment: .leading, spacing: 3) { positionAndSlot; boundaries(stacked: false) }.fixedSize()
-            VStack(alignment: .leading, spacing: 2) { positionAndSlot; boundaries(stacked: false, compact: true) }.fixedSize()
-            VStack(alignment: .leading, spacing: 2) { positionAndSlot; boundaries(stacked: true) }
+            .font(display.font)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.background.secondary)
+        } else {
+            readings
+        }
+    }
+
+    private var readings: some View {
+        let tight = width < (display.enlarged ? 760 : 575)
+        let inline = width >= (display.enlarged ? 1350 : 990)
+        let layout = inline ? AnyLayout(HStackLayout(spacing: 18)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        return layout {
+            HStack(spacing: 8) {
+                let clocks = tight ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 16))
+                clocks {
+                    position
+                    // Grouped minute counts (1,440:00.000 for a day)
+                    // can push the meter reset button outside a small
+                    // editor. Let just this secondary clock fit the space.
+                    Text("Duration  \(time(target.frames))").foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        .accessibilityIdentifier("editor.duration")
+                }
+                // A stacked selection can straddle the Details button.
+                // Keep both boundaries and the length together after
+                // the clocks, followed by Details and the active slot.
+                .accessibilitySortPriority(2)
+                if !inline {
+                    Spacer(minLength: 0)
+                    levels
+                }
+            }
+            HStack(spacing: tight ? 4 : 10) {
+                selection.accessibilitySortPriority(1)
+                if hasContent {
+                    selectionDetails(abbreviated: tight)
+                }
+                activeSlot
+                Spacer(minLength: 0)
+            }
+            if inline { levels }
         }
         .font(display.timeFont)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.secondary)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Time, selection and levels")
+        .accessibilityIdentifier("editor.timeReadout")
     }
 
-    private var positionAndSlot: some View {
-        HStack(spacing: 10) { position; activeSlot(compact: true) }
+    /// Left and right readings straddle the clock baseline in a wide
+    /// window. In a narrow window both sit above the selection. Keep
+    /// them together after the clocks and selection at either size.
+    private var levels: some View {
+        meters().accessibilitySortPriority(-1)
     }
 
-    @ViewBuilder private func activeSlot(compact: Bool) -> some View {
+    @ViewBuilder private var activeSlot: some View {
         if let slot = AudioClipboard.shared.reference.activeSlot {
             Button { target.perform(.audioClipboards) } label: {
-                if compact { Label(String(slot.id), systemImage: "doc.on.clipboard") }
-                else { Text("Slot " + String(slot.id) + " · " + slot.formatSummary) }
+                Label(String(slot.id), systemImage: "doc.on.clipboard")
             }
             .disabled(!target.canPerform(.audioClipboards))
-            .buttonStyle(.plain).helpTag(slot.slotSummary)
+            .buttonStyle(.plain).hoverHelpTag(slot.slotSummary)
             .accessibilityLabel("Audio Clipboards").accessibilityValue(slot.slotSummary)
             .accessibilityIdentifier(EditorCommand.audioClipboards.rawValue)
         }
@@ -57,37 +114,87 @@ struct EditorTimeReadout: View {
 
     private var position: some View {
         let clock = transport
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Text(clock.state).fontWeight(.medium).lineLimit(1).accessibilityIdentifier("transportState")
             Text(time(clock.frame)).fixedSize()
                 .accessibilityLabel(clock.recording ? "Recording position" : "Playhead")
                 .accessibilityValue(time(clock.frame))
                 .accessibilityIdentifier("playheadPosition")
-                .helpTag("Playhead position")
         }
     }
 
-    private func boundaries(stacked: Bool, compact: Bool = false) -> some View {
+    private var hasContent: Bool {
+        if case .project(let session) = target { return !session.project.tracks.isEmpty }
+        return target.frames > 0
+    }
+
+    private var project: Bool {
+        if case .project = target { return true }
+        return false
+    }
+
+    private func selectionDetails(abbreviated: Bool) -> some View {
+        Button { target.perform(.selectionDetails) } label: {
+            Label(abbreviated ? "Selection Details" : target.targetDescription, systemImage: "info.circle")
+                .labelStyle(EditorTransportLabel(showTitle: !abbreviated))
+                .lineLimit(1).truncationMode(.middle)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Selection Details")
+        .accessibilityValue(target.targetDescription)
+        .accessibilityIdentifier("editTarget.show")
+        .disabled(!target.canPerform(.selectionDetails))
+        // Keep the full target in the hover tooltip for the compact
+        // button. Its accessible label and value already supply both parts.
+        .hoverHelpTag("Selection Details · " + target.targetDescription)
+    }
+
+    /// The editable range and its measured length have separate actions.
+    /// A point can differ from the playhead. Avoid two identical times and
+    /// a redundant zero-length button in that case.
+    private var selection: some View {
         let span = target.selection
         let start = time(span.lowerBound)
         let end = time(span.upperBound)
         let length = time(span.count)
+        let stacked = width < (display.enlarged ? 690 : 460)
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 12))
-        let project: Bool
-        if case .project = target { project = true } else { project = false }
-        return Button { target.perform(.setSelection) } label: {
-            layout {
-                Text(compact ? "[ \(start)" : "Start \(start)").fixedSize()
-                Text(compact ? "\(end) ]" : "Finish \(end)").fixedSize()
-                Text("Length \(length)").fixedSize()
-            }.contentShape(Rectangle())
+        return layout {
+            Button { target.perform(.setSelection) } label: {
+                if span.isEmpty {
+                    Text(target.frames == 0 ? "No selection" : "Selection at \(start)").fixedSize()
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Start \(start)  Finish \(end)").fixedSize()
+                        Text("\(start) – \(end)").fixedSize()
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Start \(start)")
+                            Text("Finish \(end)")
+                        }.fixedSize()
+                    }
+                }
+            }
+            .disabled(!target.canPerform(.setSelection))
+            .accessibilityLabel(project ? "Edit selected time range" : "Edit selection")
+            .accessibilityValue(span.isEmpty
+                ? (target.frames == 0 ? "No selection" : "Selection at \(start), frame \(span.lowerBound).")
+                : "Start \(start), finish \(end). Frames \(span.lowerBound) to \(span.upperBound).")
+            .accessibilityIdentifier(project ? "Edit selected time range" : "selectionReadout")
+            .helpTag("Set the start and finish of the selection.")
+            .accessibilityHidden(!hasContent && !target.canPerform(.setSelection))
+
+            if !span.isEmpty {
+                Button { target.perform(.readLength) } label: {
+                    Text("Length \(length)").fixedSize()
+                }
+                .disabled(!target.canPerform(.readLength))
+                .accessibilityLabel("Selection length")
+                .accessibilityValue("\(length), \(span.count) frames")
+                .accessibilityIdentifier(EditorCommand.readLength.rawValue)
+                .hoverHelpTag("\(span.count.formatted()) frames · " + EditorCommand.readLength.title)
+            }
         }
-        .disabled(!target.canPerform(.setSelection))
         .buttonStyle(.plain)
-        .accessibilityLabel(project ? "Edit selected time range" : "Edit selection")
-        .accessibilityValue("Start \(start), finish \(end), length \(length). Frames \(span.lowerBound) to \(span.upperBound).")
-        // Keep the names saved with older shortcut layouts.
-        .accessibilityIdentifier(project ? "Edit selected time range" : "selectionReadout")
-        .helpTag("Set the start and finish of the selection.")
+        .layoutPriority(1)
     }
 }

@@ -11,32 +11,9 @@ extension TimelineSession {
     }
 }
 
-struct TimelineWorkspace<Editor: View>: View {
-    let session: TimelineSession
-    @ViewBuilder var editor: () -> Editor
-
-    var body: some View {
-        GeometryReader { geometry in
-            let shown = session.panels.inspector == .beside
-            let beside = geometry.size.width >= 755 && geometry.size.height >= 300
-            HStack(spacing: 0) {
-                if !shown || beside { editor() }
-                if shown {
-                    if beside { Divider() }
-                    ProjectInspector(session: session, replacesEditor: !beside)
-                        .frame(width: beside ? 307 : nil)
-                }
-            }
-            .background { TimelineEditorReference(panels: session.panels) }
-        }
-        .onChange(of: session.captureStarting || session.recording || session.checkingInputs) { _, active in
-            if active { session.panels.close() }
-        }
-    }
-}
-
-struct TimelineWorkspaceButtons: View {
-    let session: TimelineSession
+/// Retained names let existing shortcut layouts use the same operations
+/// after the project buttons moved to the toolbar and main menus.
+@MainActor enum TimelineWorkspaceButtons {
     static var targets: Set<ShortcutTarget> {
         TrackShortcutCatalogue.controls("Multitrack", [
             "timeline.mixer": "Mixer",
@@ -44,45 +21,11 @@ struct TimelineWorkspaceButtons: View {
             "overview.head": "Show Playhead", "overview.selection": "Show Selection", "overview.clip": "Show Selected Clip"
         ])
     }
-    var body: some View {
-        HStack(spacing: 8) { actions }
-        .buttonStyle(.borderless)
-        .labelStyle(.iconOnly)
-        .fixedSize()
-    }
-
-    // The overflow menu and the toolbar share the actions and validation.
-    @ViewBuilder var actions: some View {
-        Button("Automation Lane", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
-            if let id = session.preferredTimelineLane { session.toggleAutomationLane(id) }
-        }
-        .accessibilityIdentifier("envelope.toggle")
-        .accessibilityValue(session.preferredTimelineLane.map(session.panels.envelopes.contains) == true ? "Shown" : "Hidden")
-        .helpTag("Show or hide automation for the current track.")
-        .disabled(!session.timelineNavigationAvailable || session.preferredTimelineLane == nil)
-        Button("Mixer", systemImage: "slider.vertical.3") { session.toggleMixer() }
-            .accessibilityIdentifier("timeline.mixer")
-            .helpTag("Show or close the mixer.")
-            .disabled(!session.timelineNavigationAvailable || session.project.tracks.isEmpty)
-        Button("Project Overview", systemImage: "rectangle.split.3x3") { session.panels.overview.toggle() }
-            .foregroundStyle(session.panels.overview ? Color.accentColor : .primary)
-            .accessibilityIdentifier("timeline.overview")
-            .accessibilityValue(session.panels.overview ? "Shown" : "Hidden")
-            .helpTag("Show or hide a map of all project tracks.")
-            .disabled(!session.canSeekTimelineRuler && !session.panels.overview)
-        Button("Project Inspector", systemImage: "sidebar.right") {
-            session.panels.present(session.panels.inspector == .closed ? .beside : .closed, in: session)
-        }
-        .foregroundStyle(session.panels.inspector == .closed ? Color.primary : .accentColor)
-        .accessibilityIdentifier("timeline.inspector")
-        .accessibilityValue(session.panels.inspector == .closed ? "Hidden" : "Shown")
-        .helpTag("Show or hide the project inspector.")
-        .disabled(!session.timelineNavigationAvailable || session.project.tracks.isEmpty)
-    }
 }
 
 struct TimelineOverview: View {
     let session: TimelineSession
+    var compact: Bool
     @State private var original: Range<Int>?
 
     var body: some View {
@@ -104,7 +47,7 @@ struct TimelineOverview: View {
                 .accessibilityValue("View \(session.visibleRange.lowerBound) to \(session.visibleRange.upperBound) of \(session.duration) frames")
                 .accessibilityAdjustableAction { direction in session.scrollTimelineViewport(forward: direction == .increment) }
                 .helpTag("Click or drag to centre the timeline here.")
-                .frame(height: 40)
+                .frame(height: compact ? 21 : 40)
                 .overlay(Rectangle().stroke(.separator))
                 let clip = session.selectedRegion.flatMap { InspectorTarget.clip($0).resolve(in: session.project)?.clip }
                 Group {
@@ -119,6 +62,10 @@ struct TimelineOverview: View {
         }
         .disabled(!session.canSeekTimelineRuler)
         .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Overview controls")
+        .accessibilityIdentifier("timeline.overviewControls")
+        .accessibilityHidden(!session.panels.overview || session.duration == 0)
     }
 
     private func jump(_ label: String, icon: String, frame: Int?, id: String) -> some View {
@@ -126,7 +73,7 @@ struct TimelineOverview: View {
             if let frame { session.centreOverview(on: frame) }
         }
         .accessibilityIdentifier("overview." + id)
-        .helpTag(label)
+        .hoverHelpTag(label)
         .disabled(frame == nil)
     }
 

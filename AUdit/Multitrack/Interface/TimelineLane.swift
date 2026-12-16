@@ -256,7 +256,7 @@ struct TimelineLane: View {
         case .move(let clip, let snap):
             guard let bounds = layout.box(for: clip) else { return }
             box = bounds
-            let start = "Move · \(clip.start.formatted()) · \(interaction?.movePlan?.summary ?? track.name)"
+            let start = "Move · \(clip.start.formatted()) · \(interaction?.movePlan?.summary ?? session.trackNames[track])"
             if let snap {
                 let x = layout.x(at: snap.frame)
                 var guide = Path()
@@ -292,7 +292,7 @@ struct TimelineLane: View {
                                    backing: Color(nsColor: .textBackgroundColor))
         let time = EditorTime.string(frame: file.frame, rate: session.rate)
         let number = session.project.tracks.firstIndex(where: { $0.id == track.id }).map { $0 + 1 } ?? 1
-        drawDragValue("\(file.name) · \(track.name) · \(time)", context: context,
+        drawDragValue("\(file.name) · \(session.trackNames[track]) · \(time)", context: context,
                       box: CGRect(x: column, y: 0, width: 0, height: layout.size.height), layout: layout,
                       fallback: "Track \(number.formatted()) · \(time)")
     }
@@ -413,20 +413,16 @@ private struct LaneInput: NSViewRepresentable {
         LaneResponder(session: session, track: track)
     }
     func updateNSView(_ view: LaneResponder, context: Context) {
+        view.session = session
         view.track = track
         view.interaction = interaction
         view.focusInset = focusInset
         view.labelHeight = layout.labelHeight
         view.previewClip = preview
         view.updateHandleCursors()
-        view.toolTip = helpTagsEnabled ? "Drag a clip name to move it. Hold Option to bypass snapping. Drag the waveform or a bracket to adjust the selection. Drop audio files to place them on this track." : nil
+        view.toolTip = helpTagsEnabled ? "Drag the waveform to select audio or a clip name to move it." : nil
         view.applyFocusRequest(session.keyboardFocusRequest)
-        view.setAccessibilityLabel(track.name + " timeline")
-        let membership = session.selectedTracks.contains(track.id) ? "Selected" : "Unselected"
-        let locked = track.locked ? ", locked" : ""
-        let target = session.passageTargetSummary
-        let clip = track.regions.first { $0.id == session.selectedRegion }.map { " Selected clip \($0.name)." } ?? ""
-        view.setAccessibilityValue("\(membership)\(locked), \(track.regions.count) clips, playhead \(EditorTime.string(frame: session.position, rate: session.rate)). Editing \(target).\(clip)")
+        view.updateAccessibility(in: session)
     }
 }
 
@@ -446,7 +442,7 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
     var focusInset: CGFloat = 3 {
         didSet { if oldValue != focusInset { noteFocusRingMaskChanged() } }
     }
-    private var focusToken: UUID?
+    private var scheduledFocus: UUID?
     private var clipDrag: ClipDrag?
     private var selectionDrag: (anchor: Int, initial: Range<Int>, revision: UUID)?
     private var pointerViewport: TimelineViewportSnapshot?
@@ -509,30 +505,77 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         super.init(frame: .zero)
         self.session = session
         setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityHelp("Activate to focus this timeline. Use the arrow keys to seek and brackets to mark the selection.")
+        // The drawing is a single press target. Giving a childless lane
+        // the group role invited VoiceOver to interact with an empty group.
+        setAccessibilityRole(.button)
+        setAccessibilityHelp("Focus this track without changing the selection.")
+        updateAccessibility(in: session)
         focusRingType = .exterior
         registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { nil }
     override var acceptsFirstResponder: Bool { true }
+
+    /// Keep the lane value about this track. The project clock is available
+    /// separately and via Read Playhead. Republishing it on every visible
+    /// lane during playback interrupts navigation through the track list.
+    func updateAccessibility(in session: TimelineSession) {
+        let label = session.trackNames[track] + " timeline"
+        if accessibilityLabel() != label { setAccessibilityLabel(label) }
+        if isAccessibilityEnabled() != session.timelineNavigationAvailable {
+            setAccessibilityEnabled(session.timelineNavigationAvailable)
+        }
+        var parts = [session.selectedTracks.contains(track.id) ? "Selected" : "Unselected"]
+        if track.locked { parts.append("locked") }
+        let count = track.regions.count
+        parts.append(count == 1 ? "1 clip" : "\(count.formatted()) clips")
+        if let id = session.selectedRegion, let clip = track.regions.first(where: { $0.id == id }) {
+            parts.append("Selected clip \(clip.name)")
+        }
+        let value = parts.joined(separator: ", ")
+        if accessibilityValue() as? String != value { setAccessibilityValue(value) }
+    }
+
     override var isFlipped: Bool { true }
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
-        session?.keyboardFocusTrack = track.id
+        // Tabbing or clicking into a lane supersedes any queued request.
+        // Neither changes the tracks selected for editing.
+        session?.setTrackCommandTarget(track.id)
         return true
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // SwiftUI can configure a lane before attaching it to a window.
+        // Wait for attachment before scheduling the one-shot focus change.
+        if let session { applyFocusRequest(session.keyboardFocusRequest) }
+    }
+
     @discardableResult func applyFocusRequest(_ request: TrackFocusRequest?) -> Task<Void, Never>? {
-        guard let request, request.track == track.id, focusToken != request.id else { return nil }
-        focusToken = request.id
-        return Task { @MainActor [weak self] in
-            // Recheck focus after the deferred task runs. A newer focus request or an attached
-            // sheet can take priority while AppKit updates the view.
-            guard let self, self.track.id == request.track, self.session?.keyboardFocusRequest == request,
-                  let window = self.window, window.attachedSheet == nil else { return }
-            if (window as? DocumentWindow)?.initialControlTrackRequest == request.id { return }
+        guard let request, request.track == track.id, scheduledFocus != request.id,
+              let window, session?.keyboardFocusRequest == request else { return nil }
+        scheduledFocus = request.id
+        let previous = window.firstResponder
+        return Task { @MainActor [weak self, weak window, weak previous] in
+            guard let self, self.scheduledFocus == request.id else { return }
+            self.scheduledFocus = nil
+            // A view being replaced must leave the request for the new lane.
+            // Once attached, consume it even if the user has since moved to a
+            // different control. Never replay that jump on a later redraw.
+            guard let window, self.window === window, self.track.id == request.track,
+                  // While a sheet is disappearing its owner will honour
+                  // the request on didEndSheet. Do not consume it early.
+                  window.attachedSheet == nil, !self.isHiddenOrHasHiddenAncestor,
+                  let session = self.session, session.consumeTrackFocus(request),
+                  window.firstResponder === previous || window.firstResponder === window else { return }
+            // ScrollViewReader first creates a distant row using the list's
+            // estimated row heights. Once the waveform has its real size,
+            // ensure the target is actually on screen before focusing it.
+            if !self.bounds.isEmpty, !self.visibleRect.contains(self.bounds) {
+                self.scrollToVisible(self.bounds)
+            }
             window.makeFirstResponder(self)
         }
     }
@@ -553,8 +596,9 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         }
         guard let command = shortcuts.command(for: event) else { super.keyDown(with: event); return }
         if event.isARepeat && !command.allowsRepeat { return }
-        if ApplicationActions.run(command) { return }
         guard let session else { super.keyDown(with: event); return }
+        let menus = ApplicationActions.auxiliaryMenus
+        if ApplicationActions.run(command, from: window.flatMap { menus?.scoped(to: $0) } ?? menus) { return }
         // Use the key event's host time for commands that depend on audible position. Pass
         // unhandled events to AppKit.
         if !session.perform(command, at: AVAudioTime.hostTime(forSeconds: event.timestamp), inputEvent: event) {
@@ -932,7 +976,8 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         guard let session else { return [] }
         // Build VoiceOver actions from current command availability and use the same editor
         // operations as keyboard and menu entry points.
-        var actions = EditorCommand.fineNudges.filter { session.canPerform($0) }.map { command in
+        let commands = [EditorCommand.readPosition, .readEditTarget] + EditorCommand.fineNudges
+        var actions = commands.filter { session.canPerform($0) }.map { command in
             NSAccessibilityCustomAction(name: command.title) { [weak session] in session?.perform(command) ?? false }
         }
         if session.canPerform(.previewCut) {
@@ -987,10 +1032,38 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
             item.setAccessibilityIdentifier(command.contextMenuIdentifier)
             item.isEnabled = session?.canPerformTrackMenuCommand(command, trackID: track.id) == true
         }
+        menu.addItem(.separator())
         let preview = menu.addItem(withTitle: EditorCommand.previewCut.title, action: #selector(previewCut), keyEquivalent: "")
         preview.representedObject = EditorCommand.previewCut.rawValue
         preview.target = self
         preview.isEnabled = session?.canPerform(.previewCut) == true
+        // Time selections are distinct from the clicked track or clip.
+        // Per-track actions above still validate against this lane.
+        let selection = NSMenu(title: "Selection")
+        selection.autoenablesItems = false
+        for command: EditorCommand in [.selectionDetails, .setSelection, .selectAll, .selectionEnds, .goToTime,
+                                       .compareEdit, .trim, .saveNamedRange, .moveSelectionCloseGap, .moveSelectionLeaveSilence,
+                                       .allChannels, .editLeftChannel, .editRightChannel] {
+            let item = selection.addItem(withTitle: command.title, action: #selector(performSelectionCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = command.rawValue
+            item.isEnabled = session?.canPerform(command) == true
+        }
+        menu.addItem(withTitle: selection.title, action: nil, keyEquivalent: "").submenu = selection
+        // The same submenu in a waveform or a track operates on the
+        // current time brackets, independent of the clicked clip.
+        let adjust = NSMenu(title: "Adjust Selection")
+        adjust.autoenablesItems = false
+        for command in EditorCommand.fineNudges {
+            let item = adjust.addItem(withTitle: command.title, action: #selector(performSelectionCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = command.rawValue
+            item.isEnabled = session?.canPerform(command) == true
+        }
+        let heading = menu.addItem(withTitle: adjust.title, action: nil, keyEquivalent: "")
+        heading.submenu = adjust
+        heading.isEnabled = adjust.items.contains(where: \.isEnabled)
+        menu.addItem(.separator())
         let clip = menu.addItem(withTitle: EditorCommand.clipSettings.title, action: #selector(openClipSettings), keyEquivalent: "")
         clip.representedObject = EditorCommand.clipSettings.rawValue
         clip.target = self
@@ -1011,14 +1084,8 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         crossfade.representedObject = EditorCommand.crossfadeAtCut.rawValue
         crossfade.target = self
         crossfade.isEnabled = session.map { $0.crossfadeTarget(at: $0.currentPosition(), on: track.id) != nil } ?? false
-        menu.addItem(.separator())
-        for command in EditorCommand.fineNudges {
-            let item = menu.addItem(withTitle: command.title, action: #selector(nudgeSelection(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = command.rawValue
-            item.isEnabled = session?.canPerform(command) == true
-        }
         SelectionAnalysisMenuItem.append(to: menu, document: session?.analysisDocument, track: track.id)
+        HelpTags.apply(to: menu, defaults: session?.defaults ?? .standard)
         return menu
     }
     @objc private func performTrackMenuCommand(_ item: NSMenuItem) {
@@ -1026,9 +1093,10 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         session?.performTrackMenuCommand(command, trackID: track.id)
     }
     @objc private func previewCut() { _ = session?.perform(.previewCut) }
-    @objc private func nudgeSelection(_ item: NSMenuItem) {
-        guard let raw = item.representedObject as? String, let command = EditorCommand(rawValue: raw) else { return }
-        session?.perform(command)
+    @objc private func performSelectionCommand(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let command = EditorCommand(rawValue: raw),
+              let session, session.canPerform(command) else { return }
+        session.perform(command)
     }
     @objc private func openClipSettings() {
         guard let session else { return }

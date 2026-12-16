@@ -382,7 +382,12 @@ extension LocalKeyboardRoutingTests {
         control.setAccessibilityIdentifier("inspector.value")
         content.addSubview(control)
         try #require(window.makeFirstResponder(text))
-        text.currentEditor()?.selectedRange = NSRange(location: 2, length: 3)
+        // Exercise the real AppKit field editor. These synthetic strings
+        // need no spelling or link checks, which otherwise synchronously
+        // start the system data detector when focus leaves the field.
+        let field = try #require(text.currentEditor() as? NSTextView)
+        field.enabledTextCheckingTypes = 0
+        field.setSelectedRange(NSRange(location: 2, length: 3))
         let shortcuts = InterfaceShortcuts()
         func press(_ key: String, in keyWindow: DocumentWindow) throws -> Bool {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
@@ -401,6 +406,7 @@ extension LocalKeyboardRoutingTests {
         #expect(text.currentEditor() === window.firstResponder)
         try #require(try press("f7", in: window))
         #expect(control.currentEditor() === window.firstResponder)
+        (control.currentEditor() as? NSTextView)?.enabledTextCheckingTypes = 0
         try #require(try press("f6", in: window))
         #expect(text.currentEditor() === window.firstResponder)
         #expect(text.currentEditor()?.selectedRange == NSRange(location: 2, length: 3))

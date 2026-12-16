@@ -3,6 +3,8 @@ import SwiftUI
 /// Same order as effect presets. The script, selection and starting
 /// defaults stay outside this control even when it loads a saved sound.
 struct GeneratorPresetBar: View {
+    private let openingPreset: GeneratorPreset?
+    @State private var opened = false
     private let library: GeneratorPresetLibrary
     private let current: GeneratorPreset.Values?
     private let apply: (GeneratorPreset.Values?) -> Void
@@ -12,7 +14,8 @@ struct GeneratorPresetBar: View {
     @State private var replacing: GeneratorPreset?
     @State private var removing: GeneratorPreset?
 
-    init(signal: Binding<SignalGeneratorValues>, rate: Double, usesSelection: Bool, defaults: UserDefaults) {
+    init(signal: Binding<SignalGeneratorValues>, rate: Double, usesSelection: Bool, defaults: UserDefaults, openingPreset: GeneratorPreset? = nil) {
+        self.openingPreset = openingPreset
         var values = signal.wrappedValue
         // If the user has just hidden an incomplete duration by switching
         // to selection length, keep a usable fallback for an empty selection.
@@ -35,7 +38,8 @@ struct GeneratorPresetBar: View {
     }
 
     init(speech: Binding<SpeechGeneratorOptions>, drafts: ProcessingDrafts, voiceAvailable: Bool,
-         defaults: UserDefaults, starting: @escaping () -> SpeechGeneratorOptions) {
+         defaults: UserDefaults, openingPreset: GeneratorPreset? = nil, starting: @escaping () -> SpeechGeneratorOptions) {
+        self.openingPreset = openingPreset
         library = .init(kind: .speech, defaults: defaults)
         let values = GeneratorPreset.Values.speech(speech.wrappedValue)
         current = voiceAvailable && drafts.valid && values.valid(for: .speech) ? values : nil
@@ -53,10 +57,7 @@ struct GeneratorPresetBar: View {
             HStack {
                 GeneratorPresetMenu(snapshot: saved, project: library.isProject) { item in
                     if let item {
-                        change {
-                            apply(try library.recall(item))
-                            name = item.name
-                        }
+                        recall(item)
                     } else {
                         apply(nil)
                         name = ""
@@ -102,12 +103,24 @@ struct GeneratorPresetBar: View {
                 EffectDependencyWarning(text: warning)
             }
         }
-        .onAppear(perform: refresh)
+        .onAppear {
+            refresh()
+            guard !opened, let openingPreset else { return }
+            opened = true
+            recall(openingPreset)
+        }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)) { notification in
             guard let store = notification.object as? UserDefaults, store === library.defaults ||
                 store === ProjectPreferences.owner(of: library.defaults)?.local else { return }
             refresh()
+        }
+    }
+
+    private func recall(_ preset: GeneratorPreset) {
+        change {
+            apply(try library.recall(preset))
+            name = preset.name
         }
     }
 

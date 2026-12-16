@@ -416,5 +416,134 @@ extension RecordingStartupPreferenceTests {
         #expect(!model.active && !model.busy)
         try captureQualityWindow(window, name: "record-audio", appearance: .aqua)
         try captureQualityWindow(window, name: "record-audio-dark", appearance: .darkAqua)
+        let controls = InterfaceShortcuts()
+        let initialActions = controls.controls(in: window)
+        let hidden = ["recordSetup.monitor", "recordSetup.seconds", "recordSetup.tempo"]
+        #expect(!initialActions.contains { hidden.contains($0.target.controlName ?? "") && $0.enabled })
+        let stereo = try #require(initialActions.first { $0.target.controlName == "Record stereo pair" })
+        #expect(stereo.enabled && stereo.perform())
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(stereo.perform())
+        window.contentView?.layoutSubtreeIfNeeded()
+        let action = try #require(controls.controls(in: window).first { $0.target.controlName == "recordSetup.options" })
+        #expect(action.perform())
+        window.setContentSize(.init(width: 460, height: 514))
+        try captureQualityWindow(window, name: "record-audio-options", appearance: .aqua)
+        try captureQualityWindow(window, name: "record-audio-options-dark", appearance: .accessibilityHighContrastDarkAqua)
+    }
+}
+
+extension RecordingStartupPreferenceTests {
+    @Test func recordingSetupCommitsTheChosenTracksTogetherWithoutOpeningTheDevice() async throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let session = TimelineSession(speech: speech, defaults: defaults)
+        defer { session.close() }
+        let undo = UndoManager()
+        session.undoManager = undo
+        let route = RecordingRoute(source: .device("demo"), firstChannel: 0, channels: 1)
+        let first = TimelineTrack(name: "Host", input: route)
+        let second = TimelineTrack(name: "Guest", input: .init(source: .device("demo"), firstChannel: 1, channels: 1))
+        session.load(.init(tracks: [first, second]))
+        session.selectedTracks = [first.id]
+        #expect(session.canPerform(.setupRecording))
+        #expect(session.canPerform(.record))
+        #expect(!session.canPerform(.recordTake) && !session.canCheckArmedInputs)
+        #expect(session.recordButtonTitle == "Record…")
+
+        let phones = OutputDevice(id: "phones", device: 2, name: "Headphones", channels: 2, rate: 48_000, buffer: 256, latency: 128)
+        let bindings = EquipmentRole.Bindings(verifiedMonitor: .init(uid: "phones", first: 0))
+        defaults.set(try JSONEncoder().encode(bindings), forKey: EquipmentRole.localKey)
+        defaults.set("phones", forKey: "monitorDevice")
+        let inventory = RecordingPathInventory(inputs: [.init(id: .device("demo"), name: "Studio interface", channels: 4, rate: 48_000)],
+                                               outputs: [phones], system: 2, destination: URL(filePath: "/Recorded Takes"),
+                                               bytes: 4_608_000_000)
+        var closed = false
+        let view = ProjectRecordingView(session: session, inventory: inventory) { closed = true }
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view.defaultAppStorage(defaults), sizing: []))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 444, height: 420))
+        let router = InterfaceShortcuts()
+        func action(_ name: String, _ verb: String = "Activate") throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let scope = ProjectRecordingView.title
+            let target = ShortcutTarget(kind: "control", context: scope, name: "recordSetup." + name, action: verb)
+            #expect(RecordingShortcutCatalogue.targets.contains(target))
+            return try #require(router.controls(in: window).first { $0.target == target }, "\(name)")
+        }
+        #expect(try !action("start").enabled)
+        try captureQualityWindow(window, name: "project-recording-minimum", appearance: .darkAqua)
+        #expect(try action("arm").perform())
+        #expect(try action("monitor").perform())
+        #expect(try action("start").enabled)
+        #expect(!session.project.tracks[0].armed && !session.project.tracks[0].monitorsInput)
+        #expect(!session.recording && !session.checkingInputs && !session.captureStarting)
+        await Task.yield()
+        window.setContentSize(.init(width: 540, height: 420))
+        try captureQualityWindow(window, name: "project-recording", appearance: .aqua)
+        try captureQualityWindow(window, name: "project-recording-dark", appearance: .darkAqua)
+        #expect(try action("countdown").perform())
+        await ShortcutDisclosure.pending(in: window)?.value
+        #expect(defaults.object(forKey: RecordingLeadIn.countdownKey) as? Bool == false)
+        window.setContentSize(.init(width: 600, height: 620))
+        try captureQualityWindow(window, name: "project-recording-options", appearance: .aqua)
+        try captureQualityWindow(window, name: "project-recording-options-dark", appearance: .accessibilityHighContrastDarkAqua)
+        #expect(try action("done").perform())
+        #expect(closed && !session.recording)
+        #expect(session.project.tracks[0].armed && session.project.tracks[0].monitorsInput)
+        #expect(session.project.tracks[0].input == route && session.project.tracks[1].input == second.input)
+        #expect(session.canCheckArmedInputs && session.recordButtonTitle == "Record Armed Tracks")
+        session.availableInputs = inventory.inputs
+        let settings = NSWindow(contentViewController: ShortcutSurface.hosting(TrackInspector(session: session, track: session.project.tracks[0])))
+        settings.isReleasedWhenClosed = false
+        defer { settings.close() }
+        settings.setContentSize(.init(width: 500, height: 694))
+        try captureQualityWindow(settings, name: "track-inspector", appearance: .aqua)
+        settings.setContentSize(.init(width: 400, height: 400))
+        try captureQualityWindow(settings, name: "track-inspector-minimum", appearance: .darkAqua)
+        undo.undo()
+        #expect(!session.project.tracks[0].armed && !session.project.tracks[0].monitorsInput)
+    }
+
+    @Test func recordingSetupWillNotArmALockedOrReplacedTrack() {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let session = TimelineSession(speech: speech, defaults: defaults)
+        defer { session.close() }
+        session.load(.init(tracks: []))
+        #expect(session.canPerform(.setupRecording) && session.canPerform(.record))
+        var track = TimelineTrack(name: "Locked", input: .init(source: .system, firstChannel: 0, channels: 2))
+        track.locked = true
+        session.load(.init(tracks: [track]))
+        var draft = ProjectRecordingDraft(session, selecting: track.id)
+        draft.edit { $0.armed = true }
+        #expect(draft.track?.armed == false)
+        session.load(.init(tracks: [.init(name: "New track")]))
+        #expect(!draft.apply(to: session))
+        #expect(!session.project.tracks[0].armed)
+    }
+}
+
+extension RecordingStartupPreferenceTests {
+    @Test func missingArmedInputsReopenSetupUnlessAnotherInputCanRecord() throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ProjectPreferences(application: defaults, suite: suite)
+        let session = TimelineSession(speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                      defaults: defaults, preferences: preferences)
+        defer { session.close() }
+        session.load(.init(tracks: [
+            .init(name: "Host", armed: true, input: .init(source: .device("mic"), firstChannel: 0, channels: 1)),
+            .init(name: "Guest", armed: true, input: .init(source: .device("mic"), firstChannel: 1, channels: 1))
+        ]))
+        session.availableInputs = [.init(id: .device("mic"), name: "Single input", channels: 1)]
+        #expect(session.canPerform(.record) && !session.canCheckArmedInputs)
+        #expect(!session.canPerform(.recordTake) && session.recordButtonTitle == "Record…")
+        preferences.defaults.set(true, forKey: "recordAvailableInputs")
+        #expect(session.canCheckArmedInputs && session.canPerform(.recordTake))
+        #expect(session.recordButtonHelp.contains("skip"))
+        session.availableInputs = [.init(id: .system, name: "Mac audio", channels: 2)]
+        #expect(!session.canCheckArmedInputs && !session.canPerform(.recordTake))
+        #expect(session.canPerform(.setupRecording) && !session.captureStarting)
     }
 }

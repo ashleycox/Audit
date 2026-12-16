@@ -27,7 +27,11 @@ struct TimelineTrackMenuItems: View {
             Divider()
             item(.muteTracks, title: track.muted ? "Unmute" : "Mute")
             item(.soloTracks, title: track.solo ? "Unsolo" : "Solo")
-            item(.armTracks, title: track.armed ? "Disarm for recording" : "Arm for recording")
+            let hasInput = session.hasRecordingInput(track, available: session.availableInputs)
+            if !hasInput { item(.setupRecording, title: "Set Up Input…") }
+            if hasInput || track.armed {
+                item(.armTracks, title: track.armed ? "Disarm for recording" : "Arm for recording")
+            }
             Button(session.panels.envelopes.contains(trackID) ? "Hide Automation Lane" : "Show Automation Lane") {
                 session.toggleAutomationLane(trackID)
             }.disabled(!session.timelineNavigationAvailable)

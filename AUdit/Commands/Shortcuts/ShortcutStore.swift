@@ -89,6 +89,8 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         keys[ShortcutTarget(.previousEditorArea)] = [ShortcutChord("f7", [.option, .shift])]
         keys[ShortcutTarget(.returnToEditorControl)] = [ShortcutChord("f6", [.option, .shift])]
         keys[ShortcutTarget(.restoreVisibleControls)] = [ShortcutChord("0", [.command, .option, .shift])]
+        keys[ShortcutTarget(.toggleInspector)] = [ShortcutChord("i", [.command, .shift])]
+        keys[ShortcutTarget(.toggleMixer)] = [ShortcutChord("m", [.command, .shift])]
         keys[ShortcutTarget(.projectSettings)] = [ShortcutChord(",", [.command, .option])]
         keys[ShortcutTarget(.sampleEditor)] = [ShortcutChord("p", [.command, .option])]
         keys[ShortcutTarget(.effectsRack)] = [ShortcutChord("e", [.command, .option])]

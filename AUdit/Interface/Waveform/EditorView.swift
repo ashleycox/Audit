@@ -2,15 +2,22 @@ import SwiftUI
 
 struct EditorView: View {
     let session: EditorSession
+    @AppStorage("recordButtonDictation") private var recordDictation = false
     @AppStorage("transportLayout") private var transport = "bottom"
     @AppStorage("overviewHeight") private var overviewHeight = 0
     @AppStorage("showEditorTransport") private var showEditorTransport = true
+    @AppStorage(WaveformWindowLayout.inspector) private var inspector = false
     @AppStorage("showOverview") private var overview = true
     private var display = EditorDisplay()
 
     var body: some View {
-        DocumentAnalysisLayout(document: session.analysisDocument) { editorContent }
-            .editComparison(target: .waveform(session))
+        DocumentAnalysisLayout(document: session.analysisDocument) {
+            DocumentWorkspace(target: .waveform(session)) { editorContent }
+        }
+        .editComparison(target: .waveform(session))
+        .onChange(of: inspector) {
+            session.panels.present(inspector ? .beside : .closed, for: .waveform(session))
+        }
     }
 
     private var editorContent: some View {
@@ -18,47 +25,19 @@ struct EditorView: View {
             // At the minimum window height keep the spectrogram and the
             // main plot usable together, even with enlarged timestamps.
             let tight = session.navigation.showSpectrogram && geometry.size.height < 360
-            let side = showEditorTransport && transport == "side" && geometry.size.width >= (display.showLabels ? 780 : 680)
+            // The empty canvas already offers Record. Keep the transport
+            // when it has a distinct job, including starting dictation.
+            let hasAudio = session.clip.frameCount > 0
+            let showsTransport = showEditorTransport && (hasAudio || session.dictation.active || recordDictation)
+            let side = showsTransport && transport == "side" && geometry.size.width >= (display.showLabels ? 780 : 680)
+            let narrow = geometry.size.width < (display.enlarged ? 970 : 760)
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    if geometry.size.width >= (display.enlarged ? 640 : 470) {
-                        Label("Waveform", systemImage: "waveform").font(display.enlarged ? display.font.weight(.semibold) : .headline)
-                    }
-                    if session.canPerform(.cancelProcessing) {
+                if session.canPerform(.cancelProcessing) {
+                    HStack {
                         ProgressView().controlSize(.small).accessibilityLabel("Processing audio")
                         Button("Cancel processing", systemImage: "xmark.circle") { session.perform(.cancelProcessing) }
-                            .labelStyle(.iconOnly)
-                    }
-                    Spacer()
-                    if session.clip.channelCount == 2 {
-                        let current = session.selectedChannels == [0] ? StereoEditTarget.left :
-                            (session.selectedChannels == [1] ? .right : .both)
-                        Picker("Edit channels", selection: Binding(get: { current }, set: { session.perform($0.command) })) {
-                            ForEach(StereoEditTarget.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .labelsHidden().fixedSize().controlSize(display.controlSize)
-                        .disabled(!session.canPerform(.selectChannels))
-                        .accessibilityIdentifier("waveform.editChannels")
-                        .helpTag("Choose channels for playback and editing")
-                    } else if session.clip.channelCount > 2 {
-                        Button {
-                            session.perform(.selectChannels)
-                        } label: {
-                            Label(session.channelSummary, systemImage: "slider.horizontal.3")
-                        }.disabled(!session.canPerform(.selectChannels)).controlSize(display.controlSize)
-                    }
-                    if geometry.size.width >= (display.enlarged ? 950 : 780) {
-                        Text("\((session.clip.sampleRate / 1000).formatted()) kHz")
-                            .font(display.timeFont).foregroundStyle(.secondary)
-                    }
-                    WaveformZoomReading(session: session, expanded: geometry.size.width >= (display.enlarged ? 740 : 565))
-                    ControlGroup {
-                        icon(.zoomOut, "minus.magnifyingglass")
-                        icon(.zoomIn, "plus.magnifyingglass")
-                        icon(.zoomAll, "arrow.left.and.right")
-                    }.controlSize(display.controlSize)
-                }.padding(.horizontal, 12).padding(.vertical, tight ? 4 : 8)
-                Divider()
+                    }.padding(5)
+                }
                 if let group = session.navigation.markGroup, group.revision == session.waveformRevision {
                     WaveformMarkControls(session: session, group: group)
                     Divider()
@@ -66,7 +45,7 @@ struct EditorView: View {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         waveformContent
-                        if overview {
+                        if overview && hasAudio {
                             Divider()
                             WaveformPlot(session: session, overview: true)
                                 .frame(height: tight ? 16 : (overviewHeight > 0 ? min(CGFloat(overviewHeight), geometry.size.height / 4)
@@ -80,11 +59,6 @@ struct EditorView: View {
                     }
                 }
                 Divider()
-                if showEditorTransport && !side && transport != "hidden" {
-                    TransportControls(session: session, showsPosition: false, compact: geometry.size.height < 380)
-                        .padding(.horizontal, 12).padding(.vertical, geometry.size.height < 360 ? 4 : 8)
-                    Divider()
-                }
                 if session.dictation.phase == .starting {
                     RecordingLeadInView(schedule: session.dictation.cueSchedule).padding(8)
                 }
@@ -101,16 +75,29 @@ struct EditorView: View {
                         if !session.isBusy, recent.revision == session.waveformRevision { session.seek(to: frame) }
                     }.padding(4)
                 }
-                EditorTimeReadout(target: .waveform(session), showsDuration: geometry.size.width >= (display.enlarged ? 1060 : 820))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, geometry.size.height < 360 ? 4 : 8)
-                EditorSelectionControlStrip(target: .waveform(session))
+                let showButtons = showsTransport && !side && transport != "hidden"
+                let compact = geometry.size.height < 380
+                if showButtons {
+                    EditorTransportBar(target: .waveform(session), compact: compact) {
+                        TransportControls(session: session, showsPosition: false, compact: compact)
+                    } options: {
+                        if hasAudio { viewOptions(narrow: narrow) }
+                    }
+                } else if hasAudio {
+                    HStack {
+                        SelectionAuditionButtons(target: .waveform(session))
+                        Spacer(minLength: 0)
+                        viewOptions(narrow: narrow)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                }
+                EditorTimeReadout(target: .waveform(session), width: geometry.size.width) {
+                    WaveformMeters(session: session)
+                }
             }
         }
         .frame(minWidth: 300, minHeight: 245)
-        .alert("Playback", isPresented: Binding(get: { session.playbackError != nil }, set: { if !$0 { session.playbackError = nil } })) {
-            Button("OK") { session.playbackError = nil }
-        } message: { Text(session.playbackError ?? "") }
+        .editorNotices(session)
         .sheet(item: Binding(get: { session.navigation.dialog }, set: { session.navigation.dialog = $0 }),
                onDismiss: session.stopNamedRangeAudition) { mode in
             switch mode {
@@ -168,6 +155,42 @@ struct EditorView: View {
         }
     }
 
+    private func viewOptions(narrow: Bool) -> some View {
+        HStack(spacing: narrow ? 6 : 10) {
+            if session.clip.channelCount == 2 {
+                let current = session.selectedChannels == [0] ? StereoEditTarget.left :
+                    (session.selectedChannels == [1] ? .right : .both)
+                Picker("Edit channels", selection: Binding(get: { current }, set: { session.perform($0.command) })) {
+                    ForEach(StereoEditTarget.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden().fixedSize().controlSize(display.controlSize)
+                .disabled(!session.canPerform(.selectChannels))
+                .accessibilityIdentifier("waveform.editChannels")
+                .helpTag("Choose channels for playback and editing")
+            } else if session.clip.channelCount > 2 {
+                // Long lists of channels can look like a smaller, complete
+                // selection if clipped. Give the count and keep the entire
+                // list in the help tag and the accessible name.
+                let summary = session.channelSummary
+                let count = "\(session.selectedChannels.count) of \(session.clip.channelCount)"
+                Button { session.perform(.selectChannels) } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label(summary, systemImage: "slider.horizontal.3").fixedSize()
+                        Label(count, systemImage: "slider.horizontal.3").fixedSize()
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                }
+                .accessibilityLabel("Edit channels")
+                .accessibilityValue(summary)
+                .accessibilityIdentifier("waveform.editChannels")
+                .helpTag("Select Channels · " + summary)
+                .disabled(!session.canPerform(.selectChannels)).controlSize(display.controlSize)
+            }
+            WaveformZoomReading(session: session, expanded: !narrow)
+        }
+        .controlSize(narrow ? .small : display.controlSize)
+    }
+
     // Keep the waveform editor and its optional panels in the same structure. Their
     // presentation follows window preferences while the session owns the underlying editing
     // and playback state.
@@ -201,18 +224,12 @@ struct EditorView: View {
             WaveformPlot(session: session).accessibilityIdentifier("waveformPlot")
             if session.clip.frameCount == 0 && !session.dictation.active {
                 EmptyEditorActions(context: .waveform(session))
-                    .background(Color(red: 0.067, green: 0.086, blue: 0.106))
-                    .environment(\.colorScheme, .dark)
+                    .background(.background)
             }
         }
     }
 
     private func fields(_ entry: NavigationFields.Entry, focusMarkerName: Bool = false) -> NavigationFields {
         NavigationFields(rate: session.clip.sampleRate, frameCount: session.clip.frameCount, origin: "Waveform", clock: session.programmeClock, entry: entry, focusMarkerName: focusMarkerName)
-    }
-
-    private func icon(_ command: EditorCommand, _ systemImage: String) -> some View {
-        Button(command.title, systemImage: systemImage) { session.perform(command) }
-            .labelStyle(.iconOnly).helpTag(command.title).disabled(!session.canPerform(command))
     }
 }

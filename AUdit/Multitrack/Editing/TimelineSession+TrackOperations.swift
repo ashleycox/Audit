@@ -57,7 +57,7 @@ extension TimelineSession {
     /// in Activity. A render reports success only after the caller has
     /// installed its result or published the final files.
     func runTimelineJob(_ title: String, kind: DocumentActivity.Kind = .render, destination: URL? = nil,
-                        retry: (() -> Bool)? = nil,
+                        retry: (() -> Bool)? = nil, retryFromSound: (() -> Bool)? = nil,
                         _ work: @escaping @MainActor (DocumentActivity) async throws -> [URL]) {
         guard !busy else { return }
         busy = true
@@ -65,7 +65,13 @@ extension TimelineSession {
             self?.operation?.cancel()
         }
         operation = WorkingFolders.task(in: defaults) { [weak self] in
-            defer { self?.busy = false; self?.operation = nil }
+            defer {
+                self?.busy = false
+                self?.operation = nil
+                // Only a split started from a waveform owns this return.
+                // A concurrent panel or unrelated export cannot dismiss it.
+                if retryFromSound != nil { self?.finishTrackPresentation?() }
+            }
             do {
                 try Task.checkCancellation()
                 let files = try await work(row)
@@ -73,13 +79,14 @@ extension TimelineSession {
             } catch {
                 let help = kind == .export ? "Check the destination, then export from the project again." :
                     "Check the project media and selected tracks before trying again."
-                row.failed(error, recovery: help, retry: retry)
-                if !(error is CancellationError) { self?.errorMessage = error.localizedDescription }
+                row.failed(error, recovery: help, retry: retryFromSound ?? retry)
+                if row.state == .failed { self?.errorMessage = row.message + " " + row.recovery }
             }
         }
     }
 
     private func renderTrackEdit(_ name: String, needsPlugins: Bool, createsTracks: Bool = false,
+                                 retryFromSound: (() -> Bool)? = nil,
                                  edit: @escaping @Sendable (TimelineProject, Set<PluginDescriptor>) async throws -> (TimelineProject, Set<UUID>)) {
         if needsPlugins { checkPlugins(force: true) }
         let availability = needsPlugins ? pluginCheck : nil
@@ -89,7 +96,7 @@ extension TimelineSession {
             guard let self, editingAvailable, revision == token, selectedTracks == target else { return false }
             renderTrackEdit(name, needsPlugins: needsPlugins, createsTracks: createsTracks, edit: edit)
             return busy
-        }) { [weak self] row in
+        }, retryFromSound: retryFromSound) { [weak self] row in
             if availability != nil { row.update("Checking plug-ins") }
             let missing = try await availability?.value ?? []
             try Task.checkCancellation()
@@ -119,7 +126,8 @@ extension TimelineSession {
 
     func splitSelectedTrack(into format: TrackFormat) {
         guard canSplitSelectedTrack, let id = singleTrack?.id else { return }
-        renderTrackEdit("Split Stereo Track", needsPlugins: true, createsTracks: true) { snapshot, missing in
+        let retry = (analysisDocument as? SoundDocument)?.retryInitialSplit(in: self, into: format)
+        renderTrackEdit("Split Stereo Track", needsPlugins: true, createsTracks: true, retryFromSound: retry) { snapshot, missing in
             try await snapshot.splitting(id, into: format, unavailable: missing)
         }
     }

@@ -52,6 +52,9 @@ extension TimelineSession {
         if !browser.visible {
             browser.filter = TimelineBrowserFilter(rawValue: defaults.string(forKey: TimelineBrowserState.filterKey) ?? "") ?? .all
         }
+        // Resizing can put the lanes back beside the browser. Let search
+        // retain focus until the user explicitly returns to the timeline.
+        setTrackCommandTarget(keyboardFocusTrack)
         browser.visible = true
         browser.retainsFocus = true
         let search = defaults.object(forKey: TimelineBrowserState.searchFocusKey) as? Bool ?? true

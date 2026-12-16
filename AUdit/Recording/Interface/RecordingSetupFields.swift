@@ -110,7 +110,7 @@ final class RecordingLevelCheck {
     private(set) var running = false
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    func start(_ inputs: [ArmedInput], rate: Double, project: TimelineSession? = nil) {
+    func start(_ inputs: [ArmedInput], rate: Double, project: TimelineSession? = nil, plan: ProjectRecordingPlan? = nil) {
         guard !running, !inputs.isEmpty else { return }
         let previous = task
         running = true
@@ -119,12 +119,13 @@ final class RecordingLevelCheck {
         let domain = project?.preferences?.domain
         let mix = MonitorMix(sampleRate: rate, gainDB: project?.project.masterGainDB ?? 0,
                              inserts: project?.project.masterInserts ?? [])
-        task = Task { [weak self] in
+        task = Task { [weak self, weak project] in
             await previous?.value
             guard !Task.isCancelled else { return }
             let capture = RecordingSession()
             do {
-                try await capture.start(inputs, projectRate: rate, at: 0, checking: true, mix: mix, projectDomain: domain)
+                try await capture.start(inputs, projectRate: rate, at: 0, checking: true, mix: mix,
+                                        projectDomain: domain, projectPlan: plan)
                 while !Task.isCancelled, self != nil {
                     let progress = await capture.progress()
                     let readings = await capture.meterReadings()
@@ -137,7 +138,10 @@ final class RecordingLevelCheck {
                     try await Task.sleep(for: .milliseconds(100))
                 }
             } catch {
-                if !Task.isCancelled, !(error is CancellationError) { self?.error = error.localizedDescription }
+                if !Task.isCancelled, !(error is CancellationError) {
+                    if let changed = error as? ProjectRecordingPlan.ChangedInputs { project?.applyInputChange(changed) }
+                    self?.error = error.localizedDescription
+                }
             }
             await capture.discardActiveResources()
             if !Task.isCancelled { self?.running = false }

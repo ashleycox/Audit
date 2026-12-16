@@ -21,7 +21,8 @@ import SwiftUI
             let channels = snapshot.channels.map { String($0 + 1) }.joined(separator: ", ")
             source = "Waveform · \(audio.sampleRate.formatted()) Hz · Channels " + channels
         case .project(let project):
-            let names = project.tracks.filter { snapshot.tracks.contains($0.id) }.map(\.name)
+            let labels = TrackNames(tracks: project.tracks)
+            let names = project.tracks.filter { snapshot.tracks.contains($0.id) }.map { labels[$0] }
             source = "Project · \(project.sampleRate.formatted()) Hz · All channels on " + names.joined(separator: ", ")
         }
     }

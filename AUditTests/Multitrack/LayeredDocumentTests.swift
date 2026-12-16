@@ -21,6 +21,7 @@ import Testing
             document = try SoundDocument(contentsOf: url, ofType: "com.microsoft.waveform-audio")
             defaults = try #require(UserDefaults(suiteName: suite))
             document.warningDefaults = defaults
+            document.makeProjectPreferences = { [defaults, suite] in ProjectPreferences(application: defaults, suite: suite) }
             document.makeWindowControllers()
         }
 
@@ -40,7 +41,7 @@ import Testing
         }
     }
 
-    @Test func fileMenuCreatesTrackInSameWindowAndUndoRestoresWaveform() throws {
+    @Test func tracksMenuCreatesTrackInSameWindowAndUndoRestoresWaveform() throws {
         let f = try Fixture()
         defer { f.close() }
         let originalMenus = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus)
@@ -51,12 +52,22 @@ import Testing
         let menus = ApplicationMenus(keyWindow: { window })
         menus.install()
         let file = try #require(NSApp.mainMenu?.item(withTitle: "File")?.submenu)
-        #expect(file.item(withTitle: "New")?.submenu?.items.map(\.title) == ["New Sound", "New Project", "Mono Track", "Stereo Track"])
-        #expect(file.item(withTitle: "Import")?.submenu?.items.map(\.title) == ["Import and Replace…", "Import and Create…"])
+        #expect(file.item(withTitle: "New")?.submenu?.items.map(\.title) == ["New Sound", "New Project"])
+        #expect(file.item(withTitle: "Import")?.submenu?.items.map(\.title) == ["Import and Create…", "Import Audio into Track…", "Import and Replace…", "Import Timeline…"])
+        let save = try #require(file.item(withTitle: "Save"))
+        func checkSave(_ title: String) {
+            #expect(menus.validateMenuItem(save))
+            #expect(save.title == title)
+            #expect(menus.paletteTitle(.saveDocument, in: window) == title)
+            #expect(EditorCommand.menuCommand(for: save) == .saveDocument)
+        }
+        checkSave("Save")
+        let tracks = try #require(NSApp.mainMenu?.item(withTitle: "Tracks")?.submenu)
+        #expect(tracks.items.prefix(3).map(\.title) == ["Add Track", "Mono Track", "Stereo Track"])
         let manager = try #require(f.document.undoManager)
         manager.groupsByEvent = false
         manager.beginUndoGrouping()
-        // Use the native File action with an existing sound window. It should promote that document to a
+        // Use the native Tracks action with an existing sound window. It should promote that document to a
         // layered editor while leaving undo able to restore the waveform.
         let added = menus.performShortcut(.addMonoTrack)
         manager.endUndoGrouping()
@@ -64,13 +75,18 @@ import Testing
         let timeline = try #require(f.document.timelineSession)
         #expect(timeline.project.tracks.count == 2)
         #expect(timeline.project.tracks.last?.format == .mono)
+        checkSave("Save Mix")
+        #expect(timeline.showsMixSaveNotice)
         #expect(timeline.selection == 1..<3)
         #expect(f.document.fileURL == f.url)
         #expect(f.document.windowControllers.count == 1 && f.document.windowControllers.first?.window === window)
         manager.undo()
+        checkSave("Save")
         #expect(f.document.session === editor && !f.document.needsProjectDestination)
         #expect(editor.selection == 1..<3)
         manager.redo()
+        checkSave("Save Mix")
+        #expect(timeline.showsMixSaveNotice)
         #expect(f.document.timelineSession === timeline && timeline.project.tracks.count == 2)
     }
 
@@ -94,6 +110,8 @@ import Testing
         #expect(saved.samples(channel: 1, in: 0..<4) == [-0.25, -0.125, 0.25, 0.125])
         #expect(saved.cuePoints.first?.name == "Start")
         #expect(f.document.needsProjectDestination && f.document.fileURL == f.url)
+        #expect(timeline.showsMixSaveNotice)
+        #expect(EditorCommand.saveDocument.title(in: f.document) == "Save Mix")
         try await f.save(f.url)
         #expect(calls == 1)
         let package = f.directory.appending(path: "Interview.auditproject")
@@ -101,6 +119,8 @@ import Testing
         #expect(f.document.fileURL == package)
         #expect(f.document.fileType == SoundDocument.projectType)
         #expect(!f.document.needsProjectDestination)
+        #expect(!timeline.showsMixSaveNotice)
+        #expect(EditorCommand.saveDocument.title(in: f.document) == "Save")
         let reopened = try TimelineArchive.read(from: package)
         #expect(reopened.tracks.count == 2)
         #expect(reopened.tracks.last?.gainDB == moved.gainDB - 6.020599913279624)
@@ -218,6 +238,36 @@ import Testing
         #expect(try Data(contentsOf: f.url) == original)
         #expect(WarningPreference.layeredAudioSave.enabled(in: f.defaults))
         #expect(f.document.timelineSession?.project.tracks.count == 2)
+        #expect(f.document.timelineSession?.showsMixSaveNotice == true)
+        #expect(EditorCommand.saveDocument.title(in: f.document) == "Save Mix")
+    }
+
+    @Test func projectSaveDisablesMixCommandsUntilTheNewDestinationIsKnown() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.document.performTrackCommand(.addMonoTrack)
+        let source = try Data(contentsOf: f.url)
+        let package = f.directory.appending(path: "Interview.auditproject")
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+            f.document.save(to: package, ofType: SoundDocument.projectType, for: .saveAsOperation) { error in
+                if let error { completion.resume(throwing: error) }
+                else { completion.resume() }
+            }
+            // The first save owns the destination until its callback.
+            #expect(!f.document.canSaveAudioDocument)
+            f.document.mixSaveChoice = { _ in
+                Issue.record("A second save reached the mix confirmation.")
+                return (.cancel, .ask)
+            }
+            var rejected = false
+            f.document.save(to: f.url, ofType: "com.microsoft.waveform-audio", for: .saveOperation) { error in
+                rejected = error is TimelineFailure
+            }
+            #expect(rejected)
+        }
+        #expect(f.document.canSaveAudioDocument && f.document.fileURL == package)
+        #expect(try Data(contentsOf: f.url) == source)
+        #expect(f.document.timelineSession?.showsMixSaveNotice == false)
     }
 
     @Test func importReplacesOnlyTheChosenTrackAndUndoRestoresItsContents() async throws {
@@ -263,6 +313,8 @@ import Testing
         defer { recovered.close() }
         try #require(recovered.timelineSession?.project.tracks.count == 2)
         #expect(recovered.needsProjectDestination)
+        #expect(recovered.timelineSession?.showsMixSaveNotice == true)
+        #expect(EditorCommand.saveDocument.title(in: recovered) == "Save Mix")
         #expect(recovered.undoHistory.savedID == nil)
         #expect(recovered.timelineSession?.project.originalSound?.format?.bits == f.document.waveform?.clip.sourceFormat?.bits)
         var warned = false

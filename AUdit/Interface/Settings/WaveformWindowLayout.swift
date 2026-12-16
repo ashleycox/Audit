@@ -18,14 +18,14 @@ struct WaveformWindowLayout: Codable {
     @MainActor private static func controls(in defaults: UserDefaults) -> [SettingEntry] {
         SettingEntry.catalogue(in: defaults).filter { entry in
             guard !ProjectPreferenceSchema.shared.contains(entry.key) else { return false }
-            return entry.pane == .display && entry.key != toolbar || headers.contains(entry.key) || entry.key == "newTrack.headers"
+            return (entry.pane == .display && entry.key != toolbar) || entry.group == .meters
         }
     }
 
     static func restoreControls(in defaults: UserDefaults) {
         defaults.set("bottom", forKey: "transportLayout")
         for key in headers + ["showSelectionControls", "showEditorTransport", "showOverview", "showMeter", overview,
-                              "newTrack.headers", "layout.projectControls"] {
+                              "newTrack.headers"] {
             defaults.set(true, forKey: key)
         }
     }
@@ -55,6 +55,8 @@ struct WaveformWindowLayout: Codable {
                 preferences[Self.overview] = String(timeline.panels.overview)
                 preferences[Self.inspector] = String(timeline.panels.inspector != .closed)
                 preferences["newTrack.headers"] = String(timeline.trackHeadersVisible)
+            } else if let session = (document as? SoundDocument)?.session {
+                preferences[Self.inspector] = String(session.panels.inspector != .closed)
             }
         }
         toolbarItems = window?.toolbar?.itemIdentifiers.map(\.rawValue)
@@ -109,6 +111,9 @@ struct WaveformWindowLayout: Codable {
             if let shown = defaults.object(forKey: inspector) as? Bool {
                 timeline.panels.present(shown ? .beside : .closed, in: timeline)
             }
+        } else if let session = (document as? SoundDocument)?.session,
+                  let shown = defaults.object(forKey: inspector) as? Bool {
+            session.panels.present(shown ? .beside : .closed, for: .waveform(session))
         }
         if let document, let shown = defaults.object(forKey: analysis) as? Bool, shown != AnalysisWindows.paneIsOpen(document) {
             if shown { document.analysisPresentation?.pane = AnalysisWindows.model(document) }

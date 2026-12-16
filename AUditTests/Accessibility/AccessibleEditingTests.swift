@@ -170,14 +170,16 @@ import Testing
         defer { defaults.removePersistentDomain(forName: domain) }
         var message = ""
         let remedy = "Unlock Music in Track Settings before editing it."
+        let history = CommandHistory(application: defaults, project: ProjectPreferences(application: defaults, suite: domain))
         let palette = CommandPaletteView(commands: [.previewCutAllTracks], title: { $0.title },
                                          available: { _ in false }, execute: { _ in Issue.record("Disabled command ran") },
-                                         close: {}, reason: { _ in remedy }, announce: { message = $0 })
+                                         close: {}, reason: { _ in remedy }, announce: { message = $0 },
+                                         history: history, location: { _ in "Edit → All Tracks" }, target: { _ in "All tracks" })
         let view = palette.defaultAppStorage(defaults).background(Color(nsColor: .windowBackgroundColor))
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.setContentSize(.init(width: 410, height: 310))
+        window.setContentSize(.init(width: 540, height: 340))
         window.contentView?.layoutSubtreeIfNeeded()
         await Task.yield()
         window.contentView?.layoutSubtreeIfNeeded()
@@ -187,7 +189,7 @@ import Testing
         try #require(try #require(actions.first { $0.target == target }).perform())
         #expect(message == remedy)
         try captureQualityWindow(window, name: "command-reason", appearance: .aqua)
-        window.setContentSize(.init(width: 520, height: 380))
+        window.setContentSize(.init(width: 610, height: 380))
         try captureQualityWindow(window, name: "command-reason-dark", appearance: .darkAqua)
     }
 
@@ -206,7 +208,7 @@ import Testing
         defer { (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus) = original }
         let menus = ApplicationMenus(shortcuts: ShortcutStore(defaults: defaults), keyWindow: { nil })
         menus.install()
-        #expect(menus.commandLocation(.measureCut) == "Controls → Playback Ranges")
+        #expect(menus.commandLocation(.measureCut) == "Transport → Playback Ranges")
         #expect(menus.commandLocation(.markStart) == "Edit → Selection")
         let project = ProjectPreferences(application: defaults, suite: domain)
         let history = CommandHistory(application: defaults, project: project)
@@ -228,10 +230,19 @@ import Testing
             window.isReleasedWhenClosed = false
             defer { window.close() }
             // Show the readout at its minimum size. The list and measurement panel need more room.
-            window.setContentSize(name == "edit-status" ? NSSize(width: 360, height: 240) : NSSize(width: name == "run-command" ? 570 : 490, height: 410))
+            window.setContentSize(name == "edit-status" ? NSSize(width: 360, height: 240) : NSSize(width: name == "run-command" ? 570 : 490, height: name == "run-command" ? 452 : 410))
             await Task.yield()
             for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 try captureQualityWindow(window, name: name + "-" + suffix, appearance: appearance)
+            }
+            if name == "run-command" {
+                for (size, width, height) in [("minimum", 540, 340), ("wide", 820, 540)] {
+                    window.setContentSize(.init(width: width, height: height))
+                    await Task.yield()
+                    for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                        try captureQualityWindow(window, name: name + "-" + size + "-" + suffix, appearance: appearance)
+                    }
+                }
             }
         }
     }
@@ -274,5 +285,166 @@ extension AccessibleEditingTests {
                                 ("ripple", .cut), ("remove click", .sampleEditor), ("comp", .manageTakes), ("render", .exportTracks)] {
             #expect(command.matchesSearch(term.split(separator: " "), title: command.title, menu: "Edit"))
         }
+    }
+}
+
+extension AccessibleEditingTests {
+    @Test func anExactTaskBeatsAPinnedPartialMatchWithoutLosingThePin() {
+        let commands = EditorCommand.allCases.filter { $0.menuCommand == $0 }
+        let pins = Set([EditorCommand.compareEdit.rawValue])
+        func results(_ query: String) -> [EditorCommand] {
+            CommandSearch(query).results(in: commands, title: { $0.title }, menu: { _ in "Edit" },
+                                         pins: pins, recent: [EditorCommand.waveCompressor.rawValue], including: { _ in true })
+        }
+        #expect(results("").first == .compareEdit)
+        #expect(results("comp").first == .manageTakes)
+        #expect(results("EQ").first == .processorEqualizer)
+        #expect(results("normalizé").first == .normalize)
+        #expect(results("copy selection to file…").first == .exportSelection)
+        #expect(results("high-pass").contains(.waveHighpass))
+        #expect(results("always ON top").contains(.floatEditorWindow))
+        #expect(results("track stems").contains(.exportTracks))
+        #expect(results("Edit → Selection").contains(.setSelection))
+        #expect(results("comp").contains(.compareEdit))
+    }
+
+    @Test func oldCopySelectionBookmarksResolveToTheSingleExportAction() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        app.set(EditorCommand.copySelectionToFile.rawValue, forKey: CommandHistory.personalKey)
+        app.set([EditorCommand.copySelectionToFile.rawValue, EditorCommand.exportSelection.rawValue], forKey: CommandHistory.commandsKey)
+        let history = CommandHistory(application: app)
+        #expect(history.personal == [EditorCommand.exportSelection.rawValue])
+        #expect(history.recent == [EditorCommand.exportSelection.rawValue])
+        history.toggle(.exportSelection, inProject: false)
+        #expect(history.personal.isEmpty)
+    }
+}
+
+extension AccessibleEditingTests {
+    @Test func taskSearchOpensTheRightFormatInputOrProcessor() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let menus = ApplicationMenus(shortcuts: ShortcutStore(defaults: defaults), keyWindow: { nil })
+        let topics = await HelpDestination.topics.value
+        let destinations = CommandDirectory.items(in: nil, menus: menus) + CommandDirectory.topics(topics)
+        #expect(!topics.isEmpty)
+        #expect(Set(destinations.map(\.id)).count == destinations.count)
+        func results(_ query: String, unavailable: Bool = true) -> [CommandMatch] {
+            CommandSearch(query).matches(in: menus.paletteCommands, destinations: destinations,
+                                         title: { $0.title }, menu: { _ in "Edit" }, pins: [], recent: [],
+                                         showUnavailable: unavailable, available: { _ in true })
+        }
+        #expect(results("remove background noise").first?.command == .noiseReduction)
+        #expect(results("save as MP3").first?.id == "export.mp3")
+        #expect(!results("save as MP3", unavailable: false).contains { $0.id == "export.mp3" })
+        #expect(results("change microphone").first?.id == "AUdit Settings.recordingInput")
+        #expect(results("help navigate waveform").contains { $0.id == "help.navigate-the-waveform" })
+        #expect(results("").allSatisfy { $0.command != nil })
+    }
+
+    @Test func typeATrackNameAndOpenItThroughThePalette() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let history = CommandHistory(application: defaults)
+        var actions = [String]()
+        let item = CommandDestination(id: "track.music", title: "Backing Music", location: "Track 2",
+                                      hint: "Focus this track.", help: ["edit-clips-and-mix-a-project"]) {
+            actions.append("music")
+            return true
+        }
+        let palette = CommandPaletteView(commands: [.play], title: { $0.title }, available: { _ in true },
+                                         execute: { _ in Issue.record("The previous result ran") },
+                                         close: { actions.append("close") }, history: history, destinations: [item])
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(palette.defaultAppStorage(defaults)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 540, height: 410))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        // Move the local field editor directly. Asking the accessibility
+        // server for focus would try to raise this offscreen window.
+        func search(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(search(in:)).first
+        }
+        let host = try #require(window.contentView)
+        let input = try #require(search(in: host))
+        try #require(window.makeFirstResponder(input))
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.insertText("Backing", replacementRange: field.selectedRange())
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        let run = try #require(InterfaceShortcuts().controls(in: window).first { $0.target.controlName == "commandPalette.run" })
+        #expect(run.perform())
+        #expect(actions == ["close", "music"])
+        #expect(history.searches.first == "Backing")
+    }
+
+    @Test func searchCanFocusAnotherTrackWithoutSelectingIt() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let audio = try AudioClip(samples: [[0, 0.5, 0.25, 0]], sampleRate: 8_000)
+        let id = UUID()
+        let region = TimelineRegion(asset: id, name: "Music", start: 0, source: 0..<4)
+        let first = TimelineTrack(name: "Speech", regions: [region])
+        let second = TimelineTrack(name: "Music")
+        let session = TimelineSession(speech: .init(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                      defaults: defaults, transport: SilentTimelinePlayback())
+        defer { session.close() }
+        session.load(.init(sampleRate: audio.sampleRate, tracks: [first, second], assets: [id: audio]))
+        session.selectTrack(first.id)
+        session.selection = 1..<3
+        let items = CommandDirectory.audio(sound: nil, timeline: session)
+        let track = try #require(items.first { $0.title == second.name })
+        #expect(track.perform())
+        #expect(session.keyboardFocusTrack == second.id)
+        #expect(session.selectedTracks == [first.id])
+        #expect(session.selection == 1..<3)
+        session.load(.init(sampleRate: audio.sampleRate, tracks: [first], assets: [id: audio]))
+        #expect(!track.perform())
+    }
+
+    @Test func searchFindsMarkersOutsideTheTrackSelectionAndRejectsStaleResults() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var audio = try AudioClip(samples: [[0, 0.5, 0.25, 0]], sampleRate: 8_000)
+        audio.cuePoints = [.init(frame: 1, name: "Bridge")]
+        let id = UUID()
+        let region = TimelineRegion(asset: id, name: "Music", start: 2, source: 0..<4)
+        let first = TimelineTrack(name: "Speech")
+        let second = TimelineTrack(name: "Music", regions: [region])
+        let session = TimelineSession(speech: .init(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                      defaults: defaults, transport: SilentTimelinePlayback())
+        defer { session.close() }
+        session.load(.init(sampleRate: audio.sampleRate, tracks: [first, second], assets: [id: audio]))
+        session.selectTrack(first.id)
+        let items = CommandDirectory.audio(sound: nil, timeline: session)
+        let marker = try #require(items.first { $0.title == "Bridge" })
+        #expect(marker.perform())
+        #expect(session.position == 3)
+        #expect(session.selectedTracks == [first.id])
+        audio.cuePoints = []
+        session.load(.init(sampleRate: audio.sampleRate, tracks: [first, second], assets: [id: audio]))
+        #expect(!marker.perform())
+    }
+
+    @Test func excludedPlugInsCannotRunFromTheSearchIndex() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let plugin = try #require(PluginCatalog.builtInEffects.first)
+        let record = PluginHealth.Record(descriptor: plugin, version: "1", stamp: "1", state: .excluded)
+        let menus = ApplicationMenus(shortcuts: ShortcutStore(defaults: defaults), keyWindow: { nil })
+        let item = try #require(CommandDirectory.plugins([record], in: nil, menus: menus).first)
+        #expect(!item.available())
+        #expect(!item.perform())
+        #expect(item.hint.contains("Excluded"))
     }
 }

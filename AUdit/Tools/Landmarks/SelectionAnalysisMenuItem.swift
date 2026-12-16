@@ -2,7 +2,21 @@ import AppKit
 
 extension EditorCommand {
     @MainActor func title(in document: NSDocument?) -> String {
-        self == .toggleAnalysisPane && AnalysisWindows.paneIsOpen(document) ? "Hide Analysis Pane" : title
+        if self == .toggleAnalysisPane, AnalysisWindows.paneIsOpen(document) { return "Hide Analysis Pane" }
+        // Save As can offer both formats after a sound has acquired
+        // tracks. The dedicated project document only writes packages.
+        if self == .saveAs, document is TimelineDocument { return EditorCommand.saveProjectAs.title }
+        if let sound = document as? SoundDocument, sound.timelineSession != nil {
+            if self == .saveAs { return "Save Mix or Project As…" }
+            if self == .saveDocument, sound.needsProjectDestination {
+                return sound.fileURL == nil ? "Save Mix or Project…" : "Save Mix"
+            }
+        }
+        if let timeline = document?.activeTimeline {
+            if self == .record { return timeline.recordButtonTitle }
+            if self == .addDefaultTrack { return timeline.newTrackFormat == .mono ? "Add Track (Mono)" : "Add Track (Stereo)" }
+        }
+        return title
     }
 }
 

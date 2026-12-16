@@ -7,20 +7,26 @@ struct MarkerEditTests {
         let source = try AudioClip(samples: [[0, 1, 2, 3, 4], [-1, -2, -3, -4, -5]], sampleRate: 8000)
         let editor = EditorSession(clip: source, displayName: "Trims")
         defer { editor.close() }
+        // Trim may finish immediately or hand off a channel edit. Wait
+        // for the document to become editable before checking the result.
+        func trim(_ command: EditorCommand) async throws {
+            editor.perform(command)
+            let deadline = ContinuousClock.now + .seconds(3)
+            while editor.isBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(!editor.isBusy)
+        }
         // A collapsed selection still represents a valid trim boundary. Content-range commands such as Copy
         // Selection to File need a nonempty interval.
         editor.select(2..<2)
         #expect(editor.canPerform(.trimBeginning) && editor.canPerform(.trimEnd))
         #expect(editor.canPerform(.blendMarker) && !editor.canPerform(.copySelectionToFile))
-        editor.perform(.trimBeginning)
-        while editor.isBusy { try await Task.sleep(for: .milliseconds(5)) }
+        try await trim(.trimBeginning)
         #expect(editor.selection == 0..<0 && editor.clip.frameCount == 3)
         #expect(editor.clip.interleaved(0..<3) == [2, -3, 3, -4, 4, -5])
         #expect(!editor.canPerform(.trimBeginning))
         editor.select(0..<2)
         editor.setChannelScope(IndexSet(integer: 0))
-        editor.perform(.trimEnd)
-        while editor.isBusy { try await Task.sleep(for: .milliseconds(5)) }
+        try await trim(.trimEnd)
         #expect(editor.clip.interleaved(0..<3) == [2, -3, 3, -4, 0, -5])
         #expect(editor.selection == 0..<2)
         editor.select(0..<3)

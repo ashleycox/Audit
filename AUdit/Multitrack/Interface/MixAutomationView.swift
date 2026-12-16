@@ -77,7 +77,7 @@ struct MixAutomationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(track.name).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(session.trackNames[track]).font(.headline).accessibilityAddTraits(.isHeader)
             HStack {
                 Picker("Parameter", selection: $parameter) {
                     ForEach(TrackAutomation.Parameter.allCases, id: \.self) { Text($0.rawValue) }
@@ -104,10 +104,8 @@ struct MixAutomationView: View {
                 Button("Later by One Frame") { move(1) }.disabled(!canMove(1)).accessibilityIdentifier("automation.later")
             }
             HStack {
-                Text("Frame")
-                TextField("Frame", text: $frame).frame(width: 106).accessibilityIdentifier("automation.frame")
-                Text("Value")
-                TextField("Value", text: $value).frame(width: 78).accessibilityIdentifier("automation.value")
+                field("Frame", text: $frame, width: 106, id: "automation.frame")
+                field("Value", text: $value, width: 78, id: "automation.value")
                 Picker("Ramp to next point", selection: $ramp) {
                     ForEach(MixEnvelope.Ramp.allCases, id: \.self) { Text($0.rawValue) }
                 }.accessibilityIdentifier("automation.ramp")
@@ -129,8 +127,7 @@ struct MixAutomationView: View {
                 .font(.callout).foregroundStyle(.secondary)
             Divider()
             HStack {
-                Text("Ramp frames")
-                TextField("Ramp frames", text: $fade).frame(width: 96).accessibilityIdentifier("automation.fade")
+                field("Ramp frames", text: $fade, width: 96, id: "automation.fade")
                 Button("Duck Selection") { duck([session.selection]) }.disabled(session.selection.isEmpty)
                     .accessibilityIdentifier("automation.duck")
                 Button("Duck Named Ranges") { duck(session.project.namedRanges.map(\.frames)) }
@@ -157,21 +154,31 @@ struct MixAutomationView: View {
         .onDisappear { if session.previewingEdit { session.halt() } }
     }
 
+    /// SwiftUI uses the prompt as a placeholder on macOS. Give each
+    /// populated field its own persistent name and skip the redundant
+    /// label when navigating the controls one at a time.
+    @ViewBuilder private func field(_ label: String, text: Binding<String>, width: CGFloat, id: String) -> some View {
+        Text(label).accessibilityHidden(true)
+        TextField(label, text: text)
+            .frame(width: width)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(id)
+    }
+
     private var routing: some View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("Output", selection: $mix.output) {
                 Text("Master").tag(UUID?.none)
-                ForEach(destinations) { Text($0.name).tag(Optional($0.id)) }
+                ForEach(destinations) { Text(session.trackNames[$0]).tag(Optional($0.id)) }
             }.disabled(!acceptsOutput).accessibilityIdentifier("automation.output")
             HStack {
                 Picker("Send destination", selection: $send) {
                     Text("Choose a track").tag(UUID?.none)
-                    ForEach(destinations) { Text($0.name).tag(Optional($0.id)) }
+                    ForEach(destinations) { Text(session.trackNames[$0]).tag(Optional($0.id)) }
                 }.accessibilityIdentifier("automation.send")
             }.disabled(!acceptsOutput)
             HStack {
-                Text("Send level (dB)")
-                TextField("Send level (dB)", text: $level).frame(width: 65).accessibilityIdentifier("automation.level")
+                field("Send level (dB)", text: $level, width: 65, id: "automation.level")
                 Button("Set Send") {
                     guard let send, send != mix.output, let db = number(level), (-96...24).contains(db) else {
                         report("Choose a separate send destination and enter −96 to 24 dB.")
@@ -186,7 +193,7 @@ struct MixAutomationView: View {
             .onChange(of: send) {
                 level = SpectralSelectionSheet.frequencyText(send.flatMap { mix.sends[$0] } ?? -12)
             }
-            let names = destinations.compactMap { item in mix.sends[item.id].map { item.name + " " + $0.formatted() + " dB" } }
+            let names = destinations.compactMap { item in mix.sends[item.id].map { session.trackNames[item] + " " + $0.formatted() + " dB" } }
             Text(!acceptsOutput ? "This track is a bus and feeds the master." :
                  names.isEmpty ? "No sends" : "Post-fader sends · " + names.joined(separator: ", "))
                 .font(.callout).foregroundStyle(.secondary)

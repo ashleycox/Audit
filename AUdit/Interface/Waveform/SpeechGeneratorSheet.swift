@@ -40,7 +40,7 @@ struct SpeechGeneratorSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         GeneratorPresetBar(speech: $options, drafts: drafts, voiceAvailable: effectiveVoice != nil,
-                                           defaults: session.defaults) { .load(defaults: session.defaults) }
+                                           defaults: session.defaults, openingPreset: session.navigation.generatorPreset) { .load(defaults: session.defaults) }
                         HStack {
                             Text("Text to speak")
                             Spacer()

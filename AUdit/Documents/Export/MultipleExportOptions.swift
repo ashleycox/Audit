@@ -250,7 +250,7 @@ import UniformTypeIdentifiers
         review = nil
         plan = prepared.map { .success($0) } ?? makePlan()
         switch plan {
-        case .failure(let error): reviewMessage = error.localizedDescription
+        case .failure(let error): reviewMessage = EditorNotices.description(error) ?? ""
         case .success(let plan):
             guard let folder else {
                 reviewMessage = savedFolderUnavailable ? "The saved output directory is unavailable. Choose a folder to continue." : "Choose an output directory."
@@ -267,7 +267,7 @@ import UniformTypeIdentifiers
                     self?.reviewMessage = prefix + reviewed.summary(for: plan)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    self?.reviewMessage = error.localizedDescription
+                    self?.reviewMessage = EditorNotices.description(error) ?? ""
                 }
             }
         }
@@ -318,12 +318,9 @@ import UniformTypeIdentifiers
     private func present(_ chooser: NSSavePanel, completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
         guard let panel else { chooser.begin(completionHandler: completion); return }
         guard panel.attachedSheet == nil else { return }
-        let previous = panel.firstResponder
-        chooser.beginSheetModal(for: panel) { [weak panel, weak previous] response in
-            completion(response)
-            guard let panel, let previous, (previous as? NSView)?.window === panel else { return }
-            panel.makeFirstResponder(previous)
-        }
+        // SurfaceFocusObserver restores the invoking control after AppKit
+        // has actually detached the sheet, including a field's text range.
+        chooser.beginSheetModal(for: panel, completionHandler: completion)
     }
 
     func chooseFolder() {

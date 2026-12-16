@@ -13,6 +13,39 @@ struct TimelineTests {
         ], assets: [id: voice, backing: music])
     }
 
+    @MainActor @Test func playbackClockUsesCurrentBoundsAfterEditsUndoAndReload() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let session = TimelineSession(speech: speech, defaults: defaults, transport: SilentTimelinePlayback())
+        defer { session.close() }
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        session.undoManager = undo
+        var project = try fixture()
+        session.load(project)
+        let levels = TimelineMeterLevels(tracks: [project.tracks[0].id: 0.5], master: [0.25, 0.5])
+        func tick(_ expected: Int) {
+            session.refreshPlayback(at: 10, levels: levels, profiles: .init(), time: 0)
+            #expect(session.position == expected)
+            #expect(session.duration == expected)
+            #expect(session.playbackPeakHold.live.tracks == levels.tracks)
+        }
+        tick(6)
+        try project.delete(1..<4, in: Set(project.tracks.map(\.id)), closeGap: true)
+        undo.beginUndoGrouping()
+        let accepted = session.commit(project, action: "Delete")
+        undo.endUndoGrouping()
+        #expect(accepted)
+        tick(3)
+        undo.undo()
+        tick(6)
+        session.load(.init())
+        #expect(session.duration == 0)
+        #expect(session.playbackPeakHold.live.tracks.isEmpty)
+    }
+
     @Test func selectedTrackRippleAndFixedTimeDelete() throws {
         var project = try fixture()
         let original = project

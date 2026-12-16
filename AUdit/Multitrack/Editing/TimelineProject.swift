@@ -140,7 +140,7 @@ struct TimelineTrack: Codable, Identifiable, Sendable {
     // A track can retain time beyond its last audible region, such as after a silence edit. Its
     // duration includes that gap for playback and editing.
     var retainedEnd = 0
-    var duration: Int { max(retainedEnd, regions.map(\.end).max() ?? 0) }
+    var duration: Int { max(retainedEnd, regions.lazy.map(\.end).max() ?? 0) }
     var gainDB = 0.0
     var pan = 0.0
     var muted = false
@@ -234,7 +234,7 @@ struct TimelineProject: Sendable {
         return layouts.allSatisfy { $0 == 1 } ? .mono : .stereo
     }
 
-    var duration: Int { tracks.map(\.duration).max() ?? 0 }
+    var duration: Int { tracks.lazy.map(\.duration).max() ?? 0 }
 
     var audibleTracks: [TimelineTrack] {
         let solos = Set(tracks.filter(\.solo).map(\.id))

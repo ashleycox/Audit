@@ -5,6 +5,7 @@ import SwiftUI
     static func hosting<Content: View>(_ content: Content, sizing: NSHostingSizingOptions? = nil) -> NSViewController {
         let controller = NSHostingController(rootView: content.environment(\.accessibilityEnabled, true))
         if let sizing { controller.sizingOptions = sizing }
+        SurfaceFocusObserver.shared.register(controller)
         return controller
     }
 }

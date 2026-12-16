@@ -58,7 +58,7 @@ struct ContinuousTranscript: View {
         guard let timeline = model.source.timeline else {
             return model.channel.map { "Channel " + String($0 + 1) } ?? "Waveform"
         }
-        let names = timeline.project.tracks.filter { activeTracks.contains($0.id) }.map(\.name)
+        let names = timeline.project.tracks.filter { activeTracks.contains($0.id) }.map { timeline.trackNames[$0] }
         return names.isEmpty ? "No tracks selected" : names.joined(separator: ", ")
     }
     @State private var destination = ""

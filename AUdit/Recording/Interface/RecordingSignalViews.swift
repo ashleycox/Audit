@@ -61,13 +61,18 @@ struct RecordingInputPeakView: View {
         let current = meters.current
         let profile = current.profile
         let value = current.values.isEmpty ? peak : current.loudest
+        // The live signal can still include a channel whose hold was
+        // just cleared. Only the capture history can supply a held value.
+        let held = meters.hold
         VStack(alignment: .leading, spacing: 4) {
             if !compact {
-                LabeledContent("Recording level · " + profile.measurementName, value: "Hold " + profile.label(max(value, meters.hold)))
-                    .monospacedDigit().font(.callout).accessibilityHidden(true)
+                let caption = held.map { "Hold " + profile.label($0) } ?? "No hold"
+                LabeledContent("Recording level · " + profile.measurementName, value: caption)
+                    .monospacedDigit().font(.callout)
+                    .accessibilityElement(children: .ignore).accessibilityHidden(true)
             }
             EditorPeakMeter(name: "Recording level", shortName: compact ? "In" : nil,
-                            current: value, held: max(value, meters.hold), showsNumber: true, profile: profile,
+                            current: value, held: held, showsNumber: true, profile: profile,
                             liveOverload: peak >= 1 || !current.overloads.isEmpty, heldOverload: meters.clipped)
         }
     }

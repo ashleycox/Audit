@@ -8,8 +8,10 @@ import SwiftUI
         let number: Int
         let selected, hidden, excluded: Bool
         let input: String?
+        let hasUsableInput: Bool
+        let omission: String?
         var id: UUID { track.id }
-        var title: String { "\(number). \(track.name)" }
+        var title: String { TrackNames.numbered(track, number: number, compact: true) }
 
         var state: String {
             var words = [selected ? "Selected" : "Unselected"]
@@ -21,32 +23,52 @@ import SwiftUI
             if excluded && !track.muted { words.append("silent due to solo") }
             if track.armed { words.append("armed") }
             if let input { words.append(input) }
-            if track.monitorsInput { words.append("monitoring") }
+            if let omission { words.append(omission.lowercased()) }
+            else if track.monitorsInput && hasUsableInput { words.append("monitoring") }
             return words.joined(separator: ", ")
         }
     }
 
     let rows: [Row]
-    let counts, armed, deletion: String
+    let counts, summary, armed, deletion: String
 
     init(_ session: TimelineSession) {
         let visible = Set(session.visibleTrackIDs)
         let audible = Set(session.project.audibleTracks.map(\.id))
+        // Headers, mixer and inspector share this row. An unavailable
+        // input stays armed even if this take will leave it untouched.
+        let plan = session.displayedRecordingPlan
+        let skipped = session.recording ? "Skipped in this take" : "Will skip"
         rows = session.project.tracks.enumerated().map { index, track in
             var input: String?
-            if let route = track.input {
+            let usable = session.hasRecordingInput(track, available: session.availableInputs)
+            // Validate before forming one-based channel numbers. Even an
+            // unusable saved assignment must be safe to show and replace.
+            if usable, let route = track.input {
                 let source = session.availableInputs.first { $0.id == route.source }?.name
                 let channels = route.channels == 1 ? "\(route.firstChannel + 1)" : "\(route.firstChannel + 1)–\(route.firstChannel + route.channels)"
                 input = "\(source ?? "Input") \(channels)"
-            }
+            } else if track.input != nil { input = "Input unavailable" }
             return Row(track: track, number: index + 1, selected: session.selectedTracks.contains(track.id),
-                       hidden: !visible.contains(track.id), excluded: !audible.contains(track.id), input: input)
+                       hidden: !visible.contains(track.id), excluded: !audible.contains(track.id),
+                       input: input, hasUsableInput: usable,
+                       omission: track.armed && plan.skipsTracks && plan.routes[track.id] == nil ? skipped : nil)
         }
         let selected = rows.filter(\.selected)
         let ready = rows.filter(\.track.armed)
-        counts = "\(selected.count) selected · \(rows.count(where: \.track.locked)) locked · \(rows.count(where: \.hidden)) hidden · \(ready.count) armed · \(rows.count(where: \.excluded)) excluded from mix"
+        let states = [
+            (rows.count(where: \.track.locked), "locked"),
+            (rows.count(where: \.hidden), "hidden"),
+            (ready.count, "armed"),
+            (rows.count(where: \.excluded), "excluded from mix")
+        ]
+        // Keep all counts, including zeros, alongside the recording destinations.
+        summary = states.compactMap { value, label in value > 0 ? "\(value) \(label)" : nil }.joined(separator: " · ")
+        counts = ([(selected.count, "selected")] + states).map { "\($0.0) \($0.1)" }.joined(separator: " · ")
         armed = ready.isEmpty ? "No tracks armed" : "Armed for recording on " + ready.map {
-            $0.title + ($0.hidden ? " (hidden)" : "") + ($0.input.map { " · " + $0 } ?? " · No input")
+            let source = $0.input ?? "No input"
+            let suffix = $0.omission.map { " · " + $0.lowercased() } ?? ""
+            return $0.title + ($0.hidden ? " (hidden)" : "") + " · " + source + suffix
         }.joined(separator: ", ")
         let locked = selected.filter(\.track.locked)
         if selected.isEmpty { deletion = "Select tracks to delete a passage." }
@@ -73,7 +95,7 @@ import SwiftUI
         let direct = [PreviewMeasurements.effectsKey, PreviewMeasurements.loudnessKey]
         for entry in SettingEntry.catalogue(in: .standard) {
             let key = entry.key
-            if (entry.pane == .templates && key != "newTrack.prefix" && key != "newSoundChannels"
+            if entry.group == .headers || (entry.pane == .templates && key != "newTrack.prefix" && key != "newSoundChannels"
                 && key != TimelineBrowserState.cueSecondsKey) || key.hasPrefix("compare.") || direct.contains(key) {
                 actions[key] = entry.label
             }
@@ -86,7 +108,8 @@ import SwiftUI
     }
 
     static var targets: Set<ShortcutTarget> {
-        controls("Multitrack", ["timeline.trackStatus": TrackStatusView.title])
+        controls("Multitrack", ["timeline.trackStatus": TrackStatusView.title, "inspector.details": "Show Inspector Details"],
+                 focus: ["timeline.trackList": "Tracks"])
             .union(TrackStatusView.targets)
             .union(ProjectInspector.targets)
             .union(TimelineWorkspaceButtons.targets)
@@ -97,87 +120,90 @@ import SwiftUI
     }
 }
 
-struct TrackStatusButton: View {
-    let session: TimelineSession
-    @State private var open = false
-
-    var body: some View {
-        let status = TrackStatus(session)
-        Button { open = true } label: {
-            ViewThatFits(in: .horizontal) {
-                Label(status.counts, systemImage: "list.bullet.rectangle").fixedSize()
-                Label(TrackStatusView.title, systemImage: "list.bullet.rectangle").fixedSize()
-                Image(systemName: "list.bullet.rectangle")
-            }
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(TrackStatusView.title)
-        .accessibilityIdentifier("timeline.trackStatus")
-        .accessibilityValue([status.counts, status.armed, status.deletion].joined(separator: ". "))
-        .helpTag("Show track states, recording destinations and the effect of Delete.")
-        .disabled(session.project.tracks.isEmpty || session.busy)
-        .sheet(isPresented: $open) { TrackStatusView(session: session) }
-    }
-}
-
 struct TrackStatusView: View {
     static let title = "Track Status"
     static let targets = TrackShortcutCatalogue.controls(title, [
         "status.reveal": "Show in Timeline", "status.only": "Select Only", "status.toggle": "Toggle Selection",
-        "status.mute": "Mute", "status.solo": "Solo", "status.arm": "Arm", "status.done": "Done"
+        "status.mute": "Mute", "status.solo": "Solo", "status.arm": "Arm",
+        "status.setupInput": "Set Up Input…", "status.done": "Back to Editor"
     ], focus: ["status.tracks": "Tracks"])
     let session: TimelineSession
+    let reveal: (UUID) -> Void
     @State private var selected: UUID?
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let status = TrackStatus(session)
-        VStack(alignment: .leading, spacing: 10) {
-            Text(Self.title).font(.headline).accessibilityAddTraits(.isHeader)
-            Text(status.counts)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(status.armed)
-                    Text(status.deletion)
+        GeometryReader { area in
+            // Keep at least two rows accessible in the smallest detached
+            // panel. The summary and row actions scroll together if needed.
+            let compact = area.size.height < 355
+            VStack(alignment: .leading, spacing: 8) {
+                if !compact {
+                    ViewThatFits(in: .vertical) {
+                        summary(status)
+                        ScrollView {
+                            summary(status).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .frame(maxHeight: 124, alignment: .top)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-            }.frame(maxHeight: 74)
-            List(status.rows, selection: $selected) { row in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).fontWeight(.medium)
-                    Text(row.state).font(.callout)
-                }.accessibilityElement(children: .combine)
-            }.accessibilityLabel("Tracks").accessibilityIdentifier("status.tracks")
-            if let row = status.rows.first(where: { $0.id == selected }) {
-                actions(row)
-            }
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("status.done")
+                List(status.rows, selection: $selected) { row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.title).fontWeight(.medium)
+                        Text(row.state).font(.callout)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                .frame(minHeight: 64)
+                .accessibilityLabel("Tracks")
+                .accessibilityIdentifier("status.tracks")
+                let selectedRow = status.rows.first(where: { $0.id == selected })
+                if compact {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let selectedRow { actions(selectedRow).controlSize(.small) }
+                            summary(status)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minHeight: 66, maxHeight: max(66, area.size.height * 0.5))
+                } else if let selectedRow { actions(selectedRow) }
             }
         }
-        .padding(18)
-        .frame(width: 530, height: 410)
-        .onAppear { selected = session.preferredTimelineLane ?? status.rows.first?.id }
-        .onExitCommand { dismiss() }
-        .shortcutScope(Self.title)
+        .onChange(of: status.rows.map(\.id), initial: true) { _, ids in
+            // Browsing status has its own selection. Deleting a row or
+            // undoing an edit must never leave its actions pointing at a
+            // different track by row number.
+            if selected.map(ids.contains) != true {
+                selected = session.preferredTimelineLane.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+            }
+        }
+    }
+
+    private func summary(_ status: TrackStatus) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(status.counts).fontWeight(.medium)
+            Text(status.armed)
+            Text(status.deletion)
+        }
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Revealing a hidden track should never silently add it to an edit.
     private func actions(_ row: TrackStatus.Row) -> some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Button("Show in Timeline") {
-                    session.revealFolder(row.track.folderID)
-                    session.requestTrackFocus(row.id)
-                    dismiss()
+                    reveal(row.id)
                 }.accessibilityIdentifier("status.reveal")
                 Button("Select Only") {
                     session.revealFolder(row.track.folderID)
                     session.selectOnlyTrackFromHeader(row.id)
                 }.disabled(session.project.tracks.count == 1 || session.selectedTracks == [row.id])
                     .accessibilityIdentifier("status.only")
+            }
+            HStack {
                 Button(row.selected ? "Remove from Selection" : "Add to Selection") {
                     session.revealFolder(row.track.folderID)
                     session.selectTrackFromHeader(row.id)
@@ -186,8 +212,11 @@ struct TrackStatusView: View {
             HStack {
                 toggle("mute", .muteTracks, row, row.track.muted ? "Unmute" : "Mute")
                 toggle("solo", .soloTracks, row, row.track.solo ? "Unsolo" : "Solo")
-                toggle("arm", .armTracks, row, row.track.armed ? "Disarm" : "Arm").disabled(row.track.input == nil)
-                if row.track.input == nil { Text("Choose an input in Track Settings to arm.").font(.caption) }
+                if row.hasUsableInput {
+                    toggle("arm", .armTracks, row, row.track.armed ? "Disarm" : "Arm")
+                } else {
+                    TrackInputButton(session: session, track: row.track, id: "status.setupInput")
+                }
             }
         }.disabled(!session.timelineNavigationAvailable || !session.documentAllowsEdits())
     }

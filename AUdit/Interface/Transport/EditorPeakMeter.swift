@@ -4,7 +4,7 @@ struct EditorPeakMeter: View {
     let name: String
     var shortName: String? = nil
     let current: Float
-    let held: Float
+    let held: Float?
     var showsBar = true
     var showsNumber = false
     var profile = MeterProfile()
@@ -13,7 +13,8 @@ struct EditorPeakMeter: View {
     private var display = EditorDisplay()
 
     private var live: Bool { liveOverload ?? (current >= 1) }
-    private var clipped: Bool { live || (heldOverload ?? (held >= 1)) }
+    private var heldClip: Bool { heldOverload ?? ((held ?? 0) >= 1) }
+    private var clipped: Bool { live || heldClip }
     private var showsClip: Bool { display.showClipping && clipped }
 
     /// The fill and numeric level follow the signal. The narrow tick stays at
@@ -28,7 +29,7 @@ struct EditorPeakMeter: View {
                 if let reference = profile.referenceFraction {
                     Rectangle().fill(.secondary).frame(width: 1).offset(x: max(0, width - 1) * reference)
                 }
-                if held > 0 {
+                if let held, held > 0 {
                     Rectangle().frame(width: 2)
                         .offset(x: max(0, width - 2) * MeterHold.fraction(held, floor: profile.floor))
                 }
@@ -39,8 +40,7 @@ struct EditorPeakMeter: View {
     }
 
     var body: some View {
-        let state = live ? ", clipping now" : clipped ? ", held overload" : ""
-        let details = "\(profile.measurementName), \(profile.label(current)), hold \(profile.label(held))" + state
+        let details = profile.reading(current: current, held: held, liveOverload: live, heldOverload: heldClip)
         HStack(spacing: 4) {
             if let shortName { Text(shortName).font(display.timeFont).fixedSize() }
             if showsBar { levelBar }
@@ -59,10 +59,14 @@ struct EditorPeakMeter: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
+        // Expose one named, read-only level. Without the trait AppKit
+        // presents the custom bar as an unknown object to VoiceOver.
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel(name)
         .accessibilityValue(details)
         .helpTag("\(name). \(details).")
+        .accessibilityHint("")
     }
 }
 
@@ -84,7 +88,7 @@ struct MeterHoldResetButton: View {
             .frame(width: 18)
             .accessibilityLabel(label)
             .accessibilityIdentifier(identifier)
-            .helpTag(label)
+            .helpTag(label).accessibilityHint("")
             .disabled(!enabled)
     }
 }

@@ -70,7 +70,7 @@ struct TakeLaneView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Takes and Comping").font(.title2.bold())
             if let comp, let decision {
-                TakeStrip(track: comp, duration: session.duration, range: range, comp: true, decisions: decision)
+                TakeStrip(track: comp, name: session.trackNames[comp], duration: session.duration, range: range, comp: true, decisions: decision)
                     .padding(.horizontal, 7)
                 Text(decision.summary(at: range?.lowerBound ?? session.position)).font(.callout).monospacedDigit()
             }
@@ -79,7 +79,7 @@ struct TakeLaneView: View {
                 selected = id
                 result = ""
             })) { track in
-                TakeStrip(track: track, duration: session.duration, range: range, comp: false, decisions: decision).tag(track.id)
+                TakeStrip(track: track, name: session.trackNames[track], duration: session.duration, range: range, comp: false, decisions: decision).tag(track.id)
             }
             .frame(minHeight: 156, idealHeight: 208, maxHeight: 360)
             .listStyle(.bordered).focused($focused)
@@ -206,7 +206,7 @@ struct TakeLaneView: View {
         // Use exactly the same project frames on each comparison. A shorter
         // source has silence at its missing end, never a shifted selection.
         let span = proposed || comparing ? contextSpan.range : range
-        let version = proposed ? (plan == nil ? "Current comp" : "Proposed comp") : lane.name
+        let version = proposed ? (plan == nil ? "Current comp" : "Proposed comp") : session.trackNames[lane]
         var message = "\(version) · Frames \(span.lowerBound)–\(span.upperBound)"
         if !proposed && ((lane.regions.map(\.start).min() ?? span.upperBound) > span.lowerBound || lane.duration < span.upperBound) {
             message += " · Silence outside this take"
@@ -224,7 +224,7 @@ struct TakeLaneView: View {
             session.selection = range
             session.position = range.lowerBound
             lastComp = session.revision
-            result = "Used \(lane?.name ?? "take") on \(plan.targets.count) track\(plan.targets.count == 1 ? "" : "s")."
+            result = "Used \(lane.map { session.trackNames[$0] } ?? "take") on \(plan.targets.count) track\(plan.targets.count == 1 ? "" : "s")."
             session.speech.speak(result)
             focused = true
         }
@@ -235,13 +235,14 @@ struct TakeLaneView: View {
 /// passage. The labels expose the same boundaries without relying on colour.
 private struct TakeStrip: View {
     let track: TimelineTrack
+    let name: String
     let duration: Int
     let range: Range<Int>?
     let comp: Bool
     let decisions: TakeDecisions?
 
     var body: some View {
-        let title = (comp ? "Comp · " : "") + track.name
+        let title = (comp ? "Comp · " : "") + name
         let bounds = "\(track.regions.map(\.start).min() ?? 0) – \(track.duration)"
         let chosen = decisions?.chosen(track.id) ?? []
         let usage = comp ? "Current" : chosen.isEmpty ? "Unused" : "In comp"

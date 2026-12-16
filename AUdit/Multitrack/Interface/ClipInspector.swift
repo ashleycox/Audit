@@ -94,27 +94,32 @@ struct ClipInspector: View {
         }.accessibilityIdentifier(id)
     }
 
+    /// All six values accept literal input. Keep the original shortcut IDs
+    /// and give the field a single spoken label, even in a two-column form.
+    private func valueField(_ label: String, _ value: Binding<String>, id: String? = nil) -> some View {
+        LabeledContent {
+            LiteralTextField(label: label, identifier: id ?? label, text: value)
+        } label: {
+            Text(label).accessibilityHidden(true)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Clip Settings").font(.headline)
-            Text("Frame 0 is the start of the project or source. Source finish is excluded. Enter frames, seconds such as 1.5s, or a time. Use + or − for an offset.")
+            Text("Enter frames or a time. Source finish is the first frame left out.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Form {
-                Section(region.name) {
-                    TextField("Gain (dB)", text: $gain)
-                        .accessibilityIdentifier("clip.gain")
+                Section {
+                    LabeledContent("Clip", value: region.name)
+                    valueField("Gain (dB)", $gain, id: "clip.gain")
                         .accessibilityHint("Enter a value from minus 96 to plus 24 decibels.")
                         .focused($gainFocused)
-                    TextField("Timeline start (frames)", text: $start)
-                        .accessibilityIdentifier("Timeline start (frames)")
-                    TextField("Source start (frames)", text: $lower)
-                        .accessibilityIdentifier("Source start (frames)")
-                    TextField("Source finish (frames)", text: $upper)
-                        .accessibilityIdentifier("Source finish (frames)")
-                    TextField("Fade in (frames)", text: $fadeIn)
-                        .accessibilityIdentifier("Fade in (frames)")
-                    TextField("Fade out (frames)", text: $fadeOut)
-                        .accessibilityIdentifier("Fade out (frames)")
+                    valueField("Timeline start (frames)", $start)
+                    valueField("Source start (frames)", $lower)
+                    valueField("Source finish (frames)", $upper)
+                    valueField("Fade in (frames)", $fadeIn)
+                    valueField("Fade out (frames)", $fadeOut)
                     curve("Fade in curve", $inShape, "clip.inShape")
                     curve("Fade out curve", $outShape, "clip.outShape")
                     Picker("When moving this clip", selection: $overlap) {

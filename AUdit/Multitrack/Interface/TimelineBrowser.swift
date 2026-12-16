@@ -53,6 +53,7 @@ struct TimelineBrowser: View {
             HStack {
                 TextField("Search Clips & Markers", text: $browser.query)
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Search Clips & Markers")
                     .accessibilityIdentifier("timelineBrowser.search")
                     .helpTag("Search clip names, marker names, tracks, folders or states such as Locked.")
                     .focused($keyboardFocus, equals: .search)

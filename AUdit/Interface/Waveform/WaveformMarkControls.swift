@@ -51,7 +51,7 @@ struct WaveformMarkControls: View {
 
     private func button(_ label: String, _ symbol: String, _ key: String, _ mark: WaveformMark, _ frame: Int?) -> some View {
         Button(label, systemImage: symbol) { if let frame { session.moveSelectedMark(to: frame) } }
-            .labelStyle(.iconOnly).helpTag(label).accessibilityIdentifier("waveform.marks." + key)
+            .labelStyle(.iconOnly).hoverHelpTag(label).accessibilityIdentifier("waveform.marks." + key)
             .disabled(frame == mark.frame || !(frame.map { session.canMoveMark(mark, to: $0) } ?? false))
     }
 }

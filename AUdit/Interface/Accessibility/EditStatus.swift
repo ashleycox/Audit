@@ -9,11 +9,11 @@ struct EditStatusSnapshot {
     let target: String
     let lastEdit: String?
     let warnings: [String]
-    var lastInputFault: String?
+    var inputFaults = [String]()
 
     var recordingMessages: [String] {
-        if let lastInputFault, !warnings.contains(lastInputFault) { return warnings + [lastInputFault] }
-        return warnings
+        var included = Set<String>()
+        return (warnings + inputFaults).filter { included.insert(EditorSpeech.recordingIssue($0)).inserted }
     }
 }
 
@@ -60,8 +60,8 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
                 let warnings = clipped.map { "Master channel \($0 + 1) reached full scale." } + timeline.liveWarnings
                 return EditStatusSnapshot(transport: timeline.status, playhead: timeline.currentPosition(), range: timeline.selection,
                                           rate: timeline.rate, target: target, lastEdit: lastEdit,
-                                          warnings: warnings + [timeline.monitorStatus, timeline.errorMessage].compactMap { $0 },
-                                          lastInputFault: timeline.speech.lastRecordingFault)
+                                          warnings: warnings + [timeline.monitorStatus].compactMap { $0 } + timeline.notices.messages,
+                                          inputFaults: timeline.speech.recordingFaults)
             }
             if let sound = (document as? SoundDocument)?.session {
                 let clipped = sound.meter.held.keys.sorted().filter { sound.meter.held[$0]?.clipped == true }
@@ -70,8 +70,8 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
                 return EditStatusSnapshot(transport: state, playhead: position, range: sound.selection,
                                           rate: sound.clip.sampleRate, target: sound.channelSummary, lastEdit: lastEdit,
                                           warnings: clipped.map { "Channel \($0 + 1) reached full scale." } +
-                                              sound.dictation.liveWarnings + [sound.playbackError].compactMap { $0 },
-                                          lastInputFault: sound.speech.lastRecordingFault)
+                                              sound.dictation.liveWarnings + sound.notices.messages,
+                                          inputFaults: sound.speech.recordingFaults)
             }
             return nil
         }, close: { [weak owner] in if let owner { Self.panels[ObjectIdentifier(owner)]?.close() } })

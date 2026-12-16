@@ -14,9 +14,9 @@ import Testing
         let store = ShortcutStore(defaults: defaults)
         let menus = ApplicationMenus(shortcuts: store, keyWindow: { nil })
         menus.install()
-        // The installed menu has no active document. These Tools actions should remain enabled and
+        // The installed menu has no active document. These standalone actions should remain enabled and
         // discoverable for shortcut assignment.
-        let tools = try #require(NSApp.mainMenu?.item(withTitle: "Tools")?.submenu)
+        let tools = try #require(NSApp.mainMenu?.item(withTitle: command == .measureSpeed ? "Analysis" : "Tools")?.submenu)
         let item = try #require(tools.item(withTitle: command.title))
         #expect(item.representedObject as? String == ShortcutTarget(command).id)
         #expect(item.isEnabled && menus.validateMenuItem(item))
@@ -67,13 +67,20 @@ import Testing
         let menus = ApplicationMenus(shortcuts: store, keyWindow: { window })
         menus.install()
         let bar = try #require(NSApp.mainMenu)
-        let controls = try #require(bar.item(withTitle: "Controls")?.submenu)
-        let playback = try #require(controls.item(withTitle: "Playback Ranges")?.submenu)
-        let selected = try #require(playback.item(withTitle: "Preview Cut"))
-        let all = try #require(bar.item(withTitle: "Edit")?.submenu?.item(withTitle: "All Tracks")?.submenu?.item(withTitle: "Preview Cut in All Tracks"))
+        let file = try #require(bar.item(withTitle: "File")?.submenu)
+        file.update()
+        let copies = file.items.filter { !$0.isHidden && $0.title == EditorCommand.saveProjectAs.title }
+        #expect(copies.count == 1)
+        #expect(menus.shortcutItem(for: .saveProjectAs) != nil)
+        #expect(menus.shortcutItem(for: .saveAs) != nil)
+        let controls = try #require(bar.item(withTitle: "Transport")?.submenu)
+        let selected = try #require(controls.item(withTitle: "Preview Cut"))
+        let all = try #require(bar.item(withTitle: "Tracks")?.submenu?.item(withTitle: "All Tracks")?.submenu?.item(withTitle: "Preview Cut in All Tracks"))
         let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-        let item = try #require(lane.menu(for: click)?.item(withTitle: "Preview Cut"))
+        let trackMenu = try #require(lane.menu(for: click))
+        try inspectMenu(trackMenu)
+        let item = try #require(trackMenu.item(withTitle: "Preview Cut"))
         #expect(selected.representedObject as? String == EditorCommand.previewCut.rawValue)
         #expect(item.representedObject as? String == EditorCommand.previewCut.rawValue)
         #expect(all.representedObject as? String == EditorCommand.previewCutAllTracks.rawValue)
@@ -82,7 +89,10 @@ import Testing
         #expect(item.isEnabled && menus.validateMenuItem(selected) && !menus.validateMenuItem(all))
         #expect(menus.unavailableReason(.previewCut, in: window) == nil)
         #expect(menus.unavailableReason(.previewCutAllTracks, in: window)?.contains("Music") == true)
-        #expect(menus.unavailableReason(.record, in: window)?.contains("Arm") == true)
+        // Starting without an armed track opens setup, which is where
+        // the user can assign inputs and arm the intended tracks.
+        #expect(menus.unavailableReason(.record, in: window) == nil)
+        #expect(menus.canRunPaletteCommand(.setupRecording, in: window))
         #expect(menus.unavailableReason(.undo, in: window)?.contains("earlier") == true)
         #expect(menus.unavailableReason(.albumAssembly, in: window) == nil)
         #expect(session.selectedTracks == [track.id])
@@ -124,7 +134,7 @@ import Testing
         let store = ShortcutStore(defaults: defaults)
         let menus = ApplicationMenus(shortcuts: store, keyWindow: { nil })
         menus.install()
-        let controls = try #require(NSApp.mainMenu?.item(withTitle: "Controls")?.submenu)
+        let controls = try #require(NSApp.mainMenu?.item(withTitle: "Transport")?.submenu)
         let playback = try #require(controls.item(withTitle: "Playback Ranges")?.submenu)
         for (menu, command, key, modifiers) in [
             (controls, EditorCommand.playSlowForward, "", NSEvent.ModifierFlags()),
@@ -154,18 +164,27 @@ import Testing
         // Check the native menu order, then use the discovered heading actions to exercise persisted
         // shortcuts after menu labels and positions move.
         let names = bar.items.map(\.title)
-        #expect(names.suffix(9) == ["File", "Edit", "View", "Effects", "Controls", "Analysis", "Tools", "Window", "Help"])
+        #expect(names.suffix(10) == ["File", "Edit", "View", "Transport", "Tracks", "Effects", "Analysis", "Tools", "Window", "Help"])
         let actions = InterfaceShortcuts().menuActions(in: bar, path: [])
         for (context, previousName, newTitle) in [
-            ("View", "Navigate", "Controls › Navigate — Open Menu"),
-            ("View", "Selection, Cues and Zoom", "View › Selection — Open Menu"),
+            ("View", "Navigate", "Transport › Navigate — Open Menu"),
+            ("View", "Selection, Cues and Zoom", "Edit › Channels — Open Menu"),
             ("Menu Bar", "Effect", "Menu Bar › Effects — Open Menu"),
-            ("Effect", "More Effects", "Effects › More Effects — Open Menu"),
-            ("Menu Bar", "Control", "Menu Bar › Controls — Open Menu"),
-            ("Control", "Playback Speed", "Controls › Playback Speed — Open Menu"),
-            ("Control", "Playback Ranges", "Controls › Playback Ranges — Open Menu"),
-            ("Control › Navigate", "Seek Backward by Time", "Controls › Navigate › Seek Backward by Time — Open Menu"),
-            ("Control › Navigate", "Seek Forward by Time", "Controls › Navigate › Seek Forward by Time — Open Menu"),
+            ("Effect", "More Effects", "Effects › Delay and Modulation — Open Menu"),
+            ("Effect", "Volume", "Effects › Volume and Fades — Open Menu"),
+            ("Effect", "Processing", "Effects › Voice and Censoring — Open Menu"),
+            ("Effect", "Filter", "Effects › Filters and EQ — Open Menu"),
+            ("Effect", "Stereo", "Effects › Channels and Stereo — Open Menu"),
+            ("Effect", "Trim", "Effects › Silence — Open Menu"),
+            ("Edit", "Tracks", "Menu Bar › Tracks — Open Menu"),
+            ("Edit", "All Tracks", "Tracks › All Tracks — Open Menu"),
+            ("Edit › Tracks", "Clips", "Tracks › Clips — Open Menu"),
+            ("Analysis › Findings", "Staged Edits", "Analysis › Staged Edits — Open Menu"),
+            ("Menu Bar", "Control", "Menu Bar › Transport — Open Menu"),
+            ("Control", "Playback Speed", "Transport › Playback Speed — Open Menu"),
+            ("Control", "Playback Ranges", "Transport › Playback Ranges — Open Menu"),
+            ("Control › Navigate", "Seek Backward by Time", "Transport › Navigate › Seek Backward by Time — Open Menu"),
+            ("Control › Navigate", "Seek Forward by Time", "Transport › Navigate › Seek Forward by Time — Open Menu"),
             ("Menu Bar", "Generate", "Tools › Generate — Open Menu"),
             ("Menu Bar", "Tool", "Menu Bar › Tools — Open Menu"),
             ("Tool", "Read Aloud", "Tools › Read Aloud — Open Menu"),
@@ -183,9 +202,10 @@ import Testing
         #expect(run.items.compactMap { $0.representedObject as? String } == AnalysisMethod.quickCommands.map(\.rawValue))
         #expect(analysis.items.compactMap { $0.representedObject as? String } ==
                 [EditorCommand.toggleAnalysisPane, .focusAnalysisPane, .focusAudioEditor, .browseAnalysis, .openAnalysisCaptions,
-                 .describeAnalysisSelection, .findSimilarSelection, .spatialAudioMix].map(\.rawValue))
+                 .describeAnalysisSelection, .findSimilarSelection, .soundStatistics, .measureSpeed, .alignRecording,
+                 .restoreSpeed, .transcribeAudio, .spatialAudioMix, .analysisSettings].map(\.rawValue))
         #expect(bar.item(withTitle: "Effects")?.submenu?.items.contains { $0.representedObject as? String == EditorCommand.readPluginDisplay.rawValue } == true)
-        #expect(["Selection", "Markers", "Zoom"].allSatisfy { view.item(withTitle: $0)?.submenu != nil })
+        #expect(["Markers", "Zoom"].allSatisfy { view.item(withTitle: $0)?.submenu != nil })
         for command in [EditorCommand.toggleSelectionControls, .toggleTransportControls, .toggleTimelineTrackHeaders,
                         .configureTimelineTrackHeaders, .toggleTimelineRulerScrub] {
             let item = try #require(view.item(withTitle: command.title))
@@ -194,19 +214,19 @@ import Testing
         }
         let edit = try #require(bar.item(withTitle: "Edit")?.submenu)
         #expect(edit.item(withTitle: "Selection")?.submenu?.item(withTitle: EditorCommand.markStart.title) != nil)
-        let tracks = try #require(edit.item(withTitle: "Tracks")?.submenu)
-        let selectOnly = try #require(tracks.item(withTitle: EditorCommand.selectOnlyFocusedTrack.title))
+        let tracks = try #require(bar.item(withTitle: "Tracks")?.submenu)
+        let selectOnly = try #require(tracks.item(withTitle: "Selection")?.submenu?.item(withTitle: EditorCommand.selectOnlyFocusedTrack.title))
         #expect(selectOnly.representedObject as? String == EditorCommand.selectOnlyFocusedTrack.rawValue)
         #expect(!menus.validateMenuItem(selectOnly))
         let clips = try #require(tracks.item(withTitle: "Clips")?.submenu)
         #expect(clips.items.compactMap { $0.representedObject as? String } ==
-                [EditorCommand.browseClipsAndCues, .previousClip, .nextClip, .readClipAtPlayhead, .selectClipRange, .clipSettings, .splitAtPlayhead,
-                 .alignClipStartToPlayhead, .crossfadeAtCut, .moveClipToTrack, .importAudioIntoTrack].map(\.rawValue))
+                [EditorCommand.browseClipsAndCues, .previousClip, .nextClip, .selectClipRange, .clipSettings, .splitAtPlayhead,
+                 .alignClipStartToPlayhead, .crossfadeAtCut, .moveClipToTrack].map(\.rawValue))
         #expect(clips.items.allSatisfy { !menus.validateMenuItem($0) })
         let replace = try #require(edit.item(withTitle: "Replace")?.submenu)
         #expect(replace.items.compactMap { $0.representedObject as? String } ==
                 [EditorCommand.mute, .replaceSelectionWithTone, .replaceSelectionWithNoise].map(\.rawValue))
-        let navigate = try #require(bar.item(withTitle: "Controls")?.submenu?.item(withTitle: "Navigate")?.submenu)
+        let navigate = try #require(bar.item(withTitle: "Transport")?.submenu?.item(withTitle: "Navigate")?.submenu)
         for (heading, direction) in [("Seek Backward by Time", \TimeSeek.backward), ("Seek Forward by Time", \TimeSeek.forward)] {
             let group = try #require(navigate.item(withTitle: heading)?.submenu)
             #expect(group.items.map(\.title) == ["0.1 Seconds", "1 Second", "10 Seconds", "1 Minute", "10 Minutes", "1 Hour"])
@@ -233,15 +253,15 @@ import Testing
         let heading = try #require(tool.item(withTitle: "Generate"))
         let generate = try #require(heading.submenu)
         #expect(generate.items.compactMap { $0.representedObject as? String } ==
-                [EditorCommand.generateTone, .generateNoise, .generateTextToSpeech, .insertSilence].map(\.rawValue))
-        let navigate = try #require(bar.item(withTitle: "Controls")?.submenu?.item(withTitle: "Navigate")?.submenu)
+                [EditorCommand.generateTone, .generateNoise, .generateTextToSpeech, .insertSilence, .generatorSettings].map(\.rawValue))
+        let navigate = try #require(bar.item(withTitle: "Transport")?.submenu?.item(withTitle: "Navigate")?.submenu)
         let forward = try #require(navigate.item(withTitle: "Seek Forward by Time")?.submenu)
-        let previews = try #require(bar.item(withTitle: "Controls")?.submenu?.item(withTitle: "Playback Ranges")?.submenu)
+        let previews = try #require(bar.item(withTitle: "Transport")?.submenu)
         let previewCut = try #require(previews.item(withTitle: "Preview Cut"))
         #expect(previewCut.representedObject as? String == EditorCommand.previewCut.rawValue)
         #expect(!menus.validateMenuItem(previewCut) && !menus.performShortcut(.previewCut))
         menus.menuNeedsUpdate(tool)
-        #expect(heading.isEnabled && generate.items.allSatisfy(menus.validateMenuItem))
+        #expect(heading.isEnabled && generate.items.filter { !$0.isSeparatorItem }.allSatisfy(menus.validateMenuItem))
         for (index, dialog) in [NavigationDialog.generator(.insertTone), .generator(.insertNoise), .textToSpeech, .silence].enumerated() {
             generate.performActionForItem(at: index)
             #expect(editor.navigation.dialog == dialog)
@@ -276,7 +296,10 @@ import Testing
         #expect(!menus.validateMenuItem(previewCut) && !menus.performShortcut(.previewCut))
         #expect(replace.items.allSatisfy { !menus.validateMenuItem($0) })
         menus.menuNeedsUpdate(tool)
-        #expect(!heading.isEnabled && generate.items.allSatisfy { !menus.validateMenuItem($0) })
+        // Preferences stay available while generation itself is busy.
+        #expect(heading.isEnabled)
+        #expect(generate.items.filter { !$0.isSeparatorItem && menus.validateMenuItem($0) }
+            .compactMap { $0.representedObject as? String } == [EditorCommand.generatorSettings.rawValue])
         #expect(!menus.performShortcut(.generateTextToSpeech))
         #expect(!menus.performShortcut(.seekForwardOneSecond))
     }
@@ -318,6 +341,8 @@ import Testing
         window.contentView = input
         editor.select(20..<30)
         let context = try #require(input.menu(for: pointer))
+        context.update()
+        try inspectMenu(context)
         let similar = try #require(context.item(withTitle: EditorCommand.findSimilarSelection.title))
         let describe = try #require(context.item(withTitle: EditorCommand.describeAnalysisSelection.title))
         let captions = try #require(context.item(withTitle: EditorCommand.openAnalysisCaptions.title))
@@ -395,7 +420,7 @@ import Testing
 
 @MainActor struct UpdateMenuTests {
     @Test func menuAndAssignedKeyCheckForUpdatesWithoutADocument() throws {
-        let updater = UpdateStub()
+        let updater = MenuUpdateStub()
         try withInstalledMenus(updater) { menus, applicationMenu, store in
             let item = try #require(applicationMenu.item(withTitle: "Check for Updates…"))
             let action = try #require(item.action)
@@ -421,7 +446,7 @@ import Testing
     }
 
     @Test func menuAndAssignedKeyToggleTheSameAutomaticCheckSetting() throws {
-        let updater = UpdateStub()
+        let updater = MenuUpdateStub()
         try withInstalledMenus(updater) { menus, applicationMenu, store in
             let item = try #require(applicationMenu.item(withTitle: "Automatically Check for Updates"))
             let action = try #require(item.action)
@@ -451,7 +476,7 @@ import Testing
     }
 
     @Test func commandPaletteUsesTheUpdaterFromTheInstalledMenus() throws {
-        let updater = UpdateStub()
+        let updater = MenuUpdateStub()
         try withInstalledMenus(updater) { menus, _, _ in
             let check = EditorCommand.checkForUpdates
             let automatic = EditorCommand.toggleAutomaticUpdates
@@ -467,24 +492,6 @@ import Testing
         }
     }
 
-    private func withInstalledMenus(
-        _ updater: UpdateStub?,
-        perform: (ApplicationMenus, NSMenu, ShortcutStore) throws -> Void
-    ) throws {
-        // A background host can build the app menu without making a window key or sending a
-        // system keyboard event. Restore its process-wide references for the other suites.
-        let original = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus)
-        defer { (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus) = original }
-        let domain = "UpdateMenu." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let store = ShortcutStore(defaults: defaults)
-        let menus = ApplicationMenus(shortcuts: store, softwareUpdater: updater, keyWindow: { nil })
-        menus.install()
-        let applicationMenu = try #require(NSApp.mainMenu?.items.first?.submenu)
-        try perform(menus, applicationMenu, store)
-    }
-
     private func assignFunctionKey(_ key: String, to command: EditorCommand, in store: ShortcutStore) throws -> NSEvent {
         let chord = ShortcutChord(key)
         try store.assign(chord, to: command)
@@ -492,12 +499,205 @@ import Testing
         return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: chord.modifierFlags, timestamp: 0,
             windowNumber: 0, context: nil, characters: chord.menuKey, charactersIgnoringModifiers: chord.menuKey, isARepeat: false, keyCode: code))
     }
+}
 
-    private final class UpdateStub: UpdateControlling {
-        var canCheckForUpdates = true
-        var automaticallyChecksForUpdates = false
-        private(set) var checkCount = 0
+@MainActor
+func withInstalledMenus(
+    _ updater: MenuUpdateStub?,
+    perform: (ApplicationMenus, NSMenu, ShortcutStore) throws -> Void
+) throws {
+    // A background host can build the app menu without making a window key or sending a
+    // system keyboard event. Restore its process-wide references for the other suites.
+    let original = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus)
+    defer { (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus) = original }
+    let domain = "UpdateMenu." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: domain))
+    defer { defaults.removePersistentDomain(forName: domain) }
+    let store = ShortcutStore(defaults: defaults)
+    let menus = ApplicationMenus(shortcuts: store, softwareUpdater: updater, keyWindow: { nil })
+    menus.install()
+    let applicationMenu = try #require(NSApp.mainMenu?.items.first?.submenu)
+    try perform(menus, applicationMenu, store)
+}
 
-        func checkForUpdates() { checkCount += 1 }
+@MainActor
+final class MenuUpdateStub: UpdateControlling {
+    var canCheckForUpdates = true
+    var automaticallyChecksForUpdates = false
+    private(set) var checkCount = 0
+
+    func checkForUpdates() { checkCount += 1 }
+}
+
+extension EditorMenuLayoutTests {
+    @Test func eachCommandHasOneVisibleMenuPathAndThePaletteUsesThatPath() throws {
+        try withInstalledMenus(MenuUpdateStub()) { menus, _, _ in
+            var paths = [EditorCommand: [String]]()
+            func visit(_ menu: NSMenu, path: [String]) {
+                for item in menu.items where !item.isAlternate && !item.isHidden {
+                    if let child = item.submenu {
+                        visit(child, path: path + [child.title])
+                    } else if let id = item.representedObject as? String, let command = EditorCommand(rawValue: id) {
+                        #expect(path.count <= 3)
+                        paths[command, default: []].append(path.joined(separator: " → "))
+                    }
+                }
+            }
+            visit(try #require(NSApp.mainMenu), path: [])
+            for command in EditorCommand.allCases {
+                let menu = command.menuCommand
+                #expect(paths[menu] == [menus.commandLocation(command)], "Check the visible path for \(command.title)")
+                #expect(menus.paletteCommands.contains(command) == (menu == command && command != .runCommand))
+            }
+            #expect(menus.commandLocation(.cutAllTracks) == "Tracks → All Tracks")
+            #expect(menus.commandLocation(.clipSettings) == "Tracks → Clips")
+            #expect(menus.commandLocation(.reviewStagedEdits) == "Analysis → Staged Edits")
+            #expect(menus.commandLocation(.previewCut) == "Transport")
+            #expect(menus.commandLocation(.waveHighpass) == "Effects → Filters and EQ")
+            #expect(menus.commandLocation(.trimSilence) == "Effects → Silence")
+            #expect(EditorCommand.waveHighpass.helpTopic(menu: "Effects → Filters and EQ") == "more-effects")
+            #expect(EditorCommand.processorLoudness.helpTopic(menu: "Effects → Volume and Fades") == "volume-filters-and-stereo-effects")
+            #expect(EditorCommand.processorPitch.helpTopic(menu: "Effects → Time and Pitch") == "processing-effects")
+        }
+    }
+
+    @Test func menuOnlyCommandsRetainTheIdentifiersInExistingKeyboardLayouts() throws {
+        try withInstalledMenus(nil) { menus, _, store in
+            let targets: [(EditorCommand, String)] = [
+                (.mixAutomation, "Edit › Tracks"), (.timecodeReference, "View"), (.readSMPTE, "View"),
+                (.commandMacros, "Edit › Macros"), (.floatEditorWindow, "Window")
+            ]
+            for (command, context) in targets {
+                let old = ShortcutTarget(kind: "menu", context: context, name: command.title, action: "Choose")
+                #expect(old.id == command.rawValue)
+                #expect(menus.paletteCommands.contains(command))
+                #expect(!menus.canRunPaletteCommand(command, in: nil))
+                #expect(!menus.performShortcut(command))
+            }
+            let chord = ShortcutChord("f19")
+            try store.assign(chord, to: .copySelectionToFile)
+            #expect(EditorCommand.exportSelection.menuShortcuts(in: store).contains(chord))
+            #expect(store.command(for: chord) == .copySelectionToFile)
+            #expect(EditorCommand.exportSelection.shortcutTarget(in: store) == ShortcutTarget(.copySelectionToFile))
+        }
+    }
+
+    @Test func runCommandAndAnExistingFloatBindingActOnTheInvokingWindow() throws {
+        let original = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus)
+        defer { (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus) = original }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ShortcutStore(defaults: defaults)
+        let document = SoundDocument()
+        document.fileType = "com.microsoft.waveform-audio"
+        document.makeWindowControllers()
+        defer { document.close() }
+        let window = try #require(document.windowControllers.first?.window)
+        let menus = ApplicationMenus(shortcuts: store, keyWindow: { window })
+        menus.install()
+        window.level = .normal
+        let chord = ShortcutChord("f19")
+        let existing = ShortcutTarget(kind: "menu", context: "Window", name: "Float Editor Window", action: "Choose")
+        try store.assign(chord, to: existing)
+        let command = try #require(store.command(for: chord))
+        let responder = WaveformInput(frame: .zero)
+        let editor = try #require(document.session)
+        responder.session = editor
+        responder.shortcuts = store
+        let key = try #require(ShortcutChord.specialKeys.first { $0.name == chord.key })
+        func press(_ repeated: Bool) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: chord.modifierFlags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: chord.menuKey,
+                charactersIgnoringModifiers: chord.menuKey, isARepeat: repeated, keyCode: key.code))
+            responder.keyDown(with: event)
+        }
+        #expect(command == .floatEditorWindow)
+        try press(false)
+        #expect(window.level == .floating)
+        try press(true)
+        #expect(window.level == .floating)
+        #expect(menus.runPaletteCommand(.floatEditorWindow, in: window))
+        #expect(window.level == .normal)
+        #expect(!menus.canRunPaletteCommand(.mixAutomation, in: window))
+        #expect(menus.unavailableReason(.mixAutomation, in: window) == CommandGuidance.project)
+        #expect(menus.unavailableReason(.readSMPTE, in: window) == CommandGuidance.audio)
+    }
+}
+
+extension EditorMenuLayoutTests {
+    /// Lay out NSMenuItemCell labels in a non-key window. Opening the
+    /// tracking menu itself would take mouse and keyboard ownership away
+    /// from the person working in the foreground.
+    @Test func inspectMenuLabelsShortcutsAndSeparatorsInBothAppearances() throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        try withInstalledMenus(MenuUpdateStub()) { _, _, _ in
+            let bar = try #require(NSApp.mainMenu)
+            let menus = bar.items.compactMap(\.submenu)
+            let submenus = menus.flatMap { $0.items.compactMap(\.submenu) }
+            for menu in menus + submenus where !menu.title.isEmpty && menu.title != "Services" {
+                try inspectMenu(menu)
+            }
+        }
+    }
+
+    func inspectMenu(_ menu: NSMenu, suffix: String = "") throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        let display = MenuPreview(menu: menu)
+        let window = NSWindow(contentRect: display.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = display
+        let group = menu.title == "Selection" ? (menu.supermenu?.title ?? "") + "-" : ""
+        let title = group.lowercased() + menu.title.replacingOccurrences(of: " ", with: "-").lowercased() + suffix
+        try captureQualityWindow(window, name: "menu-" + title, appearance: .aqua)
+        try captureQualityWindow(window, name: "menu-" + title + "-dark", appearance: .darkAqua)
+    }
+
+    private final class MenuPreview: NSView {
+        override var isFlipped: Bool { true }
+        let cells: [NSMenuItemCell]
+        init(menu: NSMenu) {
+            cells = menu.items.filter { !$0.isHidden && !$0.isAlternate }.map { item in
+                let cell = NSMenuItemCell(textCell: item.title)
+                cell.menuItem = item
+                cell.font = .menuFont(ofSize: 0)
+                cell.isEnabled = item.isEnabled
+                cell.calcSize()
+                return cell
+            }
+            let width = cells.map { $0.cellSize.width }.max() ?? 160
+            super.init(frame: NSRect(x: 0, y: 0, width: max(220, width + 100), height: CGFloat(max(1, cells.count)) * 23 + 8))
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.windowBackgroundColor.setFill()
+            bounds.fill()
+            for (index, cell) in cells.enumerated() {
+                let box = NSRect(x: 6, y: CGFloat(index) * 23 + 4, width: bounds.width - 12, height: 23)
+                guard let item = cell.menuItem else { continue }
+                if item.isSeparatorItem {
+                    cell.drawSeparatorItem(withFrame: box, in: self)
+                    continue
+                }
+                // AppKit paints titles and key equivalents only in its
+                // tracking window. Use the cell's font and title rect here.
+                let style: [NSAttributedString.Key: Any] = [
+                    .font: cell.font ?? NSFont.menuFont(ofSize: 0),
+                    .foregroundColor: item.isEnabled ? NSColor.labelColor : NSColor.disabledControlTextColor
+                ]
+                let title = cell.titleRect(forBounds: box)
+                (item.title as NSString).draw(at: title.origin, withAttributes: style)
+                let shortcut: String
+                if item.submenu != nil { shortcut = "›" }
+                else if let scalar = item.keyEquivalent.unicodeScalars.first {
+                    let key = ShortcutChord.specialKeys.first { $0.scalar == scalar.value }?.name ?? item.keyEquivalent
+                    shortcut = ShortcutChord(key, ShortcutModifiers(item.keyEquivalentModifierMask)).label
+                } else { continue }
+                let x = box.maxX - 8 - (shortcut as NSString).size(withAttributes: style).width
+                (shortcut as NSString).draw(at: .init(x: x, y: title.minY), withAttributes: style)
+            }
+        }
     }
 }

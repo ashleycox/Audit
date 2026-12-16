@@ -41,6 +41,19 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
         let displayedContext: String
         let displayedLabel: String
         switch context {
+        case "Recording Warnings":
+            displayedContext = "Recording Problems"
+            displayedLabel = label
+        case "Review Edit Target":
+            displayedContext = "Selection Details"
+            displayedLabel = label
+        case "Project Inspector":
+            displayedContext = "Inspector"
+            displayedLabel = label
+        case "Review Settings":
+            // The title changed, but the stored window context is stable.
+            displayedContext = "Compare Settings"
+            displayedLabel = label
         case "Add or Move Cue":
             displayedContext = "Add or Move Marker"
             displayedLabel = label == "Cue name" ? "Marker name" : label
@@ -52,7 +65,7 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
             default: displayedLabel = label
             }
         default:
-            displayedContext = context
+            displayedContext = context.replacingOccurrences(of: "Effects & Plug-ins › ", with: "Effects › ")
             displayedLabel = label
         }
         return "\(displayedContext) › \(displayedLabel) — \(action)"
@@ -165,7 +178,16 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
     func applies(toScope scope: String) -> Bool { context == Self.encode(Self.component(scope)) }
 
     func routesInScope(_ scope: String) -> Bool {
-        applies(toScope: scope) || (["Waveform", "Multitrack"].contains(scope) && applies(toScope: EditComparisonView.scope))
+        applies(toScope: scope) || additionalScopes.contains(scope)
+    }
+
+    /// These views can be mounted inside a document or its detached
+    /// inspector. Their original IDs must still resolve in either location.
+    private var additionalScopes: [String] {
+        if applies(toScope: EditComparisonView.scope) { return ["Waveform", "Multitrack"] }
+        if applies(toScope: "Review Edit Target") { return ["Waveform", "Multitrack", "Project Inspector"] }
+        if applies(toScope: "Track Status") { return ["Multitrack", "Project Inspector"] }
+        return []
     }
 
     private static func component(_ value: String) -> String {
@@ -181,13 +203,8 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
         if let domain = contextMenuDomain, let theirs = other.contextMenuDomain { return domain == theirs }
         if let context, let theirs = other.context {
             if context == theirs { return true }
-            if applies(toScope: EditComparisonView.scope) {
-                return ["Waveform", "Multitrack"].contains(where: other.applies(toScope:))
-            }
-            if other.applies(toScope: EditComparisonView.scope) {
-                return ["Waveform", "Multitrack"].contains(where: applies(toScope:))
-            }
-            return false
+            return additionalScopes.contains(where: other.applies(toScope:))
+                || other.additionalScopes.contains(where: applies(toScope:))
         }
         if context != nil, let command = EditorCommand(rawValue: other.id) { return overlaps(command) }
         if other.context != nil, let command = EditorCommand(rawValue: id) { return other.overlaps(command) }
@@ -195,7 +212,7 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
     }
 
     private func overlaps(_ command: EditorCommand) -> Bool {
-        !command.requiresEditorForShortcut || ["Waveform", "Multitrack", "Control", EditComparisonView.scope].contains(where: applies(toScope:))
+        !command.requiresEditorForShortcut || ["Waveform", "Multitrack", "Control"].contains(where: routesInScope(_:))
     }
 
     private static func encode(_ string: String) -> String {
@@ -211,10 +228,20 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
 }
 
 extension EditorCommand {
+    /// The document window supplies the responder for these actions even
+    /// when a toolbar or inspector has focus. A native menu used to route
+    /// their bindings directly. Keep the same scope in the key dispatcher.
+    var usesDocumentWindow: Bool {
+        switch self {
+        case .timecodeReference, .readSMPTE, .mixAutomation, .commandMacros, .floatEditorWindow: true
+        default: false
+        }
+    }
+
     /// Commands with application, utility-window, recording-panel or native text responders overlap controls.
     var requiresEditorForShortcut: Bool {
         if [.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain, .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .repairCentre, .reviewStagedEdits, .focusAudioEditor, .focusAnalysisPane, .toggleAnalysisPane, .openAnalysisCaptions, .browseAnalysis, .readPluginDisplay, .spatialAudioMix].contains(self) { return false }
-        if soundTool != nil { return false }
+        if soundTool != nil || usesDocumentWindow { return false }
         switch self {
         case .playbackOutput, .newSound, .newProject, .addMonoTrack, .addStereoTrack, .openDocument, .showSettings, .showShortcuts, .shortcutHelp, .shortcutPractice, .assignFocusedShortcut, .runCommand, .openHelp, .donate, .closeDocument,
              .checkForUpdates, .toggleAutomaticUpdates,

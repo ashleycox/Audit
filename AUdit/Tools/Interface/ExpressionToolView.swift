@@ -6,6 +6,25 @@ private struct ExpressionSource: Identifiable {
     weak var editor: EditorSession?
 }
 
+struct ExpressionPreset: Identifiable {
+    let name: String
+    let formula: String
+    let factory: Bool
+    var id: String { (factory ? "factory." : "saved.") + name }
+
+    static let builtIn = [
+        Self(name: "Sine Tone", formula: "y*sin(2*pi*f*t)", factory: true),
+        Self(name: "White Noise", formula: "y-rand(2*y)", factory: true),
+        Self(name: "Half Volume", formula: "wave(n)*0.5", factory: true)
+    ]
+
+    static func saved(in defaults: UserDefaults) -> [Self] {
+        guard let data = defaults.data(forKey: "expressionPresets"),
+              let formulas = try? JSONDecoder().decode([String: String].self, from: data) else { return [] }
+        return formulas.map { Self(name: $0.key, formula: $0.value, factory: false) }
+    }
+}
+
 struct ExpressionToolView: View {
     let job: ToolWork
     private let sources: [ExpressionSource]
@@ -23,7 +42,11 @@ struct ExpressionToolView: View {
     @State private var transport = AudioTransport()
     @State private var previewID: UUID?
 
-    init(editor: EditorSession?, job: ToolWork) {
+    init(editor: EditorSession?, job: ToolWork, preset: ExpressionPreset? = nil) {
+        if let preset {
+            _formula = State(initialValue: preset.formula)
+            _presetName = State(initialValue: preset.factory ? "" : preset.name)
+        }
         self.job = job
         let docs = NSDocumentController.shared.documents.compactMap { $0 as? SoundDocument }
         let sources = docs.enumerated().compactMap { i, doc in
@@ -139,9 +162,9 @@ struct ExpressionToolView: View {
     @ViewBuilder private var presetControls: some View {
         HStack {
             Menu("Load Preset") {
-                Button("Sine Tone") { formula = "y*sin(2*pi*f*t)"; presetName = "" }
-                Button("White Noise") { formula = "y-rand(2*y)"; presetName = "" }
-                Button("Half Volume") { formula = "wave(n)*0.5"; presetName = "" }
+                ForEach(ExpressionPreset.builtIn) { preset in
+                    Button(preset.name) { formula = preset.formula; presetName = "" }
+                }
                 if !presets.isEmpty { Divider() }
                 ForEach(presets.keys.sorted(), id: \.self) { name in
                     Button(name) { if let saved = presets[name] { formula = saved; presetName = name } }

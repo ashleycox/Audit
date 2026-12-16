@@ -600,18 +600,31 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         }
         let positions = [("Play from Here", #selector(playHere)), ("Set Start Here", #selector(startHere)), ("Set Finish Here", #selector(finishHere))]
         for (title, action) in positions { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
-        let groups: [[EditorCommand]] = [[.cut, .copy, .paste, .deleteSelection],
-                                         [.playSelection, .previewCut, .measureCut, .compareEdit, .normalize, .changeVolume, .noiseReduction],
-                                         EditorCommand.fineNudges + EditorCommand.snapBrackets,
-                                         [.togglePreviewRangeTool, .setPreviewRange, .markPreviewStart, .markPreviewFinish,
-                                          .playPointerRange, .zoomPointerRange, .clearPreviewRange]]
-        for group in groups {
-            menu.addItem(.separator())
-            for command in group {
-                let item = menu.addItem(withTitle: command.title, action: #selector(runMenuCommand(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = command.rawValue
+        // Keep the common edit and playback commands at the first level.
+        // Nested copies still dispatch by command, preserving custom keys.
+        func append(_ commands: [EditorCommand], to destination: NSMenu) {
+            for command in commands {
+                let item = destination.addItem(withTitle: command.title, action: #selector(runMenuCommand(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = command.rawValue
             }
         }
+        func section(_ title: String, _ commands: [EditorCommand]) {
+            let child = NSMenu(title: title)
+            append(commands, to: child)
+            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = child
+        }
+        menu.addItem(.separator())
+        append([.cut, .copy, .paste, .deleteSelection, .trim], to: menu)
+        menu.addItem(.separator())
+        append([.playSelection, .previewCut, .compareEdit, .measureCut], to: menu)
+        section("Selection", [.selectionDetails, .setSelection, .selectAll, .selectionEnds, .goToTime, .selectBetweenMarkers,
+                              .selectView, .previousSelection, .storeSelection, .recallSelection, .saveNamedRange])
+        section("Adjust Selection", EditorCommand.fineNudges + EditorCommand.snapBrackets)
+        section("Preview Range", [.togglePreviewRangeTool, .setPreviewRange, .markPreviewStart, .markPreviewFinish,
+                                  .playPointerRange, .zoomPointerRange, .clearPreviewRange])
+        menu.addItem(.separator())
+        append([.changeVolume, .normalize, .noiseReduction], to: menu)
         SelectionAnalysisMenuItem.append(to: menu, document: session?.analysisDocument)
         HelpTags.apply(to: menu)
         return menu
@@ -628,17 +641,18 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
     }
 
     @objc private func chooseMark(_ item: NSMenuItem) {
-        guard let session, let target = item.representedObject as? WaveformMark,
+        guard let session, !session.isBusy, let target = item.representedObject as? WaveformMark,
               let index = session.marks(near: contextFrame).firstIndex(of: target) else { return }
         session.chooseMark(near: contextFrame, index: index)
     }
 
     @objc private func runMenuCommand(_ item: NSMenuItem) {
-        guard let raw = item.representedObject as? String, let command = EditorCommand(rawValue: raw) else { return }
+        guard let raw = item.representedObject as? String, let command = EditorCommand(rawValue: raw),
+              validateMenuItem(item) else { return }
         session?.perform(command)
     }
     @objc private func playHere() {
-        guard let session else { return }
+        guard let session, session.canPerform(.play), contextFrame < session.clip.frameCount else { return }
         if session.dictation.active { session.play(rate: session.navigation.normalRate, from: contextFrame) }
         else { session.seek(to: contextFrame); session.perform(.play) }
     }

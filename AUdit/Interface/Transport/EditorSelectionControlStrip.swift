@@ -3,6 +3,8 @@ import SwiftUI
 extension SelectionEndsTarget {
     func windowControlIsVisible(_ command: EditorCommand) -> Bool {
         switch command {
+        case .toggleInspector:
+            return panels.inspector != .closed
         case .toggleSelectionControls:
             return defaults.object(forKey: "showSelectionControls") as? Bool ?? true
         case .toggleTransportControls:
@@ -42,56 +44,55 @@ extension SelectionEndsTarget {
     }
 }
 
-struct EditorSelectionControlStrip: View {
+/// The two selection auditions are part of playback. The selection clocks
+/// and the mark buttons stay in place when these shortcuts are hidden.
+struct SelectionAuditionButtons: View {
     let target: SelectionEndsTarget
+    var grouped = false
     @AppStorage("showSelectionControls") private var visible = true
-    private let display = EditorDisplay()
+
+    private var previewEditor: EditorSession? {
+        guard case .waveform(let session) = target, session.navigation.isPreviewRangeToolActive else { return nil }
+        return session
+    }
 
     var body: some View {
-        if visible {
-            VStack(spacing: 0) {
-                Divider()
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { buttons(showLabels: true) }.fixedSize()
-                    HStack(spacing: 6) { buttons(showLabels: false) }.fixedSize()
-                }
-                .controlSize(display.controlSize)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
+        // A named, empty HStack still creates a zero-sized VoiceOver
+        // group. The active preview tool remains reachable even without
+        // a selection, including when selection playback is turned off.
+        if grouped {
+            HStack(spacing: 4) { buttons }
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Selection controls")
+                .accessibilityLabel("Selection playback")
                 .accessibilityIdentifier("editor.selectionControls")
-            }
+                .accessibilityHidden((!visible || target.selection.isEmpty) && previewEditor == nil)
+        } else {
+            buttons
         }
     }
 
-    @ViewBuilder private func buttons(showLabels: Bool) -> some View {
-        EditTargetButton(target: target, expanded: showLabels)
-        button(.playSelection, symbol: "play.rectangle", showLabel: showLabels)
-        button(.previewCut, symbol: "scissors", showLabel: showLabels)
-        button(.selectionEnds, symbol: "selection.pin.in.out", showLabel: showLabels)
-        button(.compareEdit, symbol: "rectangle.split.2x1", showLabel: showLabels)
-        button(.readLength, symbol: "ruler", showLabel: showLabels)
-        if case .waveform(let session) = target {
+    @ViewBuilder private var buttons: some View {
+        if visible && !target.selection.isEmpty {
+            button(.playSelection, symbol: "play.rectangle")
+            button(.previewCut, symbol: "scissors")
+        }
+        if let session = previewEditor {
+            // A pointer tool needs a visible, immediate way back to selecting.
             Toggle(isOn: Binding(get: { session.navigation.isPreviewRangeToolActive },
                                  set: { _ in target.perform(.togglePreviewRangeTool) })) {
                 Label("Draw Preview Range", systemImage: "rectangle.dashed")
-                    .labelStyle(EditorTransportLabel(showTitle: showLabels))
             }
             .toggleStyle(.button)
+            .labelStyle(.iconOnly)
             .disabled(!target.canPerform(.togglePreviewRangeTool))
-            .helpTag("Drag across the waveform to set the separate preview range.")
+            .helpTag("Return to selecting audio with the pointer.")
             .accessibilityIdentifier(EditorCommand.togglePreviewRangeTool.rawValue)
         }
     }
 
-    // Use the target's command state to keep the same availability for waveform and timeline
-    // controls. The stable command identifier also makes the control discoverable by
-    // Keyboard Shortcuts.
-    private func button(_ command: EditorCommand, symbol: String, showLabel: Bool) -> some View {
+    private func button(_ command: EditorCommand, symbol: String) -> some View {
         Button(command.title, systemImage: symbol) { target.perform(command) }
-            .labelStyle(EditorTransportLabel(showTitle: showLabel))
+            .labelStyle(.iconOnly)
             .disabled(!target.canPerform(command))
             .helpTag(command.helpTagText)
             .accessibilityIdentifier(command.rawValue)
@@ -217,5 +218,42 @@ struct EditorTransportButtons<Recording: View>: View {
             WindingButton(command, paused: status == "Paused", winding: project.pausedWinding, showsTitle: showsLabels,
                           perform: { project.perform(command, at: nil, inputEvent: $0) }).disabled(!project.canPerform(command))
         }
+    }
+}
+
+/// Extra controls belong to their own document. The transport occupies the
+/// same place and uses the same order regardless of the number of tracks.
+struct EditorTransportBar<Buttons: View, Options: View>: View {
+    let target: SelectionEndsTarget
+    let compact: Bool
+    @ViewBuilder let buttons: () -> Buttons
+    @ViewBuilder let options: () -> Options
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                buttons().fixedSize()
+                auditions
+                Spacer(minLength: 0)
+                options()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                buttons()
+                HStack(spacing: 8) {
+                    auditions
+                    Spacer(minLength: 0)
+                    options()
+                }
+            }
+        }
+        .controlSize(compact ? .small : .regular)
+        .padding(.horizontal, 10).padding(.vertical, compact ? 4 : 7)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Transport controls")
+        .accessibilityIdentifier("editor.transportControls")
+    }
+
+    private var auditions: some View {
+        SelectionAuditionButtons(target: target, grouped: true)
     }
 }

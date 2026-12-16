@@ -75,7 +75,7 @@ struct AudioSaveReview {
     @MainActor static func replacementAlert(for url: URL, messages: [String]) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Save changes to “\(url.lastPathComponent)”?"
-        alert.informativeText = (messages + ["Save a Separate Copy writes a new file and leaves the edits open and unsaved."]).joined(separator: "\n\n")
+        alert.informativeText = (messages + ["Choose Save a Separate Copy to write a new file. Your changes stay open and unsaved in this document."]).joined(separator: "\n\n")
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Save a Separate Copy…")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"

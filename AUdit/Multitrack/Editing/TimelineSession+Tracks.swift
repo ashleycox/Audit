@@ -195,11 +195,29 @@ extension TimelineSession {
         commit(next, action: "Rename Folder")
     }
 
+    /// Before the first hardware scan an assigned route is provisionally
+    /// usable. After a scan, a disconnected device, missing role or changed
+    /// channel count takes the user to setup, never to a substitute source.
+    func hasRecordingInput(_ track: TimelineTrack, available: [InputChoice]) -> Bool {
+        canUseRecordingRoute(track.input, available: available)
+    }
+
+    func canUseRecordingRoute(_ input: RecordingRoute?, available: [InputChoice]) -> Bool {
+        guard let input, let route = try? EquipmentRole.resolved(input, defaults: defaults),
+              route.validProjectConfiguration else { return false }
+        if available.isEmpty { return discoveredInputs == nil }
+        return available.contains { route.isAvailable(in: $0) }
+    }
+
     func canToggle(_ command: EditorCommand, tracks: [TimelineTrack]) -> Bool {
-        guard editingAvailable, !tracks.isEmpty else { return false }
+        guard editingAvailable, timelineNavigationAvailable, !tracks.isEmpty else { return false }
         switch command {
         case .muteTracks, .soloTracks: return true
-        case .armTracks: return tracks.allSatisfy { !$0.locked && ($0.input != nil || tracks.count == 1) }
+        case .armTracks:
+            // Let the user disarm an unavailable device. Arming a mixed
+            // selection requires valid routes for the entire group.
+            guard !tracks.contains(where: \.locked) else { return false }
+            return tracks.allSatisfy(\.armed) || tracks.allSatisfy { hasRecordingInput($0, available: availableInputs) }
         default: return false
         }
     }
@@ -210,12 +228,7 @@ extension TimelineSession {
         switch command {
         case .muteTracks: key = \.muted
         case .soloTracks: key = \.solo
-        case .armTracks:
-            if let track = tracks.first(where: { $0.input == nil }) {
-                trackDialog = .settings(track.id)
-                return
-            }
-            key = \.armed
+        case .armTracks: key = \.armed
         default: return
         }
         // A mixed selection turns the requested flag on for every applicable track. Turning it off
@@ -247,7 +260,7 @@ extension TimelineSession {
 
     func canPerformTrackCommand(_ command: EditorCommand) -> Bool? {
         switch command {
-        case .addMonoTrack, .addStereoTrack, .importCreate: return true
+        case .addDefaultTrack, .addMonoTrack, .addStereoTrack, .importCreate: return true
         case .newTrackFolder: return orderedSelection.allSatisfy { !$0.locked }
         case .previousTrack, .extendTrackUp: return adjacentTrack(-1) != nil
         case .nextTrack, .extendTrackDown: return adjacentTrack(1) != nil
@@ -271,6 +284,7 @@ extension TimelineSession {
 
     func performTrackCommand(_ command: EditorCommand) -> Bool {
         switch command {
+        case .addDefaultTrack: addTrack()
         case .addMonoTrack: addTrack(format: .mono)
         case .addStereoTrack: addTrack(format: .stereo)
         case .previousTrack, .nextTrack, .extendTrackUp, .extendTrackDown:

@@ -42,6 +42,7 @@ struct SoundSearchTests {
 
     @Test @MainActor func insertIntoEmptySoundAndUndo() throws {
         let session = EditorSession(clip: .empty, displayName: "Silence")
+        defer { session.close() }
         let undo = UndoManager()
         session.undoManager = undo
         undo.beginUndoGrouping()

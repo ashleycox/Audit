@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 extension EditorCommand {
     var routesEditorFocus: Bool {
@@ -30,7 +31,19 @@ extension EditorCommand {
     }
 
     private weak var window: DocumentWindow?
-    private weak var guide: EditorFocusGuide?
+    fileprivate weak var guide: EditorFocusGuide?
+    var showsGuide: Bool { guide?.target != nil }
+
+    /// SwiftUI owns the hosting view's subviews. Make the marker part of the
+    /// view tree so that replacing an editor also replaces its overlay.
+    func controller<Content: View>(for content: Content) -> NSViewController {
+        ShortcutSurface.hosting(content.overlay {
+            FocusOverlay(route: self)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        })
+    }
     private var origin: Bookmark?
     private var sheetOrigin: Bookmark?
     private var recent: [Area: Bookmark] = [:]
@@ -44,6 +57,22 @@ extension EditorCommand {
         center.addObserver(self, selector: #selector(clearGuide), name: NSWindow.didResignKeyNotification, object: window)
         center.addObserver(self, selector: #selector(beginSheet), name: NSWindow.willBeginSheetNotification, object: window)
         center.addObserver(self, selector: #selector(endSheet), name: NSWindow.didEndSheetNotification, object: window)
+    }
+
+    /// The same document window can replace its entire editor on an edit,
+    /// undo or redo. A matching identifier in the other editor does not
+    /// describe the same control. Discard its history and any queued return.
+    private var editorGeneration = 0
+    func replaceEditor() {
+        editorGeneration &+= 1
+        origin = nil
+        if sheetOrigin != nil {
+            // Keep the return request, discarding the superseded field.
+            sheetOrigin = Bookmark(identifier: nil, area: .editor, selection: nil)
+        }
+        recent.removeAll()
+        currentArea = nil
+        clearGuide()
     }
 
     func canPerform(_ command: EditorCommand) -> Bool {
@@ -80,8 +109,10 @@ extension EditorCommand {
                 guard window.focusAudioEditor() else { continue }
             } else {
                 let choices = controls.filter { $0.area == area && AUditControlEnabled($0.element) }
+                // Compact inspectors put the item's details first. Keep
+                // the page picker first in a full inspector.
                 let first = choices.first { ["play.fill", EditorCommand.playPause.title, "analysis.pane.findings",
-                                            "analysis.pane.run", "inspector.pin"].contains($0.identifier) }
+                                            "analysis.pane.run", "inspector.details", "inspector.page", "inspector.pin"].contains($0.identifier) }
                 guard ([first].compactMap { $0 } + choices).contains(where: {
                     focus($0.element, in: window)
                 }) else { continue }
@@ -91,6 +122,32 @@ extension EditorCommand {
             return true
         }
         return false
+    }
+
+    /// An empty project has no lane. Put the user on a useful action in
+    /// the editor, both at launch and when returning from another area.
+    func focusEmptyProject() -> Bool {
+        // The first take replaces the import buttons until it either
+        // produces a lane or ends without audio. Keep Stop reachable when
+        // returning from setup, including with the transport hidden.
+        if (window?.windowController?.document as? NSDocument)?.activeTimeline?.firstRecordingTrack != nil {
+            return focusControl("recordSetup.stopFirst") || focusControl(EditorCommand.stop.title)
+        }
+        return focusControl(EmptyEditorActions.identifier(for: .importCreate))
+    }
+
+    /// The first native key view of a track list can be its unnamed
+    /// scrolling container. Start on the named track header toggle instead.
+    func focusTrackControls() -> Bool {
+        focusControl(EditorCommand.toggleTimelineTrackHeaders.rawValue)
+    }
+
+    private func focusControl(_ name: String) -> Bool {
+        guard let window, window.attachedSheet == nil,
+              let button = destinations(in: window).first(where: { $0.identifier == name }),
+              AUditControlEnabled(button.element), focus(button.element, in: window) else { return false }
+        currentArea = .editor
+        return true
     }
 
     /// Focus the keyboard responder that backs a SwiftUI button. Merely
@@ -152,16 +209,14 @@ extension EditorCommand {
         clearGuide()
         guard let view = window.firstResponder as? NSView, let content = window.contentView,
               view !== content, view.isDescendant(of: content), !(view is NSTextView) else { return }
-        let rect = view.convert(view.bounds, to: content).insetBy(dx: -3, dy: -3).intersection(content.bounds)
+        guard let guide, guide.window === window else { return }
+        let rect = view.convert(view.bounds, to: guide).insetBy(dx: -3, dy: -3).intersection(guide.bounds)
         guard rect.width > 8, rect.height > 8 else { return }
-        let marker = EditorFocusGuide(frame: rect)
-        marker.setAccessibilityElement(false)
-        content.addSubview(marker, positioned: .above, relativeTo: nil)
-        guide = marker
+        guide.target = rect
     }
 
     @objc func clearGuide() {
-        guide?.removeFromSuperview()
+        guide?.target = nil
     }
 
     @objc private func beginSheet() {
@@ -177,10 +232,23 @@ extension EditorCommand {
         // Never move focus if another window took over, or the user already
         // moved to another field while the controller was dismissing.
         let previous = window.firstResponder
+        let generation = editorGeneration
         Task { @MainActor [weak self, weak window, weak previous] in
-            guard let self, let window, window.isKeyWindow, window.attachedSheet == nil,
+            guard let self, generation == editorGeneration, let window, window.isKeyWindow, window.attachedSheet == nil,
                   window.firstResponder === previous || window.firstResponder === window else { return }
-            _ = self.restore(saved, in: window, controls: self.destinations(in: window))
+            // Show in Timeline requests a specific row after the last
+            // sheet closes. Do not put the invoking button back in focus
+            // while the native list is creating that row.
+            let timeline = (window.windowController?.document as? NSDocument)?.activeTimeline
+            if timeline?.keyboardFocusRequest != nil {
+                _ = window.focusAudioEditor()
+                return
+            }
+            // Applying an edit can remove the invoking control. In that
+            // case leave the keyboard at the audio, never on a stale field.
+            if !self.restore(saved, in: window, controls: self.destinations(in: window)) {
+                _ = window.focusAudioEditor()
+            }
         }
     }
 
@@ -195,7 +263,8 @@ extension EditorCommand {
             visited[ObjectIdentifier(element)] = element
             let id = AUditControlString(element, "AXIdentifier")
             let area: Area?
-            if id == "editor.transportControls" || id == "editor.selectionControls" { area = .transport }
+            if id == "editor.emptyActions" { area = .editor }
+            else if id == "editor.transportControls" || id == "editor.selectionControls" || id == "editor.timeReadout" { area = .transport }
             else if id == "analysis.pane" || id.hasPrefix("analysis.pane.") { area = .results }
             else if id.hasPrefix("inspector.") { area = .inspector }
             else { area = group }
@@ -228,13 +297,37 @@ extension EditorCommand {
     }
 }
 
+/// The route keeps a weak reference. Drawing only the requested rectangle
+/// keeps ordinary typing and pointer movement out of the observation loop.
+private struct FocusOverlay: NSViewRepresentable {
+    let route: EditorFocusRoute
+
+    func makeNSView(context: Context) -> EditorFocusGuide {
+        let guide = EditorFocusGuide()
+        guide.setAccessibilityElement(false)
+        return guide
+    }
+
+    func updateNSView(_ guide: EditorFocusGuide, context: Context) {
+        route.guide = guide
+    }
+}
+
 /// A light inner edge and a dark blue outer edge keep the marker visible
 /// over either a dark waveform or a light transport bar.
-@MainActor private final class EditorFocusGuide: NSView {
+@MainActor fileprivate final class EditorFocusGuide: NSView {
+    var target: NSRect? {
+        didSet {
+            if let oldValue { setNeedsDisplay(oldValue) }
+            if let target { setNeedsDisplay(target) }
+        }
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6)
+        guard let target else { return }
+        let path = NSBezierPath(roundedRect: target.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6)
         NSColor.white.setStroke()
         path.lineWidth = 4
         path.stroke()

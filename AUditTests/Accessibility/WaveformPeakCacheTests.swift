@@ -79,4 +79,64 @@ struct WaveformPeakCacheTests {
         #expect(second.channels[0].map(\.high) == [0.7, 0.7])
         #expect(await cache.builtTiles > count)
     }
+
+    @Test func fullTilesSurviveFineCacheEvictionAtExactPixelEdges() async throws {
+        // Two small overview pages fit, but the first detailed tiles do
+        // not. A 13-pixel request splits several previously cached tiles.
+        let frames = 66 * 8_192
+        var values = [Double](repeating: 0, count: frames * 2)
+        let width = 13
+        let scale = Double(width) / Double(frames)
+        var bins = Array(repeating: Array(repeating: WaveformPeaks.Bin(), count: width), count: 2)
+        var signals = Array(repeating: WaveformPeaks.Signal(), count: 2)
+        for pixel in 1..<width {
+            let edge = Int(ceil(Double(pixel) / scale))
+            for frame in (edge - 1)...edge {
+                let column = Int(Double(frame) * scale)
+                for channel in 0..<2 {
+                    let sample = Double(pixel) * (frame == edge ? 1 : -1) / Double(channel + 16)
+                    values[frame * 2 + channel] = sample
+                    bins[channel][column].low = min(bins[channel][column].low, Float(sample))
+                    bins[channel][column].high = max(bins[channel][column].high, Float(sample))
+                    signals[channel].measure(sample, at: frame, threshold: 0.001)
+                }
+            }
+        }
+        let clip = try AudioClip(stored: values.withUnsafeBytes { Data($0) }, frames: frames, rate: 48_000, channels: 2)
+        let cache = WaveformPeakCache(byteLimit: 32_768)
+        _ = try await cache.peaks(clip: clip, range: 0..<frames, width: 1)
+        let builds = await cache.builtTiles
+        let peaks = try await cache.peaks(clip: clip, range: 0..<frames, width: width)
+        #expect(peaks.channels == bins)
+        #expect(peaks.signals == signals)
+        #expect(await cache.builtTiles == builds)
+        #expect(await cache.usage.bytes <= 32_768)
+    }
+
+    @Test func splitTilesWithInvalidSamplesPreserveFiniteExtremaAndActivity() async throws {
+        let frames = 4 * 16_384
+        var values = [Double](repeating: 0, count: frames)
+        values[17_001] = .nan
+        values[18_000] = -0.125
+        values[22_000] = 0.25
+        values[29_999] = .infinity
+        let clip = try AudioClip(stored: values.withUnsafeBytes { Data($0) }, frames: frames, rate: 48_000, channels: 1)
+        let cache = WaveformPeakCache(byteLimit: 8_192)
+        let first = try await cache.peaks(clip: clip, range: 0..<frames, width: 1)
+        let next = try await cache.peaks(clip: clip, range: 0..<frames, width: 3)
+        #expect(next.channels[0] == [.init(low: -0.125), .init(high: 0.25), .init()])
+        #expect(next.signals == first.signals)
+        #expect(next.signals[0].hasNonfiniteSamples)
+        #expect(next.signals[0].firstAboveThreshold == 18_000)
+        #expect(next.signals[0].lastAboveThreshold == 22_000)
+    }
+
+    @Test func shortProjectionFailsBeforeUsingItsSamples() async throws {
+        let clip = try AudioClip(samples: [Array(repeating: 1, count: 16_384)], sampleRate: 48_000)
+        let cache = WaveformPeakCache()
+        let projection = WaveformPeakCache.Projection(fadeIn: nil, fadeOut: nil, mono: true, layout: nil, gainDB: 0)
+        await #expect(throws: AudioEditError.self) {
+            _ = try await cache.peaks(clip: clip, range: 0..<clip.frameCount, width: 1, projection: projection) { _ in [] }
+        }
+    }
 }

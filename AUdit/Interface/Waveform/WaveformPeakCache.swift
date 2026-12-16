@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// Reusable summaries contain no audio or references to mapped media. Positions in a tile
@@ -52,8 +53,51 @@ actor WaveformPeakCache {
         }
     }
 
-    // Coarse entries have a separate budget so close zooms cannot evict a long file's overview.
-    private var coarse: BoundedWaveformCache<TileKey, [Summary]>
+    /// A tile spans at most 16,384 frames. Store its three local frame
+    /// offsets in 16 bits, retaining the full precision of the peak. An
+    /// empty slot has a negative magnitude, which no measurement can have.
+    private struct Overview {
+        var bin = WaveformPeaks.Bin()
+        var peak = -1.0
+        var peakFrame: UInt16 = 0
+        var first: UInt16 = .max
+        var last: UInt16 = .max
+        var hasNonfiniteSamples = false
+
+        init() {}
+
+        init(_ summary: Summary) {
+            let signal = summary.signal
+            bin = summary.bin
+            peak = signal.peak
+            peakFrame = UInt16(signal.peakFrame)
+            if let frame = signal.firstAboveThreshold { first = UInt16(frame) }
+            if let frame = signal.lastAboveThreshold { last = UInt16(frame) }
+            hasNonfiniteSamples = signal.hasNonfiniteSamples
+        }
+
+        var signal: WaveformPeaks.Signal {
+            .init(peak: peak, peakFrame: Int(peakFrame),
+                  firstAboveThreshold: first == .max ? nil : Int(first),
+                  lastAboveThreshold: last == .max ? nil : Int(last),
+                  hasNonfiniteSamples: hasNonfiniteSamples)
+        }
+    }
+
+    /// The cache actor owns and fills these pages. A single dictionary
+    /// key and queue entry now cover 64 adjacent full-size tiles. At the
+    /// default budget this holds a seven-hour 48 kHz stereo overview.
+    /// Partial tiles at clip and viewport edges stay in the fine cache.
+    private final class OverviewPage {
+        static let tiles = 64
+        var values: [Overview]
+
+        init(count: Int) {
+            values = Array(repeating: Overview(), count: count)
+        }
+    }
+
+    private var coarse: BoundedWaveformCache<TileKey, OverviewPage>
     private var fine: BoundedWaveformCache<TileKey, [Summary]>
     private var completed: BoundedWaveformCache<Request, WaveformPeaks>
     private(set) var builtTiles = 0
@@ -94,7 +138,13 @@ actor WaveformPeakCache {
         if let ready = completed[request] { return ready }
         let threshold = pow(10, Double(db) / 20)
         let channels = projection?.channelCount ?? clip.channelCount
-        let read: (Range<Int>) throws -> [Double] = projectedSamples ?? clip.interleaved
+        // A region projection must provide exactly one interleaved sample per
+        // requested frame and output channel, including at partial tile edges.
+        func read(_ interval: Range<Int>) throws -> [Double] {
+            let values = try projectedSamples?(interval) ?? clip.interleaved(interval)
+            guard values.count == interval.count * channels else { throw AudioEditError.invalidFormat }
+            return values
+        }
         var result = WaveformPeaks(channels: Array(repeating: Array(repeating: .init(), count: count), count: channels),
                                    signals: Array(repeating: .init(), count: channels))
         var spans = [(Range<Int>, UUID, Int)]()
@@ -109,8 +159,8 @@ actor WaveformPeakCache {
                 let length = min(tileFrames - source % tileFrames, visible.upperBound - start)
                 let key = TileKey(store: store, source: source..<(source + length), projection: projection,
                                   sourceShift: projection == nil ? 0 : offset - visible.lowerBound, activityDB: db)
-                try drawTile(read: read, channels: channels, start: start, length: length, key: key, request: request,
-                         threshold: threshold, into: &result)
+                try drawTile(read: read, channels: channels, start: start, length: length, tileFrames: tileFrames,
+                             key: key, request: request, threshold: threshold, into: &result)
                 start += length
                 visited += 1
                 // Yield between batches of tiles. Another task can populate the same request
@@ -126,8 +176,8 @@ actor WaveformPeakCache {
         return result
     }
 
-    private func drawTile(read: (Range<Int>) throws -> [Double], channels: Int, start: Int, length: Int, key: TileKey, request: Request,
-                          threshold: Double, into result: inout WaveformPeaks) throws {
+    private func drawTile(read: (Range<Int>) throws -> [Double], channels: Int, start: Int, length: Int, tileFrames: Int,
+                          key: TileKey, request: Request, threshold: Double, into result: inout WaveformPeaks) throws {
         let scale = Double(request.width) / Double(request.range.count)
         func column(_ offset: Int) -> Int {
             min(request.width - 1, Int(Double((start - request.range.lowerBound) + offset) * scale))
@@ -154,9 +204,52 @@ actor WaveformPeakCache {
             }
         }
         let first = column(0), last = column(length - 1)
-        if first == last, let hit = coarse[key] {
-            merge(hit, index: 0, column: first)
-            return
+        let pageFrames = tileFrames * OverviewPage.tiles
+        let origin = key.source.lowerBound
+        let pageStart = origin - origin % pageFrames
+        let pageKey = TileKey(store: key.store, source: pageStart..<(pageStart + pageFrames),
+                              projection: key.projection, sourceShift: key.sourceShift, activityDB: key.activityDB)
+        let slot = (origin - pageStart) / tileFrames * channels
+        let page = length == tileFrames ? coarse[pageKey] : nil
+        if let page, page.values[slot].peak >= 0 {
+            if first == last {
+                for channel in 0..<channels {
+                    let value = page.values[slot + channel]
+                    result.channels[channel][first].low = min(result.channels[channel][first].low, value.bin.low)
+                    result.channels[channel][first].high = max(result.channels[channel][first].high, value.bin.high)
+                    result.signals[channel].merge(value.signal, frameOffset: start)
+                }
+                return
+            }
+            if last == first + 1, fine[key] == nil,
+               (0..<channels).allSatisfy({ !page.values[slot + $0].hasNonfiniteSamples }) {
+                // Only the min/max bins need splitting at this pixel boundary.
+                // The signal still spans the whole tile. Use column() for the
+                // exact split, including floating-point rounding at the edge.
+                var lower = 1, upper = length - 1
+                while lower < upper {
+                    let middle = lower + (upper - lower) / 2
+                    if column(middle) == first { lower = middle + 1 } else { upper = middle }
+                }
+                let values = try read(start..<(start + length))
+                values.withUnsafeBufferPointer { samples in
+                    for channel in 0..<channels {
+                        result.signals[channel].merge(page.values[slot + channel].signal, frameOffset: start)
+                        for bin in first...last {
+                            let offset = bin == first ? 0 : lower
+                            let count = bin == first ? lower : length - lower
+                            let input = samples.baseAddress! + offset * channels + channel
+                            var low = 0.0, high = 0.0
+                            vDSP_minvD(input, vDSP_Stride(channels), &low, vDSP_Length(count))
+                            vDSP_maxvD(input, vDSP_Stride(channels), &high, vDSP_Length(count))
+                            let bounds = Float.greatestFiniteMagnitude
+                            result.channels[channel][bin].low = min(result.channels[channel][bin].low, max(-bounds, Float(low)))
+                            result.channels[channel][bin].high = max(result.channels[channel][bin].high, min(bounds, Float(high)))
+                        }
+                    }
+                }
+                return
+            }
         }
 
         // At sample zoom, use a single contiguous read. Caching one summary per sample would
@@ -175,22 +268,34 @@ actor WaveformPeakCache {
         else {
             let values = try read(start..<(start + length))
             raw = values
-            var measured = Array(repeating: Summary(), count: ((length + cellFrames - 1) / cellFrames) * channels)
-            for frame in 0..<length {
-                let index = frame / cellFrames * channels
+            // Accumulate each channel locally so the cold overview writes
+            // once per cell instead of updating the array for every sample.
+            var measured = [Summary]()
+            measured.reserveCapacity(((length + cellFrames - 1) / cellFrames) * channels)
+            var whole = Array(repeating: Summary(), count: channels)
+            for base in stride(from: 0, to: length, by: cellFrames) {
+                let end = min(base + cellFrames, length)
                 for channel in 0..<channels {
-                    measured[index + channel].measure(values[frame * channels + channel], frame: frame, threshold: threshold)
+                    var cell = Summary()
+                    for frame in base..<end {
+                        cell.measure(values[frame * channels + channel], frame: frame, threshold: threshold)
+                    }
+                    measured.append(cell)
+                    whole[channel].bin.low = min(whole[channel].bin.low, cell.bin.low)
+                    whole[channel].bin.high = max(whole[channel].bin.high, cell.bin.high)
+                    whole[channel].signal.merge(cell.signal, frameOffset: 0)
                 }
             }
-            var whole = Array(repeating: Summary(), count: channels)
-            for index in measured.indices {
-                let channel = index % channels
-                whole[channel].bin.low = min(whole[channel].bin.low, measured[index].bin.low)
-                whole[channel].bin.high = max(whole[channel].bin.high, measured[index].bin.high)
-                whole[channel].signal.merge(measured[index].signal, frameOffset: 0)
-            }
             builtTiles += 1
-            coarse.insert(whole, for: key, bytes: whole.count * MemoryLayout<Summary>.stride)
+            if length == tileFrames {
+                let count = channels * OverviewPage.tiles
+                let bytes = count * MemoryLayout<Overview>.stride
+                if bytes <= coarse.limit {
+                    let target = page ?? OverviewPage(count: count)
+                    for channel in 0..<channels { target.values[slot + channel] = Overview(whole[channel]) }
+                    if page == nil { coarse.insert(target, for: pageKey, bytes: bytes) }
+                }
+            }
             fine.insert(measured, for: key, bytes: measured.count * MemoryLayout<Summary>.stride)
             if first == last {
                 merge(whole, index: 0, column: first)

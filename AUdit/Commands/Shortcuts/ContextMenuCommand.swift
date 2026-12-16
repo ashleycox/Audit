@@ -7,6 +7,7 @@ extension EditorCommand {
         .selectOnlyFocusedTrack: ["Select Only This Track", "Select Track"],
         .muteTracks: ["Mute", "Unmute"],
         .soloTracks: ["Solo", "Unsolo"],
+        .setupRecording: ["Set Up Input…"],
         .armTracks: ["Arm for recording", "Disarm for recording"]
     ]
     private static let commandsByMenuTitle = Dictionary(grouping: allCases.flatMap { command in

@@ -20,7 +20,7 @@ import Observation
     func reset(channel: Int) { held[channel] = nil }
 
     func stopped(_ profile: MeterProfile) {
-        for channel in held.keys { held[channel]?.stop(profile) }
+        MeterHold.stop(&held, profile: profile)
     }
 
     func update(_ editor: EditorSession, at frame: Int) {

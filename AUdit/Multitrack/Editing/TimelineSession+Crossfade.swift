@@ -14,7 +14,7 @@ extension TimelineSession {
               let join = project.cutJoin(at: frame, on: track.id) else { return nil }
         // Carry the source project revision into the draft so preview and apply can reject an edit
         // made stale by another change.
-        return TimelineCrossfadeDraft(join: join, revision: revision, trackName: track.name)
+        return TimelineCrossfadeDraft(join: join, revision: revision, trackName: trackNames[track])
     }
 
     func directCrossfadeTargets(on track: TimelineTrack) -> [TimelineCrossfadeDraft] {

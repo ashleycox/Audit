@@ -50,7 +50,7 @@ enum AUditApplication {
         if let status = SoundBatchCommandLine.runIfRequested() { exit(status) }
         let documents = AudioDocumentController()
         let app = ShortcutApplication.shared
-        let delegate = ApplicationDelegate()
+        let delegate = ApplicationDelegate(documents: documents)
         app.setActivationPolicy(.regular)
         app.delegate = delegate
         documents.autosavingDelay = Double(min(3600, max(5, UserDefaults.standard.object(forKey: "recoveryDelay") as? Int ?? 60)))
@@ -61,6 +61,12 @@ enum AUditApplication {
 @MainActor
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var menus: ApplicationMenus?
+    private let launch: DocumentLaunch
+
+    init(documents: AudioDocumentController) {
+        launch = DocumentLaunch(documents: documents)
+        super.init()
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["closeGapAfterDelete": true, "rewindSpeed": 3.0,
@@ -74,8 +80,16 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         InterfaceShortcuts.shared.install()
     }
 
+    func application(_ application: NSApplication, willPresentError error: Error) -> Error {
+        OperationIssue.forPresentation(error)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.activate()
+        // AppKit distinguishes a normal launch from opening or printing
+        // files, restoring windows, running a Service and other requests.
+        let regular = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        if regular { NSApp.activate() }
+        launch.finishLaunching(defaultLaunch: regular)
         RecordingMenuController.shared.startObserving()
         let retention = LocalRetention(.standard)
         if retention.active {
@@ -90,16 +104,18 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { RecordingMenuController.shared.dockMenu() }
 
-    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { UserDefaults.standard.string(forKey: "launchAction") != "none" }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        launch.allowReopen()
+        return true
+    }
+
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { launch.shouldOpenUntitled }
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        guard NSDocumentController.shared.documents.isEmpty else { return true }
-        switch UserDefaults.standard.string(forKey: "launchAction") {
-        case "none": return true
-        case "project": return ApplicationActions.run(.newProject)
-        case "open": return ApplicationActions.run(.openDocument)
-        default: return ApplicationActions.run(.newSound)
-        }
+        // We handle even a cancelled or failed request. A fallback from
+        // AppKit here would create an unwanted second document.
+        launch.openUntitled()
+        return true
     }
 }
 

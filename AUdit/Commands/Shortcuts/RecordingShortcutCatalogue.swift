@@ -14,6 +14,10 @@ import Foundation
         ("generator.speech.listen", "Preview or stop voice", "Activate"),
         ("meter.example", "Meter example", "Activate"),
         ("recording.warningType", "Recording type", "Activate"),
+        ("recordSetup.project.source", "New project tracks › Input", "Activate"),
+        ("recordSetup.project.channels", "New project tracks › Channels", "Activate"),
+        ("recordSetup.project.first", "New project tracks › First channel", "Activate"),
+        ("recordSetup.project.count", "New project tracks › Channel count", "Activate"),
         ("equipment.expand", "Equipment roles", "Activate"),
         ("equipment.name", "Role name", "Focus"),
         ("equipment.direction", "Use for", "Activate"),
@@ -76,7 +80,7 @@ import Foundation
 
     private static var setupTargets: Set<ShortcutTarget> {
         var result = Set<ShortcutTarget>()
-        for scope in ["Quick Recording", "Record Audio", "Record in Selection"] {
+        for scope in ["Quick Recording", "Record Audio", "Record in Selection", ProjectRecordingView.title] {
             func add(_ id: String, _ label: String, _ verb: String = "Activate") {
                 result.insert(.init(kind: "control", context: scope, name: id, action: verb, label: label))
             }
@@ -90,12 +94,23 @@ import Foundation
             add("recordSetup.check", "Check or finish checking inputs")
             add("recordPath.open", "Recording path")
             add("Cancel", "Cancel")
-            add("Record stereo pair", "Record stereo pair")
-            add("Start Recording", "Start Recording")
-            add("recording.pauseResume", "Pause or Resume")
-            let stop = scope == "Record Audio" ? "Stop and Insert" : "Stop and Replace"
-            add(stop, stop)
+            if scope == ProjectRecordingView.title {
+                add("recordSetup.tracks", "Tracks", "Focus")
+                add("recordSetup.arm", "Arm for recording")
+                add("recordSetup.first", "First channel")
+                add("recordSetup.count", "Channel count")
+                add("recordSetup.done", "Done")
+                add("recordSetup.start", "Start Recording")
+            } else {
+                add("Record stereo pair", "Record stereo pair")
+                add("Start Recording", "Start Recording")
+                add("recording.pauseResume", "Pause or Resume")
+                let stop = scope == "Record Audio" ? "Stop and Insert" : "Stop and Replace"
+                add(stop, stop)
+            }
         }
+        result.insert(.init(kind: "control", context: "Multitrack", name: "recordSetup.show", action: "Activate", label: "Set Up Recording…"))
+        result.insert(.init(kind: "control", context: "Multitrack", name: "recordSetup.stopFirst", action: "Activate", label: "Stop Recording on a New Track"))
         return result
     }
 

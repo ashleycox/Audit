@@ -241,3 +241,34 @@ struct RecordingQuitTests {
         return document
     }
 }
+
+extension RecordingQuitTests {
+    @Test func interruptedDictationKeepsPlacedAudioAndItsWarningWhenClosing() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let take = try AudioClip(samples: [[0.25, 0.75]], sampleRate: 48_000)
+        let capture = WaveInput {
+            CaptureResult(takes: [.init(track: UUID(), audio: take, inserts: [])], warning: nil,
+                          recoveryFolder: .temporaryDirectory, origin: nil, masterInserts: [])
+        }
+        let dictation = WaveDictation(input: capture, prepareLead: { _, _ in nil })
+        dictation.route = RecordingRoute(source: .device("test"), firstChannel: 0, channels: 1)
+        var spoken = [String]()
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { true }) { text, _ in spoken.append(text) }
+        let sound = try AudioClip.silence(frames: 4, sampleRate: 48_000, channels: 1)
+        let editor = EditorSession(clip: sound, displayName: "audit-demo.wav", speech: speech, dictation: dictation, defaults: defaults)
+        defer { editor.close() }
+        editor.perform(.recordDictation)
+        _ = await dictation.operation?.value
+        try #require(dictation.phase == .recording)
+        let interruption = "The recording input stopped delivering audio."
+        dictation.stop(in: editor, warning: interruption)
+        let close = try #require(dictation.finishCaptureForClose(in: editor))
+        #expect(await close.value == false)
+        #expect(editor.clip.samples(channel: 0, in: 0..<4) == [0.25, 0.75, 0, 0])
+        #expect(editor.notices.messages == [interruption])
+        #expect(spoken.filter { $0 == interruption }.count == 1)
+        #expect(dictation.phase == .idle)
+    }
+}

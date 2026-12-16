@@ -14,6 +14,9 @@ extension TimelineSession {
             return canSplit(at: currentPosition(), on: splitTargets(for: trackID))
         case .muteTracks, .soloTracks, .armTracks:
             return timelineNavigationAvailable && canToggle(command, tracks: [track])
+        case .setupRecording:
+            return timelineNavigationAvailable && canSetUpRecording && !track.locked
+                && !hasRecordingInput(track, available: availableInputs)
         case .trackSettings:
             return timelineNavigationAvailable && editingAvailable
         case .renameTrack, .trackEffects:
@@ -33,6 +36,7 @@ extension TimelineSession {
         case .selectOnlyFocusedTrack: selectOnlyTrackFromHeader(trackID)
         case .splitAtPlayhead: return split(at: currentPosition(), on: splitTargets(for: trackID))
         case .muteTracks, .soloTracks, .armTracks: toggle(command, tracks: project.tracks.filter { $0.id == trackID })
+        case .setupRecording: return showRecordingSetup(for: trackID)
         case .trackSettings: trackDialog = .settings(trackID)
         case .renameTrack: trackDialog = .rename(trackID)
         case .trackEffects: editTrackEffects(trackID)

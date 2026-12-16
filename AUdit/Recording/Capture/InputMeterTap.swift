@@ -97,7 +97,9 @@ struct RecordingMeters {
     static let speechName = "Recording input"
     private(set) var current = RecordingReadings()
     private(set) var held: [UUID: MeterHold] = [:]
-    var hold: Float { held.values.map(\.peak).max() ?? 0 }
+    // A zero peak is measured silence. Preserve nil before the first
+    // capture block and when the last channel's hold has been reset.
+    var hold: Float? { held.values.lazy.compactMap(\.peak).max() }
     var clipped: Bool { held.values.contains(where: \.clipped) }
 
     mutating func update(_ readings: RecordingReadings, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {

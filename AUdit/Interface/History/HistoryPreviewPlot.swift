@@ -102,8 +102,9 @@ struct HistoryPreviewPlot: View {
                 summary += ", grouped in \(HistoryPreviewOverview.maximumLanes.formatted()) lanes"
             } else if !project.tracks.isEmpty {
                 let audible = Set(project.audibleTracks.map(\.id))
+                let labels = TrackNames(tracks: project.tracks)
                 let names = project.tracks.map { track in
-                    audible.contains(track.id) ? track.name : "\(track.name) (inaudible)"
+                    audible.contains(track.id) ? labels[track] : "\(labels[track]) (inaudible)"
                 }
                 summary += ". " + names.formatted(.list(type: .and))
             }
@@ -126,6 +127,7 @@ struct HistoryPreviewPlot: View {
     private func laneLabels(for project: TimelineProject) -> some View {
         if !project.tracks.isEmpty, project.tracks.count <= HistoryPreviewOverview.maximumLanes {
             let audible = Set(project.audibleTracks.map(\.id))
+            let labels = TrackNames(tracks: project.tracks)
             GeometryReader { geometry in
                 let laneHeight = geometry.size.height / CGFloat(project.tracks.count)
                 if laneHeight >= 26 {
@@ -133,7 +135,7 @@ struct HistoryPreviewPlot: View {
                         ForEach(project.tracks) { track in
                             HStack(spacing: 4) {
                                 if !audible.contains(track.id) { Image(systemName: "speaker.slash") }
-                                Text(track.name).lineLimit(1)
+                                Text(labels[track]).lineLimit(1)
                             }
                             .font(.caption)
                             .padding(.horizontal, 6)

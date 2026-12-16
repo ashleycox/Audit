@@ -57,6 +57,9 @@ extension TimelineSession {
 
     func canPerformTimelineViewCommand(_ command: EditorCommand) -> Bool? {
         switch command {
+        case .toggleMixer: return panels.mixer != nil || (timelineNavigationAvailable && !project.tracks.isEmpty)
+        case .toggleProjectOverview: return canSeekTimelineRuler || panels.overview
+        case .toggleAutomationLane: return timelineNavigationAvailable && preferredTimelineLane != nil
         case .toggleTimelineTrackHeaders: return project.tracks.count > 1
         case .configureTimelineTrackHeaders: return project.tracks.count > 1 && timelineNavigationAvailable
         case .toggleTimelineRulerScrub: return canSeekTimelineRuler && (rulerScrubEnabled || editingAvailable)

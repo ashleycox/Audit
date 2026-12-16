@@ -216,6 +216,18 @@ extension EditorCommand {
             tools.removeAll { $0.document === document }
             for member in attached where !(member.windowController is FloatingTransport) { member.close() }
         } else {
+            // AppKit may choose another document after a floating tool
+            // closes. Only a key tool may return to its owner. Honour a
+            // newer key window, modal dialog, minimisation or app switch.
+            if window.isKeyWindow, let document = document(for: window), let owner = editor(for: document) {
+                Task { @MainActor [weak owner, weak document, weak window] in
+                    guard let owner, let document, owner.windowController?.document === document,
+                          NSApp.isActive, NSApp.modalWindow == nil, owner.isVisible, !owner.isMiniaturized,
+                          NSApp.keyWindow == nil || NSApp.keyWindow === window || NSApp.keyWindow === owner else { return }
+                    (owner.attachedSheet ?? owner).makeKey()
+                    if owner.firstResponder === owner { _ = owner.focusAudioEditor() }
+                }
+            }
             tools.removeAll { $0.window == nil || $0.window === window || $0.document == nil }
         }
         updateLabels(excluding: window)

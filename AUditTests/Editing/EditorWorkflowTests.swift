@@ -4,13 +4,23 @@ import XCTest
 
 @MainActor
 final class EditorWorkflowTests: XCTestCase {
-    private func sound() throws -> EditorSession {
+    private func sound(closeGap: Bool = true) throws -> EditorSession {
         let frames = (0..<1000).map { Float($0) / 1000 }
-        return EditorSession(clip: try AudioClip(samples: [frames, frames.map(-)], sampleRate: 48000), displayName: "Speech")
+        let suite = "EditorWorkflowTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        defaults.set(closeGap, forKey: "closeGapAfterDelete")
+        return EditorSession(clip: try AudioClip(samples: [frames, frames.map(-)], sampleRate: 48_000),
+                             displayName: "Speech", defaults: defaults, audio: SilentPlayback())
     }
 
     func testBracketsZoomCutAndUndo() throws {
         let session = try sound()
+        let clipboard = EditorSession.clipboard
+        defer {
+            EditorSession.clipboard = clipboard
+            session.close()
+        }
         let undo = UndoManager()
         session.undoManager = undo
         session.perform(.seekForward)
@@ -41,10 +51,8 @@ final class EditorWorkflowTests: XCTestCase {
     }
 
     func testGapOffAndCrossedMarkers() throws {
-        let existing = UserDefaults.standard.object(forKey: "closeGapAfterDelete")
-        defer { if let existing { UserDefaults.standard.set(existing, forKey: "closeGapAfterDelete") } else { UserDefaults.standard.removeObject(forKey: "closeGapAfterDelete") } }
-        UserDefaults.standard.set(false, forKey: "closeGapAfterDelete")
-        let session = try sound()
+        let session = try sound(closeGap: false)
+        defer { session.close() }
         session.select(100..<200)
         session.seek(to: 320)
         session.perform(.markStart)
@@ -61,6 +69,7 @@ final class EditorWorkflowTests: XCTestCase {
 
     func testCueEditsAreUndoableAndPersistedInSnapshot() throws {
         let session = try sound(), undo = UndoManager()
+        defer { session.close() }
         session.undoManager = undo
         var saved: AudioClip?
         session.onChange = { saved = $0 }

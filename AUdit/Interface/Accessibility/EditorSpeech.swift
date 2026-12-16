@@ -110,8 +110,14 @@ enum EditorTime {
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          voiceOverEnabled: @escaping () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled },
          post: @escaping (String, NSAccessibilityPriorityLevel) -> Void = { text, priority in
+             // Tests that check speech supply their own sink. Neither the
+             // background host nor foreground automation should interrupt
+             // the owner's VoiceOver session with real announcements.
+             #if !AUDIT_INTERACTIVE_TESTS
+             guard Bundle.main.object(forInfoDictionaryKey: "LSBackgroundOnly") as? Bool != true else { return }
              NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
                                   userInfo: [.announcement: text, .priority: priority.rawValue])
+             #endif
          }) {
         self.now = now
         self.defaults = defaults

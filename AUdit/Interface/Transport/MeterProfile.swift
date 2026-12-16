@@ -86,6 +86,15 @@ struct MeterProfile: Equatable, Sendable {
         return "\(value) \(unit)"
     }
 
+    /// A cleared hold is different from a measured silent block. Use the
+    /// same wording for the editor and mixer so a reset can be confirmed
+    /// without relying on a tick mark, a colour or a disabled button.
+    func reading(current: Float, held: Float?, liveOverload: Bool, heldOverload: Bool) -> String {
+        let state = liveOverload ? ", clipping now" : heldOverload ? ", held overload" : ""
+        let hold = held.map { "hold " + label($0) } ?? "no hold"
+        return "\(measurementName), \(label(current)), \(hold)" + state
+    }
+
     /// Relative zero marks a reference, never the overload threshold.
     var referenceFraction: Double? {
         guard relative, reference > floor else { return nil }

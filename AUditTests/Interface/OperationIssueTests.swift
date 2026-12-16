@@ -35,6 +35,44 @@ struct OperationIssueTests {
         #expect(OperationIssue(PluginError.unavailable("Echo")).recovery.contains("bypass"))
     }
 
+    @MainActor @Test func failedLocalRackCanBeSavedAgainAfterTheAudioWasReplaced() async throws {
+        let sound = try EverydayWorkflowTests.Sound()
+        let ledger = ActivityLedger.shared
+        defer { ledger.clear(ledger.entries(for: sound.document)); sound.close() }
+        let step = RackStep(processor: .effect(.init(title: WaveEffect.invert.rawValue, values: [:])),
+                            ranges: [1..<4], channels: [0])
+        let edited = try await RackPlan(steps: [step]).render(sound.editor.clip)
+        sound.editor.change(to: edited, playhead: 0, selected: 1..<4, name: "Invert")
+        let rackFolder = sound.folder.appending(path: "Racks", directoryHint: .isDirectory)
+        @MainActor func save() async -> Error? {
+            await withCheckedContinuation { completion in
+                sound.document.save(to: sound.file, ofType: "com.microsoft.waveform-audio", for: .saveOperation) {
+                    completion.resume(returning: $0)
+                }
+            }
+        }
+        // Exercise AppKit's normal coordinated write, then fail only the
+        // second publication. The original samples must survive for Retry.
+        sound.document.writeRack = { _, _ in throw POSIXError(.ENOSPC) }
+        let failure = await save()
+        #expect(failure is RackSaveIssue)
+        #expect(sound.document.isDocumentEdited && sound.document.canSaveAudioDocument)
+        let saved = try AudioFiles.read(sound.file)
+        #expect(saved.samples(channel: 0, in: 1..<4) == [-0.25, -0.5, 0.25])
+        #expect(saved.samples(channel: 1, in: 0..<6) == sound.right)
+        #expect(sound.editor.clip.rack?.dry.samples(channel: 0, in: 0..<6) == sound.left)
+        sound.document.writeRack = { rack, url in
+            try await WaveformSession.saveRack(rack, for: url, folder: rackFolder)
+        }
+        let retry = await save()
+        #expect(retry == nil)
+        #expect(!sound.document.isDocumentEdited)
+        let reopened = try AudioFiles.read(sound.file)
+        let rack = try #require(try WaveformSession.readRack(for: sound.file, audio: reopened, folder: rackFolder))
+        #expect(rack.dry.samples(channel: 0, in: 0..<6) == sound.left)
+        #expect(rack.plan.steps == [step])
+    }
+
     @MainActor @Test func rackFailureReportsTheAudioThatWasAlreadyWritten() throws {
         let ledger = ActivityLedger()
         let document = SoundDocument()

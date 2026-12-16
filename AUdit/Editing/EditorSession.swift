@@ -15,6 +15,7 @@ final class EditorSession {
     private(set) var position = 0
     let dictation: WaveDictation
     let navigation = EditorNavigationState()
+    let panels = TimelinePanels()
     private(set) var selection: Range<Int> {
         didSet { if oldValue != selection { navigation.previousSelection = oldValue } }
     }
@@ -40,7 +41,14 @@ final class EditorSession {
     @ObservationIgnored weak var analysisDocument: NSDocument?
     @ObservationIgnored var documentAllowsEdits: () -> Bool = { true }
     var isBusy: Bool { processing || dictation.active || !documentAllowsEdits() }
-    var playbackError: String?
+    let notices = EditorNotices()
+    var playbackError: String? {
+        get { notices.playback }
+        set {
+            if let newValue { warn(newValue, playback: true) }
+            else { notices.playbackResumed() }
+        }
+    }
     var recentRecordingWarnings: (review: RecordingWarningReview, revision: UInt64)?
     var displayName: String
     var projectTarget: ProjectEffectTarget?
@@ -143,6 +151,7 @@ final class EditorSession {
     func dictationStatus(_ label: String) { transportLabel = label }
 
     func close() {
+        panels.close()
         dictation.close()
         halt()
         operation?.cancel()
@@ -221,6 +230,7 @@ final class EditorSession {
             // The preference belongs to this editor, never to shared audition players.
             (audio as? AudioTransport)?.preserveSpeechPitch = navigation.preserveSpeechPitch && motion == .normal
             try audio.start(source ?? clip, at: startFrame, rate: rate, until: boundary, selectedChannels: playbackChannelScope, sequence: sequence)
+            notices.playbackResumed()
             playbackMotion = motion
             playbackOrigin = origin
             playbackStart = previousStart ?? startFrame
@@ -261,7 +271,8 @@ final class EditorSession {
             }
         } catch {
             halt()
-            present(error)
+            let issue = OperationIssue(error, context: .playback)
+            playbackError = issue.cancelled ? nil : issue.explanation
         }
     }
 
@@ -334,7 +345,11 @@ final class EditorSession {
         slowPlaybackHeld = holding && moving
     }
 
-    func perform(_ command: EditorCommand, inputEvent: NSEvent? = nil) {
+    func perform(_ command: EditorCommand, inputEvent: NSEvent? = nil, applicationChecked: Bool = false) {
+        if command == .toggleInspector || command == .selectionDetails {
+            SelectionEndsTarget.waveform(self).performInspectorCommand(command)
+            return
+        }
         if command == .toggleSelectionControls || command == .toggleTransportControls || command == .restoreVisibleControls {
             SelectionEndsTarget.waveform(self).toggleWindowControl(command)
             return
@@ -353,15 +368,20 @@ final class EditorSession {
             _ = AnalysisWindows.perform(command, document: analysisDocument)
             return
         }
-        if command == .runCommand || command == .showEditStatus || command == .showActivity {
-            _ = ApplicationActions.run(command)
+        // Direct key and context events belong to this editor. The menu
+        // path has already run its own application handler once.
+        let menus = ApplicationActions.auxiliaryMenus
+        let owner = analysisDocument?.windowControllers.first?.window
+        let context = owner.flatMap { menus?.scoped(to: $0) } ?? menus
+        if command.usesDocumentWindow || command == .runCommand || command == .showEditStatus || command == .showActivity {
+            if !applicationChecked { _ = ApplicationActions.run(command, from: context) }
             return
         }
         if dictation.active {
             dictation.perform(command, in: self)
             return
         }
-        if ApplicationActions.run(command) { return }
+        if !applicationChecked, ApplicationActions.run(command, from: context) { return }
         let frame = positionForCommand(inputEvent)
         guard canPerform(command, at: frame) else { return }
         // Record the event-time frame before dispatching so brackets and playback changes use one
@@ -534,9 +554,8 @@ final class EditorSession {
         case .pasteFileEnd: insert(contents, at: clip.frameCount, name: "Paste at End")
         case .pasteFinish: insert(contents, at: selection.upperBound, name: "Paste at Finish")
         case .pasteNew:
-            if ApplicationActions.run(.newSound), let other = (ApplicationActions.current as? SoundDocument)?.session {
-                other.insert(contents, at: 0, name: "Paste")
-            }
+            let created = ApplicationActions.openUntitled(.newSound) as? SoundDocument
+            created?.session?.insert(contents, at: 0, name: "Paste")
         case .replaceClipboard: insert(contents, at: start, name: "Replace", replacing: selection, family: .replace)
         case .mixClipboard, .overwriteClipboard:
             if clip.frameCount == 0 { insert(contents, at: 0, name: command.title, family: .clipboardCommand(command)); return }
@@ -840,5 +859,17 @@ final class EditorSession {
 
     func resetMeter() { meter.reset(); speech.resetMeterAnnouncements() }
 
-    func present(_ error: Error) { NSApp.presentError(error) }
+    func warn(_ message: String, playback: Bool = false) {
+        // A project passage uses a temporary waveform with no window.
+        // Report failures in the project that owns the edit.
+        if let session = projectTarget?.session {
+            session.warn(message, playback: playback)
+            return
+        }
+        if notices.add(message, playback: playback) { speech.warning(message, in: analysisDocument) }
+    }
+
+    func present(_ error: Error) {
+        if let message = EditorNotices.description(error) { warn(message) }
+    }
 }
