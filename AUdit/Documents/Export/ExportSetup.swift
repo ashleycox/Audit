@@ -31,7 +31,9 @@ struct ExportSetup: Codable, Equatable, Identifiable, Sendable {
     var id: String { name.precomposedStringWithCanonicalMapping.lowercased() }
 
     var description: String {
-        var summary = [formats.map(\.encoding.exportName).joined(separator: ", "), scope.rawValue, time.rawValue]
+        var summary = [formats.map(\.encoding.exportName).joined(separator: ", ")]
+        if scope != .sound { summary.append(scope.title) }
+        summary.append(time.title(for: scope))
         if time == .cues {
             if eachInterval { summary.append("Each interval") }
             else {
@@ -81,7 +83,7 @@ struct ExportSetup: Codable, Equatable, Identifiable, Sendable {
 
     func interval(in source: ExportSource) throws -> ExportInterval {
         guard source.scopes.contains(scope) else {
-            throw ToolFailure.problem("Choose a source that supports ‘" + scope.rawValue + "’ before loading this setup.")
+            throw ToolFailure.problem("Choose a source that supports ‘" + scope.title + "’ before loading this setup.")
         }
         var interval = ExportInterval(time: time, eachInterval: eachInterval, padStems: padStems)
         if time == .cues {

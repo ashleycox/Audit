@@ -626,3 +626,99 @@ extension ExportWindowTests {
         try inspectEditSheet(Form { example }.formStyle(.grouped), "export-example", 420, 245)
     }
 }
+
+extension ExportWindowTests {
+    @Test func singleFileExportEditsALiteralNameAndPreservesTheRangeAndEncoding() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clip = try AudioClip.silence(frames: 96_000, sampleRate: 48_000, channels: 2)
+        let options = MultipleExportOptions(source: .waveform(clip, 24_000..<48_000, [0, 1]), name: "audit-demo",
+                                            initial: .sound, folder: URL(filePath: "/tmp"), defaults: defaults, singleFile: true)
+        defer { options.close() }
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options) {}, sizing: []))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(MultipleExportWindow.sizes.compact)
+        options.panel = window
+        let router = InterfaceShortcuts()
+        func visible(_ id: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let verb = id == "export.fileName" ? "Focus" : "Activate"
+            let item = try #require(router.visibleControls(in: window).first { $0.target.controlName == id && $0.target.controlAction == verb }, "\(id)")
+            #expect(DeliveryVerificationShortcuts.targets.contains(item.target))
+            return item
+        }
+        await options.waitForReview()
+        #expect(try visible("export.fileName").enabled)
+        #expect(try visible("export.format").enabled)
+        #expect(try visible("export.start").enabled)
+        #expect(try options.plan.get().files.map(\.relativePath) == ["audit-demo.wav"])
+        try captureQualityWindow(window, name: "export-single", appearance: .aqua)
+        window.setContentSize(.init(width: 520, height: 320))
+        try captureQualityWindow(window, name: "export-single-dark", appearance: .darkAqua)
+        options.selectFormat(.mp3)
+        options.interval.time = .brackets
+        await options.waitForReview()
+        try captureQualityWindow(window, name: "export-selection", appearance: .aqua)
+        window.setContentSize(.init(width: 820, height: 560))
+        try captureQualityWindow(window, name: "export-selection-large", appearance: .accessibilityHighContrastDarkAqua)
+        #expect(try visible("export.fileName").perform())
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.insertText("Take {format}.mp3", replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+        await options.waitForReview()
+        let plan = try options.plan.get()
+        #expect(plan.files.map(\.relativePath) == ["Take {format}.mp3"])
+        #expect(plan.items.first?.range == 24_000..<48_000)
+        #expect(try visible("export.advanced").perform())
+        #expect(try visible("export.include.flac").perform())
+        #expect(window.contentView?.bounds.size == .init(width: 820, height: 560))
+        #expect(options.selected == [.mp3, .flac])
+        #expect(try visible("export.advanced").perform())
+        #expect(options.selected == [.mp3, .flac])
+        #expect(try options.plan.get().files.count == 2)
+        #expect(!router.visibleControls(in: window).contains { $0.target.controlName == "export.format" })
+        options.selectFormat(.flac)
+        options.fileName = "folder/take"
+        #expect((try? options.plan.get()) == nil && options.review == nil)
+        options.fileName = ""
+        #expect((try? options.plan.get()) == nil && options.review == nil)
+        options.pattern = "edits/{track_name}"
+        #expect(try options.plan.get().files.map(\.relativePath) == ["edits/audit-demo Selection.flac"])
+        options.fileName = "Final"
+        #expect(try options.plan.get().files.map(\.relativePath) == ["edits/Final.flac"])
+    }
+}
+
+extension ExportWindowTests {
+    @Test func commandExportRevalidatesTheSavedSelectionInTheOriginatingWindow() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clip = try AudioClip.silence(frames: 48_000, sampleRate: 48_000, channels: 1)
+        let editor = EditorSession(clip: clip, displayName: "audit-demo",
+                                   speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                   defaults: defaults, audio: SilentPlayback())
+        let document = SoundDocument()
+        document.waveform = editor
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 580, height: 420),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let controller = NSWindowController(window: window)
+        document.addWindowController(controller)
+        defer { document.removeWindowController(controller); window.close() }
+        #expect(!MultipleExportWindow.canShow(in: nil, format: .mp3))
+        #expect(MultipleExportWindow.canShow(in: window, format: .mp3))
+        let options = MultipleExportOptions(source: .waveform(clip, 20..<60, [0]), name: "audit-demo",
+                                            initial: .marked, folder: nil, defaults: defaults, singleFile: true)
+        defer { options.close() }
+        options.selectFormat(.mp3)
+        let setup = try ExportSetup(name: "Selection", options: options, verification: .never)
+        editor.select(0..<0)
+        #expect(!MultipleExportWindow.canShow(in: window, setup: setup))
+        editor.select(100..<200)
+        #expect(MultipleExportWindow.canShow(in: window, setup: setup))
+        #expect(!MultipleExportWindow.canShow(in: window, format: .flac, setup: setup))
+        #expect(document.fileURL == nil && !document.isDocumentEdited)
+    }
+}

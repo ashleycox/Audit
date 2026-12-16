@@ -32,7 +32,7 @@ struct ExportSetupView: View {
                     message = ""
                 })) {
                     ForEach(library) { setup in Text(setup.name).tag(setup.id) }
-                }.accessibilityIdentifier(ExportSetup.key)
+                }.settingIdentifier(ExportSetup.key)
                 if let current {
                     Text(current.description).fixedSize(horizontal: false, vertical: true)
                         .font(.callout).textSelection(.enabled)
@@ -53,7 +53,7 @@ struct ExportSetupView: View {
                 }
             } else {
                 Text("No saved export setups.").foregroundStyle(.secondary)
-                    .accessibilityIdentifier(ExportSetup.key)
+                    .settingIdentifier(ExportSetup.key)
             }
 
             if options != nil {

@@ -305,7 +305,7 @@ extension AlbumSequenceTests {
         panel.title = "Export Audio"
         defer { panel.close() }
         panel.setContentSize(.init(width: 680, height: 760))
-        try captureQualityWindow(panel, name: "aac-chapters", appearance: .aqua)
+        panel.contentView?.layoutSubtreeIfNeeded()
         let target = ShortcutTarget(kind: "control", context: "Export Audio", name: "sequence.chapters", action: "Activate")
         #expect(SequenceEditor.targets.contains(target))
         let button = try #require(InterfaceShortcuts().controls(in: panel).first { $0.target == target })
@@ -313,5 +313,15 @@ extension AlbumSequenceTests {
         options.settings[.aac]?.includeCues = false
         panel.contentView?.layoutSubtreeIfNeeded()
         #expect(!InterfaceShortcuts().controls(in: panel).contains { $0.target == target && $0.enabled })
+        options.settings[.aac]?.includeCues = true
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let disclose = try #require(InterfaceShortcuts().controls(in: panel).first { $0.target.controlName == "export.advanced" })
+        #expect(disclose.perform())
+        panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(InterfaceShortcuts().visibleControls(in: panel).contains { $0.target == target && $0.enabled })
+        try captureQualityWindow(panel, name: "aac-chapters", appearance: .aqua)
+        options.settings[.aac]?.includeCues = false
+        panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(!InterfaceShortcuts().visibleControls(in: panel).contains { $0.target == target && $0.enabled })
     }
 }

@@ -6,11 +6,12 @@ struct ExportRangeFields: View {
     ].map { ShortcutTarget(kind: "control", context: "Export Audio", name: $0.0, action: "Activate", label: $0.1) })
 
     @Bindable var options: MultipleExportOptions
+    var compact = false
 
     var body: some View {
-        Picker("Time range", selection: $options.interval.time) {
-            ForEach(ExportTimeRange.allCases, id: \.self) { choice in
-                Text(choice.rawValue).tag(choice)
+        Picker("Range", selection: $options.interval.time) {
+            ForEach(compact ? [.entire, .brackets] : ExportTimeRange.allCases, id: \.self) { choice in
+                Text(choice.title(for: options.scope)).tag(choice)
                     .disabled(choice == .brackets && options.source.brackets.isEmpty ||
                               choice == .cues && options.cueBoundaries.count < 2 ||
                               choice == .namedRanges && options.source.namedRanges.isEmpty)

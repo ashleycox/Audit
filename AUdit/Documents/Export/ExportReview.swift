@@ -189,8 +189,9 @@ struct ExportReview: Sendable {
         let frames = first?.range.map { ", frames \($0.lowerBound.formatted()) to \($0.upperBound.formatted())" } ?? ""
         switch plan.interval.time {
         case .entire:
-            range = plan.scope == .stems && plan.interval.padStems ? "Whole duration, common end at frame \(plan.source.duration.formatted())" : "Whole duration"
-        case .brackets: range = "Between brackets" + frames
+            let end = plan.scope == .stems && plan.interval.padStems ? ", common end at frame \(plan.source.duration.formatted())" : ""
+            range = plan.interval.time.title(for: plan.scope) + end
+        case .brackets: range = "Selection" + frames
         case .cues: range = plan.interval.eachInterval ? "Each consecutive marker interval" : "Between markers, from " + (first?.cueName ?? "") + frames
         case .namedRanges:
             let count = Set(plan.items.map(\.cueNumber)).count
@@ -203,9 +204,8 @@ struct ExportReview: Sendable {
         } else {
             count = canWrite ? "\(readyCount) of \(rows.count) output files to write" : "\(rows.count) output files reviewed"
         }
-        let label = plan.scope == .sound && plan.interval.time != .entire ? "Waveform" : plan.scope.rawValue
-        var parts = [label, range, count,
-                     formats.map(\.exportName).joined(separator: ", "), folder.path(percentEncoded: false)]
+        var parts = plan.scope == .sound || plan.scope == .marked ? [] : [plan.scope.title]
+        parts += [range, count, formats.map(\.exportName).joined(separator: ", "), folder.path(percentEncoded: false)]
         for state in [Status.numbered, .replacing, .skipped, .blocked] {
             let count = rows.filter { $0.status == state }.count
             if count > 0 { parts.append("\(count) \(state.rawValue.lowercased())") }

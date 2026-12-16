@@ -10,7 +10,48 @@ import UniformTypeIdentifiers
     var highlighted: AudioEncoding? = .wave
     var settings: [AudioEncoding: EncoderSettings] { didSet { refreshReview() } }
     var folder: URL? { didSet { savedFolderUnavailable = false; refreshReview() } }
-    var pattern: String { didSet { refreshReview() } }
+    private static let defaultTemplate = "{format}/{track_name}"
+    private var nameTemplate: String
+    private var useSingleFileDefault: Bool
+    private var enteredName: String?
+    var pattern: String {
+        get {
+            // Respect an explicit path pattern. The factory format folder
+            // makes sense only once the user has chosen multiple outputs.
+            let single = useSingleFileDefault && hasSingleOutput && nameTemplate == Self.defaultTemplate
+            guard let enteredName else { return single ? "{track_name}" : nameTemplate }
+            // An explicit folder template in Settings remains in effect when
+            // editing just the filename in the compact form.
+            let prefix = single ? "" : nameTemplate.lastIndex(of: "/").map { String(nameTemplate[...$0]) } ?? ""
+            return prefix + ExportPlan.literal(enteredName)
+        }
+        set {
+            enteredName = nil
+            useSingleFileDefault = false
+            nameTemplate = newValue
+            refreshReview()
+        }
+    }
+
+    var fileName: String {
+        get { enteredName ?? (try? plan.get().files.first?.baseName) ?? ExportPlan.clean(name) }
+        set {
+            let suffix = selected.first.map { "." + $0.fileExtension } ?? ""
+            enteredName = !suffix.isEmpty && newValue.lowercased().hasSuffix(suffix)
+                ? String(newValue.dropLast(suffix.count)) : newValue
+            refreshReview()
+        }
+    }
+
+    var hasSingleOutput: Bool {
+        !retrying && selected.count == 1 && scope != .stems && (interval.time == .entire || interval.time == .brackets)
+    }
+
+    func selectFormat(_ format: AudioEncoding) {
+        guard !job.running, !retrying else { return }
+        highlighted = format
+        selected = [format]
+    }
     var interval = ExportInterval() { didSet { updateInputSelection(previous: scope == .marked || oldValue.time == .brackets) } }
     var metadata = ExportMetadataPolicy() { didSet { refreshReview() } }
     var answers: [ExportMetadataPolicy.Field: Bool] = [:] { didSet { refreshReview() } }
@@ -85,7 +126,7 @@ import UniformTypeIdentifiers
     let defaults: UserDefaults
 
     init(source: ExportSource, name: String, initial: ExportScope, folder: URL?, defaults: UserDefaults = .standard,
-         initialInterval: ExportInterval? = nil,
+         initialInterval: ExportInterval? = nil, singleFile: Bool = false,
          previewPlayback: ExportPreviewPlayback = ExportPreviewPlayback(),
          sourceNavigation: DeliverySourceNavigation? = nil,
          announce: (@MainActor (String) -> Void)? = nil) {
@@ -97,8 +138,9 @@ import UniformTypeIdentifiers
         announcement = announce
         scope = initial == .marked ? .sound : initial
         cueBoundaries = source.cueBoundaries
-        pattern = defaults.string(forKey: "exportPathPattern") ?? "{format}/{track_name}"
-        if initialInterval?.time == .namedRanges { pattern = "{format}/{range_name}" }
+        useSingleFileDefault = singleFile
+        nameTemplate = defaults.string(forKey: "exportPathPattern") ?? Self.defaultTemplate
+        if initialInterval?.time == .namedRanges { nameTemplate = "{format}/{range_name}" }
         let bookmark = defaults.data(forKey: "exportOutputFolder")
         self.folder = bookmark == nil ? folder : nil
         settings = Dictionary(uniqueKeysWithValues: AudioEncoding.allCases.map { ($0, .defaults(for: $0, in: defaults)) })
@@ -140,6 +182,14 @@ import UniformTypeIdentifiers
 
     private func makePlan() -> Result<ExportPlan, Error> {
         Result {
+            if let enteredName {
+                guard !enteredName.contains("/") else {
+                    throw ToolFailure.problem("Remove the slash from the file name. Use Name template in Advanced Options to create folders.")
+                }
+                guard !enteredName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ToolFailure.problem("Enter a file name.")
+                }
+            }
             let candidate = try ExportPlan(source: source, scope: scope, documentName: name, pattern: pattern,
                            settings: AudioEncoding.allCases.filter(selected.contains).compactMap { settings[$0] }, interval: interval,
                            metadata: metadata, answers: answers)
@@ -263,6 +313,32 @@ import UniformTypeIdentifiers
         deliverySpecifications[format] = specification
     }
 
+    /// Keep destination selection attached to the export that requested it.
+    /// A detached save panel could otherwise outlive its originating session.
+    private func present(_ chooser: NSSavePanel, completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
+        guard let panel else { chooser.begin(completionHandler: completion); return }
+        guard panel.attachedSheet == nil else { return }
+        let previous = panel.firstResponder
+        chooser.beginSheetModal(for: panel) { [weak panel, weak previous] response in
+            completion(response)
+            guard let panel, let previous, (previous as? NSView)?.window === panel else { return }
+            panel.makeFirstResponder(previous)
+        }
+    }
+
+    func chooseFolder() {
+        guard !job.running else { return }
+        let chooser = NSOpenPanel()
+        chooser.canChooseFiles = false
+        chooser.canChooseDirectories = true
+        chooser.canCreateDirectories = true
+        chooser.directoryURL = folder
+        chooser.prompt = "Choose"
+        present(chooser) { [weak self] result in
+            if result == .OK, let url = chooser.url { self?.folder = url }
+        }
+    }
+
     func chooseSingleFile() {
         guard !job.running, !retrying, singleFileEncoderIssue == nil, case .success(let plan) = plan, plan.files.count == 1, let file = plan.files.first else { return }
         previewPlayback.stop()
@@ -273,7 +349,7 @@ import UniformTypeIdentifiers
         panel.allowedContentTypes = [UTType(filenameExtension: file.settings.encoding.fileExtension) ?? .data]
         panel.isExtensionHidden = false
         let specifications = verifyExportedFiles ? deliverySpecifications : nil
-        panel.begin { [self] response in
+        present(panel) { [self] response in
             guard response == .OK, let url = panel.url, !self.job.running else { return }
             let id = UUID()
             self.lastExport = id

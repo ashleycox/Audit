@@ -5,6 +5,14 @@ enum ExportTimeRange: String, Codable, CaseIterable, Hashable, Sendable {
     case brackets = "Between brackets"
     case cues = "Between markers"
     case namedRanges = "Named ranges"
+
+    func title(for scope: ExportScope) -> String {
+        switch self {
+        case .entire: scope == .sound || scope == .marked ? "Entire sound" : "Entire project"
+        case .brackets: "Selection"
+        case .cues, .namedRanges: rawValue
+        }
+    }
 }
 
 struct ExportInterval: Hashable, Sendable {
@@ -125,7 +133,7 @@ enum ExportSource: Sendable {
         case .entire: return [(nil, "", 1)]
         case .brackets:
             guard !brackets.isEmpty, brackets.lowerBound >= 0, brackets.upperBound <= duration else {
-                throw ToolFailure.problem("Set the start and finish brackets around some audio.")
+                throw ToolFailure.problem("Select some audio to export.")
             }
             return [(brackets, "", 1)]
         case .cues:

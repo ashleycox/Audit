@@ -6,6 +6,18 @@ enum ExportScope: String, Codable, CaseIterable, Sendable {
     case project = "Entire project"
     case stems = "Selected tracks individually"
     case selectedMix = "Selected tracks as a mix"
+
+    /// Raw values are also stored in exported setups. Keep them readable by
+    /// earlier releases when changing the wording in the sheet.
+    var title: String {
+        switch self {
+        case .sound: "Entire sound"
+        case .marked: "Selection"
+        case .project: "Project mix"
+        case .stems: "Separate selected tracks"
+        case .selectedMix: "Mix selected tracks"
+        }
+    }
 }
 
 extension AudioEncoding {
@@ -141,6 +153,12 @@ struct ExportPlan: Sendable {
         for part in parts { _ = try expand(part, values: values) }
     }
 
+    /// The File name field is literal, even when a sound happens to be
+    /// named “{format}”. Double braces make that name portable in a setup.
+    static func literal(_ text: String) -> String {
+        text.replacingOccurrences(of: "{", with: "{{").replacingOccurrences(of: "}", with: "}}")
+    }
+
     private static func expand(_ part: String, values: [String: String]) throws -> String {
         var rest = part[...]
         var text = ""
@@ -148,6 +166,12 @@ struct ExportPlan: Sendable {
         // literal.
         while let brace = rest.firstIndex(where: { $0 == "{" || $0 == "}" }) {
             text += rest[..<brace]
+            let next = rest.index(after: brace)
+            if next < rest.endIndex, rest[brace] == rest[next] {
+                text.append(rest[brace])
+                rest = rest[rest.index(after: next)...]
+                continue
+            }
             guard rest[brace] == "{", let close = rest[brace...].firstIndex(of: "}") else {
                 throw ToolFailure.problem("Check the braces in the name template.")
             }
