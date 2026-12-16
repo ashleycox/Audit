@@ -130,7 +130,8 @@ final class TimelineSession {
     @ObservationIgnored var playbackOrigin: Int?
     @ObservationIgnored var playsSequence = false
     @ObservationIgnored var pendingContinuation: Task<Void, Never>?
-    @ObservationIgnored var playbackPurpose = TimelinePlaybackPurpose.play
+    // Audition controls observe this transition, including the preparation phase.
+    var playbackPurpose = TimelinePlaybackPurpose.play
     @ObservationIgnored var activeMeterRead: (@Sendable (Int) -> TimelinePlaybackSource.Levels)?
     @ObservationIgnored var playing = false
     @ObservationIgnored var speed = 1.0
@@ -148,6 +149,7 @@ final class TimelineSession {
     @ObservationIgnored let finishCapture: @Sendable (isolated RecordingSession) async throws -> CaptureResult
     @ObservationIgnored var anchor = 0
     @ObservationIgnored var recordOrigin = 0
+    @ObservationIgnored var recordingToLanes = false
     @ObservationIgnored var alignmentMeasured = false
     @ObservationIgnored var revisionDidChange: (() -> Void)?
     var revision = UUID() { didSet { revisionDidChange?() } }
@@ -495,6 +497,9 @@ final class TimelineSession {
         var next = project
         next.tracks.removeAll { ids.contains($0.id) }
         for index in next.tracks.indices {
+            // If the comp goes away, keep its recordings as ordinary muted
+            // tracks. Undo restores the complete set of relationships.
+            if let comp = next.tracks[index].takeLane?.destination, ids.contains(comp) { next.tracks[index].takeLane = nil }
             if let id = next.tracks[index].automation?.output, ids.contains(id) { next.tracks[index].automation?.output = nil }
             for id in ids { next.tracks[index].automation?.sends.removeValue(forKey: id) }
         }

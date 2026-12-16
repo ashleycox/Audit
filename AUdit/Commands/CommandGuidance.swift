@@ -154,7 +154,12 @@ import AppKit
         let overlap = "Mark a passage that overlaps a clip on the selected track."
         let channels = session.passageChannel == .both
         switch command {
-        case .record:
+        case .manageTakes:
+            return session.selectedTracks.count == 1 ? "Record a new take or select a track with takes." : "Select one comp track or take lane."
+        case .record, .recordTake:
+            if command == .recordTake && session.project.tracks.contains(where: { $0.armed && $0.takeLane != nil }) {
+                return "Disarm the take lanes and arm their recording tracks instead."
+            }
             let armed = session.project.tracks.filter(\.armed)
             if let item = armed.first(where: \.locked) { return unlock(item) }
             if let item = armed.first(where: { $0.input == nil }) { return "Choose a recording input for " + item.name + "." }

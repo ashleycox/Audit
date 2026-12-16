@@ -24,7 +24,7 @@ extension TimelineSession {
         catch { errorMessage = error.localizedDescription }
     }
 
-    func startRecording(checking: Bool = false) {
+    func startRecording(checking: Bool = false, intoLanes: Bool = false) {
         if checkingInputs {
             endInputCheck(andRecord: !checking)
             return
@@ -45,6 +45,7 @@ extension TimelineSession {
         halt()
         anchor = position
         recordOrigin = anchor
+        recordingToLanes = intoLanes && !checking
         alignmentMeasured = false
         busy = true
         captureStarting = true
@@ -226,6 +227,7 @@ extension TimelineSession {
         var warningBounds: [UUID: Range<Int>] = [:]
         var next = project
         next.masterInserts = result.masterInserts
+        let pass = UUID(), originalPass = UUID()
         var end = 0
         for take in result.takes {
             let (adjusted, overflow) = origin.subtractingReportingOverflow(take.advanceFrames)
@@ -243,15 +245,22 @@ extension TimelineSession {
             let id = UUID()
             next.assets[id] = take.audio
             let region = TimelineRegion(asset: id, name: "\(next.tracks[index].name) take", start: start, source: source)
-            next.tracks[index].regions.append(region)
-            warningBounds[take.track] = region.start..<region.end
             next.tracks[index].inserts = take.inserts
+            if recordingToLanes {
+                try next.addTake(region, on: take.track, pass: pass, originalPass: originalPass)
+            } else {
+                next.tracks[index].regions.append(region)
+            }
+            warningBounds[take.track] = region.start..<region.end
             end = max(end, region.end)
         }
         guard let start = firstStart, end > start else { throw TimelineFailure.invalid("The take ended before the start of the timeline.") }
-        guard commitCapture(next, action: "Record Tracks", selecting: start..<end) else {
+        guard commitCapture(next, action: recordingToLanes ? "Record New Take" : "Record Tracks", selecting: start..<end) else {
             throw TimelineFailure.invalid("The take could not be added to the project.")
         }
+        // Repeat from the requested punch position, not a latency-adjusted
+        // region boundary. Otherwise each successive pass drifts.
+        if recordingToLanes { position = min(duration, max(0, anchor)) }
         recentRecordingWarnings = result.history.flatMap { history in
             RecordingWarningReview(history: history) { entry in
                 // Locate a warning with the timing correction for the input it describes. The

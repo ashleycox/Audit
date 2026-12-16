@@ -336,6 +336,8 @@ extension TimelineSession {
         if performTrackCommand(command) || performPassageCommand(command) { return true }
         switch command {
         case .splitAtPlayhead: return split(at: frame, on: selectedTracks)
+        case .manageTakes: openTakes()
+        case .recordTake: startRecording(intoLanes: true)
         case .play: play(1, from: frame, returningTo: frame)
         case .playPause: if playing || status == "Preparing playback" { halt(at: frame); status = "Paused" } else { play(1, from: frame) }
         case .pause: halt(at: frame); status = "Paused"

@@ -61,6 +61,11 @@ extension TimelineSession {
         case .moveClipToTrack: return selectedClipForTrackMove() != nil
         case .importAudioIntoTrack: return audioImportTrack() != nil
         case .crossfadeAtCut: return crossfadeTarget(at: currentPosition()) != nil
+        case .manageTakes:
+            guard let compTrack else { return false }
+            return !project.takes(for: compTrack.id).isEmpty
+        case .recordTake:
+            return canPerform(.record) && !project.tracks.contains { $0.armed && $0.takeLane != nil }
         case .record:
             let armed = project.tracks.filter(\.armed)
             return !armed.isEmpty && armed.allSatisfy { !$0.locked && $0.input != nil }

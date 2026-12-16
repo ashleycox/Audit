@@ -83,6 +83,8 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         for action in EditingSheetShortcuts.actions {
             if let key = action.key { keys[action.target] = [ShortcutChord(key)] }
         }
+        keys[ShortcutTarget(.recordTake)] = [ShortcutChord("f9", .shift)]
+        keys[ShortcutTarget(.manageTakes)] = [ShortcutChord("t", [.command, .shift])]
         keys[ShortcutTarget(.audioClipboards)] = [ShortcutChord("v", [.command, .shift])]
         let review = [
             "previous": "p", "next": "n", "accept": "a", "skip": "b", "include": "i",

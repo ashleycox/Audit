@@ -154,6 +154,7 @@ struct TimelineTrack: Codable, Identifiable, Sendable {
         set { storedDepth = newValue }
     }
     var automation: TrackAutomation?
+    var takeLane: TakeLane?
     var combinedSources: [CombinedSource]?
     var combinedFolders: [TrackFolder]?
 

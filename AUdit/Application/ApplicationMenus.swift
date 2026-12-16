@@ -192,7 +192,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add([.applySelectionPlugins, .readPluginDisplay, .copyNoiseProfile, .trackEffects, .editMasterChain], to: effect)
         let control = menu("Controls", previousTitle: "Control")
         add([.playPause, .play, .pause, .stop, .stopAndReturn, .rewind, .fastForward, .playSlowBackward, .playSlowForward,
-             .record, .recordSelection, .recordDictation, .dictationInput, .pauseRecording, .stopRecording], to: control)
+             .record, .recordTake, .manageTakes, .recordSelection, .recordDictation, .dictationInput, .pauseRecording, .stopRecording], to: control)
         add([.quickRecord, .openLatestTake, .showQuickRecording, .manageQuickRecordingPresets], to: submenu("Quick Recording", in: control))
         command(.cancelProcessing, in: control)
         control.addItem(.separator())

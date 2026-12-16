@@ -4,7 +4,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case newTrackSubfolder, renameTrackFolder, moveTrackFolder
     case addMonoTrack, addStereoTrack, importReplace, importCreate
     case previousClip, nextClip, readClipAtPlayhead, selectClipRange, clipSettings, alignClipStartToPlayhead, crossfadeAtCut
-    case browseClipsAndCues, audioClipboards
+    case browseClipsAndCues, audioClipboards, recordTake, manageTakes
     case shareSelection, shareProjectMix, shareProjectArchive, revealDocument
     case saveProjectAs, exportTracks, previousTrack, nextTrack
     case extendTrackUp, extendTrackDown, toggleFocusedTrack, selectAllTracks
@@ -112,6 +112,8 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .selectClipRange: "Select Clip Range"
         case .clipSettings: "Clip Settings…"
         case .alignClipStartToPlayhead: "Align Clip Start to Playhead"
+        case .recordTake: "Record New Take"
+        case .manageTakes: "Takes and Comping…"
         case .audioClipboards: "Audio Clipboards…"
         case .browseClipsAndCues: "Clips & Markers…"
         case .crossfadeAtCut: "Crossfade at Cut…"
