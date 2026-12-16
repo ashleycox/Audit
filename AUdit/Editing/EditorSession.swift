@@ -342,6 +342,13 @@ final class EditorSession {
         // Record the event-time frame before dispatching so brackets and playback changes use one
         // position even while the ticker advances.
         if moving { position = frame }
+        if command == .sampleEditor {
+            halt(at: frame)
+            AudioEditSheet.show("Sample Editor", size: .init(width: 800, height: 470), defaults: defaults) {
+                SampleEditor(editor: self, dismiss: $0)
+            }
+            return
+        }
         if let effect = command.effectDefinition { EffectWindows.show(effect, editor: self); return }
         if command == .generateTextToSpeech {
             if moving { halt(at: position) }

@@ -98,6 +98,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let alternateCut = command(.cutAllTracks, in: edit)
         alternateCut.isAlternate = true; alternateCut.keyEquivalentModifierMask = [.option, .command]
         add([.copy, .paste, .audioClipboards], to: edit)
+        command(.sampleEditor, in: edit)
         command(.deleteSelection, in: edit)
         let alternateDelete = command(.deleteAllTracks, in: edit)
         alternateDelete.isAlternate = true; alternateDelete.keyEquivalentModifierMask = [.option]
