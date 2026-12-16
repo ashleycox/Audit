@@ -19,7 +19,7 @@ struct LoudnessReadout: View {
                     let source = editor.clip.sliced(editor.selection), channels = editor.selectedChannels
                     measurement = Task {
                         do {
-                            let result = try await Self.inspect(source, channels: channels, loudness: loudness)
+                            let result = try await Self.inspect(source, channels: channels, loudness: loudness, gatedRMS: settings["rmsGate"] == 1)
                             try Task.checkCancellation()
                             reading = result.summary
                             input = result.input
@@ -53,11 +53,20 @@ struct LoudnessReadout: View {
                     }.frame(maxHeight: 90)
                 }.accessibilityIdentifier("effectLevel.channels")
             }
-        }.onDisappear { measurement?.cancel() }
+        }
+        .onChange(of: settings["rmsGate"]) {
+            // A prediction made with a different gate no longer describes Apply.
+            measurement?.cancel()
+            measuring = false
+            reading = ""
+            input = nil
+            channelLevels = []
+        }
+        .onDisappear { measurement?.cancel() }
     }
 
-    @concurrent private static func inspect(_ source: AudioClip, channels: [Int], loudness: Bool) async throws -> (summary: String, input: (level: Double, peak: Double)?, channels: [(channel: Int, level: String, peak: Double)]) {
-        let readings = try LevelAnalysis.readings(source, channels: channels, loudness: loudness, includeRange: loudness)
+    @concurrent private static func inspect(_ source: AudioClip, channels: [Int], loudness: Bool, gatedRMS: Bool) async throws -> (summary: String, input: (level: Double, peak: Double)?, channels: [(channel: Int, level: String, peak: Double)]) {
+        let readings = try LevelAnalysis.readings(source, channels: channels, loudness: loudness, includeRange: loudness, gatedRMS: gatedRMS)
         let result = readings.combined
         guard let level = result.level else { return ("No qualifying signal", nil, []) }
         let units = loudness ? " LUFS" : " dBFS"

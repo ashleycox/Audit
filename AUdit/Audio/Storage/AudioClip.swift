@@ -73,6 +73,8 @@ struct AudioClip: Sendable {
         var channelLayout: Data?
         var containerTags: [String: Data] = [:]
         var fileInformation: EmbeddedSoundInfo?
+        var xmlReference: UInt64?
+        var clockOverflow: Bool?
         var discID = UUID()
     }
 
@@ -147,6 +149,9 @@ struct AudioClip: Sendable {
             result.pieces.append(Piece(data: piece.data, offset: start, end: result.frameCount + count))
         }
         let bounded = range.clamped(to: 0..<frameCount)
+        if bounded != 0..<frameCount {
+            result.sourceFormat?.advanceClock(by: bounded.lowerBound, from: sampleRate, to: sampleRate)
+        }
         result.cuePoints = cuePoints.compactMap { cue in
             guard bounded.contains(cue.frame) || (cue.frame == frameCount && bounded.upperBound == frameCount) else { return nil }
             return cue.moved(to: cue.frame - bounded.lowerBound)
@@ -177,8 +182,12 @@ struct AudioClip: Sendable {
         }
         result.orderedCues = orderedCues
         result.namedRanges = namedRanges
-        result.sourceFormat?.channelLayout = StereoDownmix.labels(self).map { layout in
-            StereoDownmix.layout(indices.map { layout[$0] })
+        result.sourceFormat?.invalidateProgrammeLevels()
+        if let layout = StereoDownmix.labels(self) {
+            result.sourceFormat?.channelLayout = StereoDownmix.layout(indices.map { layout[$0] })
+        } else if sourceFormat?.channelLayout != nil {
+            // A subset of discrete microphones is still discrete.
+            result.sourceFormat?.channelLayout = OggCodec.Mapping.discreteLayout(channels: indices.count)
         }
         return result
     }
@@ -193,6 +202,10 @@ struct AudioClip: Sendable {
             throw AudioEditError.invalidFormat
         }
         var result = sliced(0..<range.lowerBound)
+        // Only a deletion starting at zero exposes a later source sample at
+        // the origin. Replacing a prefix with rendered audio preserves time.
+        let removedPrefix = range.lowerBound == 0 && other.frameCount == 0 ? range.count : 0
+        result.sourceFormat?.advanceClock(by: removedPrefix, from: sampleRate, to: sampleRate)
         func append(_ source: Self, range: Range<Int>) {
             source.visit(range) { piece, offset, count in
                 result.pieces.append(Piece(data: piece.data, offset: offset, end: result.frameCount + count))
@@ -357,6 +370,8 @@ extension AudioClip {
         if last == frameCount, let eof = cuePoints.first(where: { $0.frame == frameCount }) {
             retainedCues.append(eof.moved(to: result.frameCount))
         }
+        let first = ranges.first(where: { !$0.isEmpty })?.lowerBound ?? 0
+        result.sourceFormat?.advanceClock(by: first, from: sampleRate, to: sampleRate)
         result.cuePoints = retainedCues
         func retainedFrames(before frame: Int) -> Int {
             ranges.reduce(0) { $0 + max(0, min(frame, $1.upperBound) - $1.lowerBound) }
@@ -372,6 +387,7 @@ extension AudioClip {
     func reinterpretingSampleRate(_ rate: Double) throws -> Self {
         try Self.validate(frames: frameCount, rate: rate, channels: channelCount)
         var result = Self(sampleRate: rate, channelCount: channelCount, pieces: pieces, sourceFormat: sourceFormat)
+        result.sourceFormat?.advanceClock(from: sampleRate, to: rate)
         result.cuePoints = cuePoints
         result.namedRanges = namedRanges
         return result

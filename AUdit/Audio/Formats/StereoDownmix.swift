@@ -125,6 +125,10 @@ struct StereoDownmix {
 
     /// FLAC and mapped Xiph streams have specified channel orders with no separate layout header.
     static func standardFileLayout(channels: Int) -> Data? {
+        standardLabels(channels: channels).map(layout)
+    }
+
+    static func standardLabels(channels: Int) -> [AudioChannelLabel]? {
         let labels: [AudioChannelLabel]
         let front = [kAudioChannelLabel_Left, kAudioChannelLabel_Right]
         let frontThree = front + [kAudioChannelLabel_Center]
@@ -140,6 +144,50 @@ struct StereoDownmix {
         case 8: labels = mainAndLFE + surround + side
         default: return nil
         }
-        return layout(labels)
+        return labels
+    }
+
+    /// Establish one internal order before the Xiph interleaver or FLAC writer runs.
+    /// Matching a set by count alone silently sends bass to a surround or centre speaker.
+    static func orderedForExport(_ source: AudioClip, encoding: AudioEncoding) throws -> AudioClip {
+        // Preserve a source FLAC's explicit WAVE mask, including unusual
+        // arrangements. WAVE mask bits travel in ascending speaker order.
+        if encoding == .flac, source.sourceFormat?.containerTags["FLAC channel mask"] != nil {
+            if let roles = labels(source), roles.allSatisfy({ (1...18).contains($0) }), Set(roles).count == roles.count {
+                return try source.selectingChannels(roles.indices.sorted { roles[$0] < roles[$1] })
+            }
+            if source.sourceFormat?.channelLayout == OggCodec.Mapping.discreteLayout(channels: source.channelCount) {
+                return source
+            }
+        }
+        guard source.channelCount > 1, [.flac, .opus, .vorbis, .mp3].contains(encoding) else { return source }
+        guard let roles = labels(source) else {
+            if source.channelCount > 2, source.sourceFormat?.channelLayout != nil, encoding != .opus {
+                throw AudioEditError.unsupportedEncoding("These channels have no speaker assignments. Use discrete Opus, export mono stems or choose a stereo mix.")
+            }
+            return source
+        }
+        let target = source.channelCount == 2 ? [kAudioChannelLabel_Left, kAudioChannelLabel_Right] :
+            standardLabels(channels: source.channelCount)
+        guard let target, Set(roles) == Set(target) else {
+            throw AudioEditError.unsupportedEncoding("The selected speakers do not match this format. Export individual mono files or choose stereo routing.")
+        }
+        return try source.selectingChannels(target.compactMap { roles.firstIndex(of: $0) })
+    }
+
+    /// Weight the programme by speaker role. Selecting or reordering a subset
+    /// must never move the LFE exclusion to a different physical channel.
+    static func programmeWeight(_ role: AudioChannelLabel) -> Double {
+        switch role {
+        case kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LFE2, kAudioChannelLabel_LFE3,
+             kAudioChannelLabel_Unused, kAudioChannelLabel_Haptic: 0
+        case kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround,
+             kAudioChannelLabel_LeftSurroundDirect, kAudioChannelLabel_RightSurroundDirect,
+             kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight,
+             kAudioChannelLabel_LeftSideSurround, kAudioChannelLabel_RightSideSurround,
+             kAudioChannelLabel_LeftBackSurround, kAudioChannelLabel_RightBackSurround,
+             kAudioChannelLabel_CenterSurround, kAudioChannelLabel_CenterSurroundDirect: 1.41
+        default: 1
+        }
     }
 }

@@ -54,6 +54,14 @@ struct EncoderOption: Identifiable {
             })
         }
         fields.append(.init("encoder.includeTags", "Include text tags", \.includeTags, aliases: "metadata", display: flag))
+        if encoding == .wave {
+            fields.append(.init("encoder.broadcastClock", "Broadcast WAV clock", \.broadcastMode, aliases: "bext iXML BWF") {
+                ($0 ?? .source).rawValue
+            })
+            fields.append(.init("encoder.broadcastStart", "Start frame at output rate", \.broadcastStart, aliases: "time reference") {
+                String($0 ?? 0)
+            })
+        }
         fields.append(.init("encoder.includeArtwork", "Include cover artwork", \.includeArtwork, aliases: "image album art", display: flag))
         if [.wave, .aiff, .flac].contains(encoding) {
             fields.append(.init("encoder.includeCues", "Include markers", \.includeCues, aliases: "markers", display: flag))
@@ -65,6 +73,10 @@ struct EncoderOption: Identifiable {
     // identifier lets search direct focus to that prerequisite.
     func prerequisite(in settings: EncoderSettings) -> (id: String, message: String)? {
         switch id {
+        case "encoder.broadcastClock" where !settings.includeTags, "encoder.broadcastStart" where !settings.includeTags:
+            ("encoder.includeTags", "Turn on Include text tags to set the Broadcast WAV clock.")
+        case "encoder.broadcastStart" where settings.broadcastMode != .custom:
+            ("encoder.broadcastClock", "Choose Set a new origin to enter a start frame.")
         case "encoder.bitrate" where settings.encoding == .mp3 && settings.mp3Mode == .variable:
             ("encoder.mp3.mode", "Choose Constant bitrate or Average bitrate under MP3 mode to set a target bitrate.")
         case "encoder.mp3.quality" where settings.mp3Mode != .variable:

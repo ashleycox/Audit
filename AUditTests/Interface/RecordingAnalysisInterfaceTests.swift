@@ -147,7 +147,7 @@ struct RecordingAnalysisInterfaceTests {
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             NSColor.windowBackgroundColor.setFill()
             rect.fill()
-            bitmap.draw(in: rect)
+            bitmap.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
         }
         return true
     }

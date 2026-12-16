@@ -5,24 +5,29 @@ enum LevelAnalysis {
     typealias Reading = (level: Double?, peak: Double, range: Double?)
 
     /// BS.1770 uses K weighting and 400 ms blocks with 75% overlap, then absolute and relative gating.
-    static func measure(_ clip: AudioClip, loudness: Bool, includeRange: Bool = false) throws -> Reading {
+    static func measure(_ clip: AudioClip, loudness: Bool, includeRange: Bool = false, gatedRMS: Bool = false) throws -> Reading {
         try readings(clip, channels: Array(0..<clip.channelCount), loudness: loudness,
-                     includeRange: includeRange, individual: false).combined
+                     includeRange: includeRange, individual: false, gatedRMS: gatedRMS).combined
     }
 
     static func readings(_ clip: AudioClip, channels: [Int], loudness: Bool, includeRange: Bool,
-                         individual: Bool = true, shortTerm: ((Range<Int>, Double?) -> Void)? = nil) throws -> (combined: Reading, channels: [Reading]) {
+                         individual: Bool = true, gatedRMS: Bool = false, shortTerm: ((Range<Int>, Double?) -> Void)? = nil) throws -> (combined: Reading, channels: [Reading]) {
         guard (4000...768000).contains(clip.sampleRate), !channels.isEmpty,
               Set(channels).count == channels.count, channels.allSatisfy({ (0..<clip.channelCount).contains($0) }) else {
             throw AudioEditError.invalidFormat
         }
         let weights: [Double]
         if loudness {
-            let surround: [[Double]] = [[], [1], [1, 1], [1, 1, 1], [1, 1, 1.41, 1.41],
-                [1, 1, 1, 1.41, 1.41], [1, 1, 1, 0, 1.41, 1.41],
-                [1, 1, 1, 0, 1.41, 1.41, 1.41], [1, 1, 1, 0, 1.41, 1.41, 1.41, 1.41]]
-            guard surround.indices.contains(channels.count) else { throw AudioEditError.unsupportedEncoding("Loudness supports mono through 7.1 channel layouts.") }
-            weights = surround[channels.count]
+            guard channels.count <= 8 else { throw AudioEditError.unsupportedEncoding("Loudness supports mono through 7.1 channel layouts.") }
+            // Keep the conventional order for untagged programme material.
+            // Explicitly discrete microphones contribute equally. Solo readings
+            // measure each source as mono, even when inspecting the LFE feed.
+            let labels = clip.sourceFormat?.channelLayout == nil ?
+                StereoDownmix.standardLabels(channels: clip.channelCount) : StereoDownmix.labels(clip)
+            weights = channels.map { channel in
+                guard channels.count > 1, let labels else { return 1 }
+                return StereoDownmix.programmeWeight(labels[channel])
+            }
         } else { weights = Array(repeating: 1 / Double(channels.count), count: channels.count) }
         let hop = max(1, Int((clip.sampleRate * (loudness ? 0.1 : 0.05)).rounded()))
         let chunk = max(1, min(8192, 65536 / clip.channelCount))
@@ -37,10 +42,10 @@ enum LevelAnalysis {
             for index in channels.indices {
                 let energy = energies[index] / Double(hopFrames)
                 sum += energy * weights[index]
-                if !separate.isEmpty { separate[index].add(energy, loudness: loudness, includeRange: includeRange) }
+                if !separate.isEmpty { separate[index].add(energy, frames: hopFrames, gatedRMS: gatedRMS, loudness: loudness, includeRange: includeRange) }
                 energies[index] = 0
             }
-            combined.add(sum, loudness: loudness, includeRange: includeRange, hop: hop, shortTerm: shortTerm)
+            combined.add(sum, frames: hopFrames, gatedRMS: gatedRMS, loudness: loudness, includeRange: includeRange, hop: hop, shortTerm: shortTerm)
             hopFrames = 0
         }
         var samples = [Double](repeating: 0, count: chunk * clip.channelCount)
@@ -137,10 +142,15 @@ enum LevelAnalysis {
         var rmsSum = 0.0
         var rmsCount = 0
 
-        mutating func add(_ energy: Double, loudness: Bool, includeRange: Bool,
+        mutating func add(_ energy: Double, frames: Int, gatedRMS: Bool, loudness: Bool, includeRange: Bool,
                           hop: Int = 0, shortTerm emit: ((Range<Int>, Double?) -> Void)? = nil) {
             guard loudness else {
-                if energy >= 0.00003981071705534969 { rmsSum += energy; rmsCount += 1 } // -44 dB
+                // A short final window has proportionately less energy. The gate
+                // tests window power, but the average counts individual frames.
+                if !gatedRMS || energy >= 0.00003981071705534969 {
+                    rmsSum += energy * Double(frames)
+                    rmsCount += frames
+                }
                 return
             }
             if includeRange || emit != nil {
@@ -163,7 +173,7 @@ enum LevelAnalysis {
         }
 
         func reading(peak: Double, loudness: Bool) -> Reading {
-            guard loudness else { return (rmsCount > 0 ? 10 * log10(rmsSum / Double(rmsCount)) : nil, peak, nil) }
+            guard loudness else { return (rmsCount > 0 && rmsSum > 0 ? 10 * log10(rmsSum / Double(rmsCount)) : nil, peak, nil) }
             guard !gated.isEmpty else { return (nil, peak, nil) }
             let gate = gated.reduce(0, +) / Double(gated.count) / 10
             var sum = 0.0, count = 0
@@ -182,11 +192,11 @@ enum LevelAnalysis {
         }
     }
 
-    static func apply(_ clip: AudioClip, loudness: Bool, target: Double, ceiling: Double, clipping: Int = 0) throws -> AudioClip {
+    static func apply(_ clip: AudioClip, loudness: Bool, target: Double, ceiling: Double, clipping: Int = 0, gatedRMS: Bool = false) throws -> AudioClip {
         if loudness, Double(clip.frameCount) / clip.sampleRate < 0.4 {
             throw AudioEditError.unsupportedEncoding("Integrated loudness requires at least 400 ms of audio.")
         }
-        let measurement = try measure(clip, loudness: loudness)
+        let measurement = try measure(clip, loudness: loudness, gatedRMS: gatedRMS)
         guard let level = measurement.level, measurement.peak > 0 else { return clip }
         let headroom = ceiling - 20 * log10(measurement.peak)
         let change = target - level

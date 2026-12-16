@@ -68,7 +68,7 @@ import Testing
         #expect(player.clip.samples(channel: 1, in: 0..<5) == Array(repeating: 0.25, count: 5))
     }
 
-    @Test(arguments: ["Noise Reduction", "Compressor", "Compressor/Expander", "Multiband Compressor", "Noise Gate", "Echo", "Reverb", "Parametric EQ", "Frequency Blend"])
+    @Test(arguments: ["Match Volume", "Noise Reduction", "Compressor", "Compressor/Expander", "Multiband Compressor", "Noise Gate", "Echo", "Reverb", "Parametric EQ", "Frequency Blend"])
     func builtInEffectPanelsExposeNewControls(_ title: String) throws {
         let effect = try #require(EffectDefinition(title: title))
         let domain = UUID().uuidString
@@ -96,6 +96,7 @@ import Testing
         window.contentView?.layoutSubtreeIfNeeded()
         let actions = InterfaceShortcuts().controls(in: window).map(\.target)
         let expected: String = switch title {
+        case "Match Volume": "RMS measurement"
         case "Noise Reduction": "Spectral recovery (ms)"
         case "Compressor": "Detector"
         case "Compressor/Expander": "Mode"
@@ -107,6 +108,11 @@ import Testing
         default: "FFT window (samples)"
         }
         #expect(actions.contains { $0.title.contains(expected + " —") }, "\(actions.map(\.title))")
+        if title == "Match Volume" {
+            try captureQualityWindow(window, name: "match-volume", appearance: .aqua)
+            window.setContentSize(.init(width: 700, height: 580))
+            try captureQualityWindow(window, name: "match-volume-dark", appearance: .darkAqua)
+        }
         let base = title.replacing("/", with: "-")
         try capture(window, name: "\(base)-compact-light", size: .init(width: 520, height: 540), appearance: .aqua)
         try capture(window, name: "\(base)-wide-dark", size: .init(width: 700, height: 580), appearance: .darkAqua)

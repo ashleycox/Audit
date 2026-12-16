@@ -31,6 +31,12 @@ struct EncoderSettings: Equatable, Codable, Sendable {
         case average = "Average bitrate"
     }
 
+    enum BroadcastMode: String, Codable, CaseIterable, Sendable {
+        case source = "Follow the source"
+        case custom = "Set a new origin"
+        case omit = "Remove bext and iXML"
+    }
+
     var encoding: AudioEncoding
     var sampleRate = 0
     var channels = 0
@@ -38,6 +44,9 @@ struct EncoderSettings: Equatable, Codable, Sendable {
     var sampleType = SampleType.source
     var dither = false
     var includeTags = true
+    // Optional for compatibility with saved encoder profiles.
+    var broadcastMode: BroadcastMode?
+    var broadcastStart: UInt64?
     var includeArtwork = true
     var includeCues = true
     var mp3Mode = MP3Mode.variable
@@ -101,10 +110,16 @@ struct EncoderSettings: Equatable, Codable, Sendable {
             let input: TrackFormat = channels == 1 || clip.channelCount == 1 ? .mono : .stereo
             routed = try clip.convertedTrackAudio(from: input, to: channels == 1 ? .mono : .stereo, routing: channels == 2 ? stereoRouting : nil)
         }
+        routed = try StereoDownmix.orderedForExport(routed, encoding: encoding)
         var result = try routed.converted(toSampleRate: sampleRate == 0 ? clip.sampleRate : Double(sampleRate),
                                           channels: routed.channelCount)
         if !includeCues { result.cuePoints = [] }
+        if encoding == .wave, includeTags, broadcastMode == .custom, result.sourceFormat == nil {
+            result.sourceFormat = .init(fileExtension: "wav", formatID: kAudioFormatLinearPCM,
+                                        bits: 24, floatingPoint: false, metadata: [:])
+        }
         guard var source = result.sourceFormat else { return result }
+        if encoding == .wave, includeTags { try source.prepareClock(self, rate: result.sampleRate) }
         // FLAC disc layouts and AUdit markers share the tag dictionary. Keep their inclusion tied
         // to the cue setting even when ordinary tags are disabled.
         let cueKeys = [FLACDiscLayout.nativeKey, FLACDiscLayout.textKey, FLACDiscLayout.markerKey, EncodedFileMetadata.flacCueSheetPresent]

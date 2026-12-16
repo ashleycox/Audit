@@ -44,6 +44,9 @@ enum AudioFiles {
         let frames: Int
         let cues: [AudioClip.Cue]
         let identity: WrittenFileIdentity
+        let speakers: [UInt32]?
+        let broadcastReference: UInt64?
+        let xmlReference: UInt64?
     }
 
     static func read(_ url: URL) throws -> AudioClip {
@@ -60,6 +63,18 @@ enum AudioFiles {
             clip.sourceFormat = .init(fileExtension: "flac", formatID: kAudioFormatFLAC, bits: format.bits,
                                       floatingPoint: false, metadata: metadata(of: url), channelLayout: StereoDownmix.standardFileLayout(channels: clip.channelCount),
                                       containerTags: try EncodedFileMetadata.read(url, encoding: .flac))
+            if let bytes = clip.sourceFormat?.containerTags["FLAC channel mask"] {
+                let value = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard let mask = UInt32(value.hasPrefix("0x") ? String(value.dropFirst(2)) : value, radix: 16),
+                      mask == 0 || (mask.nonzeroBitCount == clip.channelCount && mask < 1 << 18) else {
+                    throw AudioEditError.unsupportedEncoding("The FLAC speaker mask does not describe its channels.")
+                }
+                // The eighteen defined WAVE bits correspond to the first
+                // eighteen Core Audio channel labels in ascending bit order.
+                let count = clip.channelCount
+                clip.sourceFormat?.channelLayout = mask == 0 ? OggCodec.Mapping.discreteLayout(channels: count) :
+                    StereoDownmix.layout((0..<18).compactMap { mask & (1 << $0) == 0 ? nil : UInt32($0 + 1) })
+            }
             FLACDiscLayout.loadCues(into: &clip)
             return clip
         }
@@ -82,6 +97,7 @@ enum AudioFiles {
                                   bits: sourceBits(desc, url: url), floatingPoint: desc.mFormatFlags & kAudioFormatFlagIsFloat != 0,
                                   metadata: info, channelLayout: opened.fileFormat.settings[AVChannelLayoutKey] as? Data,
                                   containerTags: container.tags)
+        clip.sourceFormat?.readXMLClock(rate: desc.mSampleRate)
         if let encoding = try? inferredEncoding(url, clip: clip) {
             let tags = try EncodedFileMetadata.read(url, encoding: encoding)
             clip.sourceFormat?.containerTags.merge(tags) { _, new in new }
@@ -214,8 +230,23 @@ enum AudioFiles {
         let originalEncoding = try? inferredEncoding(URL(fileURLWithPath: "source." + (clip.sourceFormat?.fileExtension ?? "")), clip: clip)
         let sameContainer = originalEncoding == encoding || ([AudioEncoding.aac, .alac].contains(encoding) && [.aac, .alac].contains(originalEncoding))
         var tags = sameContainer ? clip.sourceFormat?.containerTags ?? [:] : [:]
+        if encoding == .wave, options.includeTags, options.broadcastMode == .custom {
+            // Newly created clocks also apply to mixes and format conversions.
+            tags["bext"] = clip.sourceFormat?.containerTags["bext"]
+        }
         if encoding == .flac {
             if sameContainer { tags = FLACDiscLayout.metadata(for: clip).tags }
+            // Speaker roles are technical information, independent of Include
+            // text tags. Never copy a stale mask after a change in channel count.
+            tags["FLAC channel mask"] = nil
+            if input.sourceFormat?.containerTags["FLAC channel mask"] != nil {
+                if let roles = StereoDownmix.labels(clip), roles.allSatisfy({ (1...18).contains($0) }) {
+                    let mask = roles.reduce(UInt32(0)) { $0 | (1 << ($1 - 1)) }
+                    tags["FLAC channel mask"] = Data(("0x" + String(mask, radix: 16)).utf8)
+                } else if clip.sourceFormat?.channelLayout == OggCodec.Mapping.discreteLayout(channels: clip.channelCount) {
+                    tags["FLAC channel mask"] = Data("0x0".utf8)
+                }
+            }
             tags[FLACDiscLayout.markerKey] = clip.cuePoints.isEmpty ? nil : try JSONEncoder().encode(
                 clip.cuePoints.map { FLACDiscLayout.Marker(frame: $0.frame, name: $0.name) })
         }
@@ -276,7 +307,10 @@ enum AudioFiles {
             try manager.moveItem(at: staging, to: url)
         }
         return WrittenFormat(sampleRate: clip.sampleRate, channels: clip.channelCount, frames: clip.frameCount,
-                             cues: clip.cuePoints, identity: identity)
+                             cues: clip.cuePoints, identity: identity,
+                             speakers: clip.channelCount > 2 ? StereoDownmix.labels(clip) : nil,
+                             broadcastReference: tags["bext"] == nil ? nil : clip.sourceFormat?.broadcastReference,
+                             xmlReference: tags["iXML"] == nil ? nil : clip.sourceFormat?.xmlReference)
     }
 
     static func inferredEncoding(_ url: URL, clip: AudioClip) throws -> AudioEncoding {

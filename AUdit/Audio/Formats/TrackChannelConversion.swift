@@ -32,6 +32,7 @@ extension AudioClip {
         }
         var converted = try spool.finish()
         converted.sourceFormat = sourceFormat
+        converted.sourceFormat?.invalidateProgrammeLevels()
         if channelCount != count || routing != nil || remap { converted.sourceFormat?.channelLayout = nil }
         converted.cuePoints = cuePoints
         converted.namedRanges = namedRanges

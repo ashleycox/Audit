@@ -70,7 +70,11 @@ enum DeliveryVerification {
         }
         var status: String {
             if reading == nil { return "Unable to verify" }
-            return findings.isEmpty ? "Verified" : "Needs review"
+            if !findings.isEmpty { return "Needs review" }
+            if expectation.format.channels > 2, expectation.format.speakers == nil {
+                return "Format and duration checked. Speaker positions unspecified."
+            }
+            return "Verified"
         }
         var flaggedFrame: Int? { findings.lazy.compactMap(\.frame).first }
         var sourceFrame: Int? {
@@ -173,6 +177,17 @@ enum DeliveryVerification {
         }
         if clip.channelCount != expectation.format.channels {
             findings.append(.init(message: "The encoder received \(expectation.format.channels.formatted()) channels. Check the encoder’s channel setting."))
+        }
+        if let speakers = expectation.format.speakers, speakers != StereoDownmix.labels(clip) {
+            findings.append(.init(message: "The decoded speakers differ from the encoder input. Check the channel layout or export individual mono files."))
+        }
+        if expectation.encoding == .wave {
+            if expectation.format.broadcastReference != clip.sourceFormat?.broadcastReference {
+                findings.append(.init(message: "The Broadcast WAV time reference changed. Check the source clock and exported range."))
+            }
+            if expectation.format.xmlReference != clip.sourceFormat?.xmlReference {
+                findings.append(.init(message: "The iXML timestamp changed. Check the timestamp and sample rate."))
+            }
         }
         if let required = specification.channels, required != clip.channelCount, required != expectation.format.channels {
             findings.append(.init(message: "The delivery requires \(required.formatted()) channels. Check the encoder’s channel setting."))

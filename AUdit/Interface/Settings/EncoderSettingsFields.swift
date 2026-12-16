@@ -95,6 +95,21 @@ struct EncoderSettingsFields: View {
         }
         Toggle("Include text tags", isOn: $settings.includeTags)
             .encoderField("encoder.includeTags")
+        if settings.encoding == .wave, settings.includeTags {
+            Picker("Broadcast WAV clock", selection: Binding(
+                get: { settings.broadcastMode ?? .source },
+                set: { settings.broadcastMode = $0 == .source ? nil : $0 }
+            )) {
+                ForEach(EncoderSettings.BroadcastMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.accessibilityLabel("Broadcast WAV clock").encoderField("encoder.broadcastClock")
+            if settings.broadcastMode == .custom {
+                TextField("Start frame at output rate", value: Binding(
+                    get: { settings.broadcastStart ?? 0 },
+                    set: { settings.broadcastStart = $0 }
+                ), format: .number.grouping(.never))
+                .accessibilityLabel("Start frame at output rate").encoderField("encoder.broadcastStart")
+            }
+        }
         Toggle("Include cover artwork", isOn: $settings.includeArtwork)
             .encoderField("encoder.includeArtwork")
         if [.wave, .aiff, .flac].contains(settings.encoding) {

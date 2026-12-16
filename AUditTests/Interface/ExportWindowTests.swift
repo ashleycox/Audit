@@ -331,3 +331,22 @@ import Testing
         try data.write(to: URL(filePath: folder).appending(path: name + ".png"))
     }
 }
+
+extension ExportWindowTests {
+    @Test func customBroadcastClockExposesOriginAndMetadataOptions() throws {
+        let settings = EncoderSettings(encoding: .wave, broadcastMode: .custom, broadcastStart: 48_000)
+        let view = Form { EncoderSettingsFields(settings: .constant(settings)) }
+            .padding(20).frame(width: 500).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = "WAV Encoder Settings"
+        window.setContentSize(window.contentView?.fittingSize ?? .zero)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let targets = InterfaceShortcuts().controls(in: window).map(\.target)
+        #expect(targets.contains { $0.title.contains("Broadcast WAV clock") }, "\(targets.map(\.title))")
+        #expect(targets.contains { $0.title.contains("Start frame at output rate") })
+        try captureQualityWindow(window, name: "broadcast-clock", appearance: .aqua)
+        try captureQualityWindow(window, name: "broadcast-clock-dark", appearance: .darkAqua)
+    }
+}

@@ -137,6 +137,7 @@ enum SoundFileTools {
         }
         var merged = try spool.finish()
         merged.sourceFormat = first.sourceFormat
+        merged.sourceFormat?.invalidateProgrammeLevels()
         merged.cuePoints = markers.sorted(by: { $0.frame < $1.frame })
         try await AudioExport.write(merged, url: output, codec: encoding, settings: settings)
     }

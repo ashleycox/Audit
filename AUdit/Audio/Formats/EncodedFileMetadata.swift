@@ -125,10 +125,13 @@ enum EncodedFileMetadata {
             if type == 4 || (collectTags && (type == 2 || type == 6)) {
                 try checkMetadataSize(UInt64(tags.count) + count + 4)
                 var payload = try bytes(file, at: offset + 4, length: count)
-                if type == 4, let filtered = try removingTextCueSheet(from: payload, offset: offset + 4, sheet: sheet) {
-                    if !collectTags && sheet == nil { return [flacCueSheetPresent: Data()] }
-                    containsCueSheet = true
-                    result[FLACDiscLayout.textKey] = filtered.field
+                if type == 4, let filtered = try separatingTechnicalFields(from: payload, offset: offset + 4, sheet: sheet) {
+                    if !filtered.field.isEmpty {
+                        if !collectTags && sheet == nil { return [flacCueSheetPresent: Data()] }
+                        containsCueSheet = true
+                        result[FLACDiscLayout.textKey] = filtered.field
+                    }
+                    if let mask = filtered.mask { result["FLAC channel mask"] = mask }
                     payload = filtered.retained
                 }
                 if type == 2, payload.starts(with: FLACDiscLayout.markerID),
@@ -152,7 +155,7 @@ enum EncodedFileMetadata {
 
     /// Some FLAC recorders store a textual CUESHEET field inside Vorbis comments.
     /// Its track offsets are tied to the original audio in the same way as native block 5.
-    private static func removingTextCueSheet(from payload: Data, offset: UInt64, sheet: ((UInt8, Data, UInt64) throws -> Void)?) throws -> (field: Data, retained: Data)? {
+    private static func separatingTechnicalFields(from payload: Data, offset: UInt64, sheet: ((UInt8, Data, UInt64) throws -> Void)?) throws -> (field: Data, retained: Data, mask: Data?)? {
         var cursor = 0
         func readLength() throws -> Int {
             guard payload.count - cursor >= 4 else { throw AudioEditError.unreadableAudio }
@@ -167,6 +170,10 @@ enum EncodedFileMetadata {
         guard count <= (payload.count - cursor) / 4 else { throw AudioEditError.unreadableAudio }
         var retained = Data()
         var retainedCount = 0
+        // The speaker mask describes the original channel order. Keep it out
+        // of the text copied after a downmix or a selection of fewer channels.
+        let maskField = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK="
+        var mask: Data?
         var cueField = Data()
         for _ in 0..<count {
             let fieldStart = cursor
@@ -175,7 +182,11 @@ enum EncodedFileMetadata {
             let end = cursor + size
             let isCueSheet = size >= 9 && payload[cursor + 8] == 0x3d &&
                 String(bytes: payload[cursor..<(cursor + 8)], encoding: .ascii)?.lowercased() == "cuesheet"
-            if isCueSheet {
+            if size >= maskField.count,
+               String(bytes: payload[cursor..<(cursor + maskField.count)], encoding: .ascii)?.uppercased() == maskField {
+                let value = String(decoding: payload[(cursor + maskField.count)..<end], as: UTF8.self)
+                mask = Data(value.utf8)
+            } else if isCueSheet {
                 cueField = Data(payload[cursor..<end])
                 try sheet?(4, cueField, offset + UInt64(cursor))
             } else {
@@ -190,7 +201,7 @@ enum EncodedFileMetadata {
         withUnsafeBytes(of: &countLE) { result.append(contentsOf: $0) }
         result.append(retained)
         result.append(payload.suffix(from: cursor))
-        return (cueField, result)
+        return (cueField, result, mask)
     }
 
     static func apply(_ tags: [String: Data], to url: URL, encoding: AudioEncoding) throws {
@@ -205,6 +216,9 @@ enum EncodedFileMetadata {
             }
         case .flac:
             var metadata = tags["FLAC tags"] ?? Data()
+            if let mask = tags["FLAC channel mask"] {
+                metadata = try addingVorbisField(Data("WAVEFORMATEXTENSIBLE_CHANNEL_MASK=".utf8) + mask, to: metadata)
+            }
             if let field = tags[FLACDiscLayout.textKey] {
                 metadata = try addingVorbisField(field, to: metadata)
             }

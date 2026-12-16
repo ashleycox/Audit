@@ -16,6 +16,7 @@ extension AudioClip {
         }
         var result = try spool.finish()
         result.sourceFormat = sourceFormat
+        result.sourceFormat?.advanceClock(from: sampleRate, to: rate)
         // A source speaker assignment refers to the old channel count. Drop it when conversion
         // changes that count.
         if channels != channelCount { result.sourceFormat?.channelLayout = nil }

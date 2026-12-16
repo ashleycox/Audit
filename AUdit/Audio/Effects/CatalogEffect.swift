@@ -40,6 +40,7 @@ extension EffectParameter {
         case "waveShape", "tremoloShape": [(0, "Sine"), (1, "Triangle")]
         case "sections": (1...Int(range.upperBound)).map { (Double($0), String($0)) }
         case "compressMode": [(0, "Ratio above threshold"), (1, "Multiply loud audio"), (2, "Multiply quiet audio"), (3, "Sample peak limiter")]
+        case "rmsGate": [(0, "All samples"), (1, "Exclude windows below −44 dBFS")]
         case "detector": [(0, "Peak"), (1, "RMS")]
         case "equalizerLayout": [(0, "Ten bands"), (1, "Seven bands")]
         case "timeAlgorithm": [(0, "Apple time-pitch"), (1, "Similarity"), (2, "Frequency-domain")]
@@ -173,7 +174,7 @@ enum CatalogEffect: String, CaseIterable, Identifiable, Sendable {
             return [.init("separateOffsets", "Set each channel independently", 0...1, 0), .init("offset", "Shift (% of full scale)", -100...100, 0)] +
                 (0..<channelCount).map { .init("offset.\($0)", "Channel \($0 + 1) offset (%)", -1000...1000, 0) }
         case .smoother: return [.init("sampleLength", "Set exact filter length", 0...1, 0), .init("length", "Filter length (samples)", 1...256, 5), .init("radius", "Samples on each side", 1...128, 2), .init("outputGain", "Output gain (dB)", -60...24, 0)]
-        case .matchVolume: return [.init("target", "RMS target (dBFS)", -60...0, -18), clipping, ceiling]
+        case .matchVolume: return [.init("target", "RMS target (dBFS)", -60...0, -18), .init("rmsGate", "RMS measurement", 0...1, 0), clipping, ceiling]
         case .loudness: return [.init("target", "Integrated loudness target (LUFS)", -60...0, -23), clipping, ceiling]
         case .parametric:
             return [.init("bandCount", "Number of EQ bands", 1...40, 1), .init("widthUnits", "Band width units", 0...1, 0),
@@ -289,7 +290,7 @@ enum CatalogEffect: String, CaseIterable, Identifiable, Sendable {
             return try SpectralProcessor(size: Int(settings["fftSize"]!), overlap: Int(settings["overlap"]!))
                 .filter(clip, curve: curve, masterGain: gain)
         case .matchVolume, .loudness:
-            return try LevelAnalysis.apply(clip, loudness: self == .loudness, target: settings["target"]!, ceiling: settings["ceiling"]!, clipping: Int(settings["clipping"]!))
+            return try LevelAnalysis.apply(clip, loudness: self == .loudness, target: settings["target"]!, ceiling: settings["ceiling"]!, clipping: Int(settings["clipping"]!), gatedRMS: settings["rmsGate"] == 1)
         case .bandpass, .bandstop:
             if settings["rangeMode"] == 1 { return try FilterEffects.bandFilter(clip, stop: self == .bandstop, settings: settings) }
             return try FilterEffects.equalize(clip, effect: self, settings: settings)
