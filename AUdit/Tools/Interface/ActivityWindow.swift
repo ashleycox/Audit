@@ -69,13 +69,27 @@ import SwiftUI
     }
 }
 
+/// Freeze the visible, finished rows before asking for a decision. A
+/// task that completes while the question is open must not be cleared.
+@MainActor struct FinishedActivities {
+    let rows: [DocumentActivity]
+    let needsReview: Bool
+
+    init(_ visible: [DocumentActivity]) {
+        rows = visible.filter { !$0.state.active }
+        needsReview = rows.contains {
+            $0.canRetry || !$0.recovery.isEmpty || $0.state == .failed || $0.state == .attention
+        }
+    }
+}
+
 struct ActivityView: View {
     let ledger: ActivityLedger
     @Bindable var filter: ActivityFilter
     @State private var privateDetailsFor: UUID?
     @State private var message = ""
     @State private var output = 0
-    @State private var confirming = false
+    @State private var pendingClear: FinishedActivities?
 
     private var choices: [NSDocument] {
         var seen: Set<ObjectIdentifier> = []
@@ -86,6 +100,7 @@ struct ActivityView: View {
     var body: some View {
         let rows = filter.visible(ledger)
         let documents = choices
+        let finished = FinishedActivities(rows)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Picker("Document", selection: $filter.scope) {
@@ -99,8 +114,11 @@ struct ActivityView: View {
                 Picker("Show", selection: $filter.results) {
                     ForEach(ActivityFilter.Results.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.accessibilityIdentifier("activity.show")
-                Button("Clear Finished…") { confirming = true }
-                    .disabled(!rows.contains { !$0.state.active }).accessibilityIdentifier("activity.clear")
+                Button(finished.needsReview ? "Clear Finished…" : "Clear Finished") {
+                    if finished.needsReview { pendingClear = finished }
+                    else { ledger.clear(finished.rows) }
+                }.disabled(finished.rows.isEmpty).accessibilityIdentifier("activity.clear")
+                    .help("Remove finished tasks from this list. Files on disk stay in place.")
             }
             if rows.isEmpty {
                 ContentUnavailableView("No matching tasks", systemImage: "clock",
@@ -141,10 +159,14 @@ struct ActivityView: View {
             // A document can close while the activity window stays open.
             if case .document(let id) = filter.scope, !ids.contains(id) { filter.focus(nil) }
         }
-        .confirmationDialog("Clear finished tasks from this list?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Clear Finished", role: .destructive) { ledger.clear(rows) }
+        .confirmationDialog("Clear tasks that need attention?", isPresented: Binding(
+            get: { pendingClear != nil }, set: { if !$0 { pendingClear = nil } }
+        ), titleVisibility: .visible, presenting: pendingClear) { request in
+            Button("Clear Finished", role: .destructive) { ledger.clear(request.rows) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Running tasks and saved files are unaffected.") }
+        } message: { _ in
+            Text("Clearing this list removes error details and retry options. Running tasks and saved files are unaffected.")
+        }
         .shortcutScope(ActivityWindow.scope)
     }
 

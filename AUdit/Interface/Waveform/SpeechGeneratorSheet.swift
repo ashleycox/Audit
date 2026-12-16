@@ -4,6 +4,7 @@ struct SpeechGeneratorSheet: View {
     let session: EditorSession
 
     @Environment(\.dismiss) private var dismiss
+    @State private var drafts = ProcessingDrafts()
     @State private var textFocusRequest = 0
     @State private var text = ""
     @State private var options: SpeechGeneratorOptions
@@ -12,20 +13,20 @@ struct SpeechGeneratorSheet: View {
     @State private var pendingText: String?
     @State private var loading = false
     @State private var inserting = false
-    @State private var previewing = false
+    @State private var audition: SpeechPreview
+    private var previewing: Bool { audition.running }
     @State private var errorMessage: String?
     @State private var task: Task<Void, Never>?
-    @State private var player: any WaveformPlayback
 
     init(session: EditorSession, previewPlayer: (any WaveformPlayback)? = nil) {
         self.session = session
         let options = SpeechGeneratorOptions.load(defaults: session.defaults)
         _options = State(initialValue: options)
         _effectiveVoice = State(initialValue: SpeechVoicePlan(options, voices: nil).resolved(in: session.defaults))
-        _player = State(initialValue: previewPlayer ?? AudioTransport(defaults: session.defaults))
+        _audition = State(initialValue: SpeechPreview(player: previewPlayer ?? AudioTransport(defaults: session.defaults)))
     }
 
-    private var canGenerate: Bool { effectiveVoice != nil && !locked && text.contains { !$0.isWhitespace } }
+    private var canGenerate: Bool { drafts.valid && effectiveVoice != nil && !locked && text.contains { !$0.isWhitespace } }
     private var locked: Bool { loading || inserting || previewing || session.isBusy }
 
     var body: some View {
@@ -38,6 +39,8 @@ struct SpeechGeneratorSheet: View {
             GeometryReader { viewport in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        GeneratorPresetBar(speech: $options, drafts: drafts, voiceAvailable: effectiveVoice != nil,
+                                           defaults: session.defaults) { .load(defaults: session.defaults) }
                         HStack {
                             Text("Text to speak")
                             Spacer()
@@ -48,7 +51,7 @@ struct SpeechGeneratorSheet: View {
                             .frame(minHeight: 72, idealHeight: 72, maxHeight: .infinity)
                             .border(.separator)
                         Form {
-                            SpeechGeneratorFields(options: $options, defaults: session.defaults) {
+                            SpeechGeneratorFields(options: $options, defaults: session.defaults, drafts: drafts) {
                                 effectiveVoice = $0
                             }
                         }
@@ -60,7 +63,7 @@ struct SpeechGeneratorSheet: View {
                 }
             }
             .disabled(locked)
-            if let errorMessage {
+            if let errorMessage = errorMessage ?? audition.issue {
                 Text(errorMessage).font(.callout).textSelection(.enabled)
                     .onAppear { session.speech.speak(errorMessage) }
             }
@@ -119,6 +122,7 @@ struct SpeechGeneratorSheet: View {
         // or confirming a replacement. Preserve the active operation.
         guard !locked else { return }
         errorMessage = nil
+        audition.stop()
         loading = true
         task = Task {
             do {
@@ -140,22 +144,8 @@ struct SpeechGeneratorSheet: View {
     private func preview() {
         guard canGenerate else { return }
         guard let settings = resolvedOptions else { return }
-        let script = text
-        let limit = SpeechPreviewLength.value(in: session.defaults)
         errorMessage = nil
-        previewing = true
-        task = Task {
-            do {
-                let audio = try await settings.synthesize(script, previewLength: limit)
-                try Task.checkCancellation()
-                try player.start(audio, at: 0, rate: 1, until: audio.frameCount, selectedChannels: nil, sequence: nil)
-                while player.isRunning { try await Task.sleep(for: .milliseconds(100)) }
-                if player.interrupted { throw ToolFailure.problem("Preview playback was interrupted.") }
-            } catch {
-                if !Task.isCancelled { errorMessage = error.localizedDescription }
-            }
-            if !Task.isCancelled { stopLocalTask() }
-        }
+        audition.start(text, settings: settings, defaults: session.defaults)
     }
 
     // Stop the sheet's preview and cancel its pending work. Cancellation is local to this
@@ -163,8 +153,7 @@ struct SpeechGeneratorSheet: View {
     private func stopLocalTask() {
         task?.cancel()
         task = nil
-        if previewing { player.stop() }
-        previewing = false
+        audition.stop()
         loading = false
     }
 
@@ -173,6 +162,7 @@ struct SpeechGeneratorSheet: View {
         guard let settings = resolvedOptions else { return }
         let words = text
         errorMessage = nil
+        audition.stop()
         inserting = true
         // Hand the captured settings and script to the editor's commit path. The sheet
         // closes only when the editor reports success.
@@ -184,5 +174,43 @@ struct SpeechGeneratorSheet: View {
                 if !(error is CancellationError) { errorMessage = error.localizedDescription }
             }
         }
+    }
+}
+
+/// Both speech windows use the same preview limit and the same renderer
+/// as insertion. Stopping this player cannot cancel a document edit.
+@MainActor @Observable final class SpeechPreview {
+    private let player: any WaveformPlayback
+    private var task: Task<Void, Never>?
+    private(set) var issue: String?
+    var running: Bool { task != nil }
+
+    init(player: any WaveformPlayback) { self.player = player }
+
+    func start(_ text: String, settings: SpeechGeneratorOptions, defaults: UserDefaults) {
+        stop()
+        let limit = SpeechPreviewLength.value(in: defaults)
+        task = WorkingFolders.task(in: defaults) {
+            do {
+                let audio = try await settings.synthesize(text, previewLength: limit)
+                try Task.checkCancellation()
+                try self.player.start(audio, at: 0, rate: 1, until: audio.frameCount, selectedChannels: nil, sequence: nil)
+                while self.player.isRunning { try await Task.sleep(for: .milliseconds(100)) }
+                if self.player.interrupted { throw ToolFailure.problem("Preview playback was interrupted.") }
+            } catch {
+                if !Task.isCancelled && !(error is CancellationError) { self.issue = error.localizedDescription }
+            }
+            if !Task.isCancelled {
+                self.player.stop()
+                self.task = nil
+            }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        if running { player.stop() }
+        task = nil
+        issue = nil
     }
 }

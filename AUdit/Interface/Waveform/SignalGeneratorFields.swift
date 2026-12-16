@@ -7,12 +7,59 @@ struct SignalGeneratorFields: View {
     var showsLengthRule = true
     var showsChannelSignals = true
 
+    var scope = "Insert Silence at Playhead"
+
+    private var extra: [SignalGeneratorParameter] {
+        values.kind.parameters.filter {
+            [.phase, .toneChannels, .relativePhase, .distribution, .lowCut, .highCut, .seed, .independentChannels].contains($0)
+        }
+    }
+
     var body: some View {
-        ForEach(values.kind.parameters, id: \.self) { parameter in
-            if values.shows(parameter), parameter != .duration || showsDuration,
-               parameter != .length || showsLengthRule,
-               ![.independentChannels, .toneChannels, .relativePhase].contains(parameter) || showsChannelSignals {
-                field(parameter)
+        let primary = values.kind.parameters.filter { !extra.contains($0) }
+        if sampleRate == nil {
+            Section("Starting values") { rows(primary) }
+            if !extra.isEmpty { SettingsSection(values.kind == .noise ? .noiseDetails : .toneDetails) { rows(extra) } }
+        } else {
+            rows(primary)
+            if !extra.isEmpty {
+                ProcessingOptions(changed: extra.filter { values[$0] != values.initial($0, rate: sampleRate) }.count,
+                                  targets: extra.filter(visible).flatMap { $0.targets(for: values.kind, scope: scope) },
+                                  invalid: issue.map { extra.contains($0.field) } == true) {
+                    rows(extra)
+                }
+            }
+        }
+    }
+
+    private var issue: SignalIssue? { values.issue(sampleRate: sampleRate, checkDuration: showsDuration) }
+
+    private func visible(_ parameter: SignalGeneratorParameter) -> Bool {
+        values.shows(parameter) && (parameter != .duration || showsDuration) &&
+            (parameter != .length || showsLengthRule) &&
+            (![.independentChannels, .toneChannels, .relativePhase].contains(parameter) || showsChannelSignals)
+    }
+
+    private func rows(_ parameters: [SignalGeneratorParameter]) -> some View {
+        ForEach(parameters, id: \.self) { parameter in
+            if visible(parameter) {
+                if let sampleRate {
+                    let initial = values.initial(parameter, rate: sampleRate)
+                    LabeledContent(title(parameter)) {
+                        HStack(spacing: 8) {
+                            field(parameter).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                            ParameterReset(label: title(parameter), id: "generator." + parameter.rawValue,
+                                           changed: values[parameter] != initial) { values[parameter] = initial }
+                        }
+                    }
+                } else {
+                    let key = parameter.key(in: values.kind)
+                    field(parameter).projectSetting(key).id(key)
+                }
+                if let issue, issue.field == parameter {
+                    EffectDependencyWarning(text: issue.message + (sampleRate == nil ? " These changes have not been saved." : ""))
+                        .font(.callout)
+                }
                 if parameter == .relativePhase {
                     hint("Each selected channel starts this many degrees after the previous one.")
                 }
@@ -26,8 +73,12 @@ struct SignalGeneratorFields: View {
         }
     }
 
+    private func title(_ parameter: SignalGeneratorParameter) -> String {
+        parameter == .frequency && values.shows(.endFrequency) ? "Start frequency (Hz)" : parameter.label(in: values.kind)
+    }
+
     @ViewBuilder private func field(_ parameter: SignalGeneratorParameter) -> some View {
-        let title = parameter == .frequency && values.shows(.endFrequency) ? "Start frequency (Hz)" : parameter.label(in: values.kind)
+        let title = title(parameter)
         // Settings search identifies default values by generator kind. The live generator
         // sheet identifies the active parameter independently of the currently selected
         // kind.
@@ -51,5 +102,16 @@ struct SignalGeneratorFields: View {
         Text(text).font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: sampleRate == nil ? .infinity : 200, alignment: .leading)
+    }
+}
+
+extension SignalGeneratorParameter {
+    func targets(for kind: SignalGeneratorKind, scope: String) -> [ShortcutTarget] {
+        let id = "generator." + rawValue
+        let title = label(in: kind)
+        return [
+            .init(kind: "control", context: scope, name: id, action: choices == nil ? "Focus" : "Activate", label: title),
+            .init(kind: "control", context: scope, name: "processing.reset." + id, action: "Activate", label: "Reset " + title)
+        ]
     }
 }

@@ -390,6 +390,35 @@ struct SpatialAudioMixTests {
         }
     }
 
+    @MainActor @Test func unfinishedStrengthCannotBeAuditionedOrExported() throws {
+        let model = SpatialMixControls()
+        model.source = URL(filePath: "/example/audit-demo.mov")
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(SpatialMixView(model: model)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 460, height: 335))
+        func control(_ id: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let actions = InterfaceShortcuts.shared.visibleControls(in: window)
+            return try #require(actions.first {
+                $0.target.controlName == id && ($0.target.controlAction == "Focus" || $0.target.controlAction == "Activate")
+            }, "\(actions.map(\.target.title))")
+        }
+        try #require(control("processing.spatial.strength").perform())
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.selectAll(nil)
+        field.insertText("22.5", replacementRange: field.selectedRange())
+        #expect(model.intensity == 0.225)
+        field.selectAll(nil)
+        field.insertText("101", replacementRange: field.selectedRange())
+        #expect(try !control("Audition").enabled)
+        #expect(try !control("Export Output…").enabled)
+        try captureQualityWindow(window, name: "spatial-strength-invalid", appearance: .darkAqua)
+        try #require(control("processing.reset.spatial.strength").perform())
+        #expect(model.intensity == 1)
+        #expect(try control("Audition").enabled)
+    }
+
     @MainActor @Test func spatialControlsAndMinimumLayout() throws {
         let controls = SpatialMixControls()
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(SpatialMixView(model: controls)))
@@ -399,7 +428,8 @@ struct SpatialAudioMixTests {
         for (name, size, appearance) in [("minimum", NSSize(width: 460, height: 335), NSAppearance.Name.aqua),
                                          ("larger", NSSize(width: 590, height: 430), NSAppearance.Name.darkAqua),
                                          ("full", NSSize(width: 1280, height: 800), NSAppearance.Name.aqua)] {
-            controls.source = name == "minimum" ? nil : URL(filePath: "/example/Community theatre rehearsal – spatial recording.mov")
+            controls.source = name == "minimum" ? nil : URL(filePath: name == "larger"
+                ? "/example/audit-demo.mov" : "/example/Community theatre rehearsal – spatial recording.mov")
             controls.job.running = name == "full"
             controls.job.activity = "Extracting foreground speech"
             window.appearance = NSAppearance(named: appearance)

@@ -46,6 +46,6 @@ struct PluginPicker: View {
             LabeledContent(item.name, value: status)
         }.buttonStyle(.plain).accessibilityIdentifier("plugInChain.add." + item.id)
             .disabled(state != .enabled)
-            .helpTag(state == .enabled ? "Add this effect." : "Open Effects & Plug-ins settings to check availability or retry.")
+            .helpTag(state == .enabled ? "Add this effect." : "Open Effects settings to check availability or retry.")
     }
 }

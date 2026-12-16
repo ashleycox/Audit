@@ -10,6 +10,7 @@ import SwiftUI
     let selection: Range<Int>
     let preview: RackPlayback
     @ObservationIgnored var cache: (plan: RackPlan, audio: AudioClip)?
+    let drafts = ProcessingDrafts()
     var plan: RackPlan
     var selected: UUID?
     var channels: Set<Int>
@@ -92,14 +93,13 @@ struct EffectsRackView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Effects Rack").font(.title2.bold())
+                    Text("Effects Rack").font(.headline)
                     Spacer()
                     Toggle("Bypass rack", isOn: $model.plan.bypassed).disabled(model.plan.frozen || model.plan.steps.isEmpty)
-                    Toggle("Freeze", isOn: $model.plan.frozen).disabled(model.plan.steps.isEmpty || (!model.plan.frozen && model.plan.bypassed))
+                    Toggle("Freeze", isOn: $model.plan.frozen).disabled(model.plan.steps.isEmpty || (!model.plan.frozen && (!model.drafts.valid || model.plan.bypassed)))
                 }
                 HStack {
-                    Text("Next step").font(.headline)
-                    Picker("Range", selection: $model.insertEntire) {
+                    Picker("Apply new steps to", selection: $model.insertEntire) {
                         Text("Selection").tag(false)
                         Text("Entire Clip").tag(true)
                     }
@@ -121,11 +121,16 @@ struct EffectsRackView: View {
                 HSplitView {
                     List(selection: $model.selected) {
                         ForEach(model.plan.steps) { step in
-                            Label(step.title, systemImage: step.bypassed ? "circle" : "checkmark.circle")
-                                .accessibilityValue(step.bypassed ? "Bypassed" : "Active").tag(step.id)
+                            Label(step.title, systemImage: !model.drafts.valid(step.id) ? "exclamationmark.triangle" : step.bypassed ? "circle" : "checkmark.circle")
+                                .accessibilityValue(!model.drafts.valid(step.id) ? "Check parameters" : step.bypassed ? "Bypassed" : "Active")
+                                .tag(step.id)
                         }
                     }.frame(minWidth: 200, idealWidth: 265)
                         .accessibilityLabel("Rack steps").shortcutField("Rack steps")
+                        // Native list navigation supplies Up and Down. Retain
+                        // custom bindings without duplicate step buttons.
+                        .shortcutAction(target("Previous Step"), enabled: (model.index ?? 0) > 0) { select(-1) }
+                        .shortcutAction(target("Next Step"), enabled: (model.index ?? -1) + 1 < model.plan.steps.count) { select(1) }
                     ScrollView {
                         if let index = model.index {
                             parameters(model.plan.steps[index]).id(model.plan.steps[index].id)
@@ -137,11 +142,6 @@ struct EffectsRackView: View {
                     }.frame(minWidth: 385)
                 }
                 HStack {
-                    // Navigation follows the current order, including after a
-                    // reorder or removal. Never bind a shortcut to a row number.
-                    Button("Previous Step") { select(-1) }.disabled((model.index ?? 0) == 0)
-                    Button("Next Step") { select(1) }.disabled((model.index ?? -1) + 1 >= model.plan.steps.count)
-                    Divider().frame(height: 16)
                     Button("Move Up") { move(-1) }.disabled(model.plan.frozen || (model.index ?? 0) == 0)
                     Button("Move Down") { move(1) }.disabled(model.plan.frozen || (model.index ?? model.plan.steps.count) >= model.plan.steps.count - 1)
                     Button("Remove") { model.remove() }.disabled(model.plan.frozen || model.index == nil)
@@ -150,42 +150,65 @@ struct EffectsRackView: View {
                 }
             }.disabled(model.task != nil)
             Divider()
-            HStack {
-                Button("Play Original") { model.listen(original: true) }.disabled(model.task != nil || model.selection.isEmpty)
-                Button("Play Rack") { model.listen(original: false) }
-                    .disabled(model.task != nil || !model.active || !model.settingsValid)
-                Button("Stop") { model.stop() }.disabled(model.task == nil && model.preview.original == nil)
-                Toggle("Match loudness", isOn: $model.listening.match).disabled(model.task != nil || !model.active)
-                ComparisonMenu(options: $model.listening, fixedLength: true, context: model.contextLabel).disabled(model.task != nil)
-                Spacer()
-                if model.task != nil { ProgressView().controlSize(.small) }
-            }
-            Group {
-                if !model.message.isEmpty {
-                    Text(model.message).foregroundStyle(model.task == nil ? Color.red : Color.secondary)
-                } else if let description = model.preview.status.text {
-                    Text(description).monospacedDigit()
-                } else if model.plan.bypassed {
-                    Text("Rack bypassed. Saving keeps the settings and plays the original.")
-                } else {
-                    Text("Save Rack keeps the original. Render to Audio replaces the rack with its sound. Matching affects playback only.")
+            AuditionComparisonControls(scope: "Effects Rack", previewID: "rack.preview",
+                                       mode: model.preview.original.map { $0 ? .original : .processed },
+                                       options: $model.listening, detail: model.preview.status,
+                                       available: model.active && model.settingsValid,
+                                       originalAvailable: !model.selection.isEmpty,
+                                       fixedLength: true, context: model.contextLabel, busy: model.task != nil,
+                                       measurement: model.measurement,
+                                       play: model.listen, stop: model.stop)
+                .shortcutAction(target("Play Rack"), enabled: model.task == nil && model.active && model.settingsValid) {
+                    model.listen(original: false)
                 }
-            }.font(.callout).fixedSize(horizontal: false, vertical: true)
-            HStack {
+                .shortcutAction(target("Stop"), enabled: model.task != nil || model.preview.original != nil) { model.stop() }
+            if !model.message.isEmpty {
+                if model.task == nil { EffectDependencyWarning(text: model.message) }
+                else { Text(model.message).font(.callout) }
+            } else if model.plan.bypassed {
+                Text("Rack bypassed. Saving keeps the settings and plays the original.").font(.callout)
+            }
+            ProcessingActions(cancel: { model.stop(); dismiss() }) {
+                Button("Reset Step", action: resetStep)
+                    .accessibilityIdentifier("processing.resetAll")
+                    .disabled(model.task != nil || model.plan.frozen || !canReset)
                 Button("Render to Audio") { model.commit(flatten: true, dismiss: dismiss) }
                     .disabled(model.task != nil || !model.renderable)
-                Spacer()
-                Button("Cancel") { model.stop(); dismiss() }.keyboardShortcut(.cancelAction)
+                    .helpTag("Replace the rack with its rendered audio.")
+                if model.task != nil { ProgressView().controlSize(.small) }
+            } primary: {
                 Button(model.commitTitle) { model.commit(dismiss: dismiss) }
                     .accessibilityIdentifier("Apply")
                     .disabled(!model.canSave)
             }
         }.padding(18)
         .onChange(of: model.plan) { model.preview.stop() }
+        .onChange(of: model.drafts.valid) { if !model.drafts.valid { model.preview.stop() } }
         .onChange(of: model.listening) {
             if let original = model.preview.original { model.listen(original: original) }
         }
         .onDisappear { model.stop() }
+    }
+
+    private func target(_ name: String) -> ShortcutTarget {
+        .init(kind: "control", context: "Effects Rack", name: name, action: "Activate")
+    }
+
+    private var canReset: Bool {
+        guard let index = model.index, case .effect(let settings) = model.plan.steps[index].processor,
+              let effect = EffectDefinition(title: settings.title) else { return false }
+        return !effect.parameters(for: model.plan.steps[index].channels.count).isEmpty
+    }
+
+    /// Only reset the parameters. The user's chosen range, channels, order
+    /// and bypass state belong to the rack and survive preset changes.
+    private func resetStep() {
+        guard model.task == nil, !model.plan.frozen, let index = model.index,
+              case .effect(var settings) = model.plan.steps[index].processor,
+              let effect = EffectDefinition(title: settings.title) else { return }
+        model.drafts.clear(model.plan.steps[index].id)
+        settings.values = effect.defaults(channels: model.plan.steps[index].channels.count)
+        model.plan.steps[index].processor = .effect(settings)
     }
 
     private func channelPicker(_ title: String, active: Set<Int>, change: @escaping (Set<Int>) -> Void) -> some View {
@@ -223,9 +246,26 @@ struct EffectsRackView: View {
 
     private func parameters(_ step: RackStep) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(step.title).font(.headline)
-            Toggle("Bypass step", isOn: Binding(get: { step.bypassed }, set: { value in modify(step.id) { $0.bypassed = value } }))
-            channelPicker("Step channels", active: Set(step.channels)) { model.retarget(step.id, channels: $0) }
+            if case .effect(let settings) = step.processor, let effect = EffectDefinition(title: settings.title),
+               !effect.parameters(for: step.channels.count).isEmpty {
+                HStack {
+                    StepPresets(effect: effect, defaults: model.defaults, channels: step.channels.count,
+                                values: settings.values, valid: model.drafts.valid(step.id)) { replacement in
+                        model.drafts.clear(step.id)
+                        modify(step.id) { item in
+                            var new = settings
+                            new.values = replacement
+                            item.processor = .effect(new)
+                        }
+                    }
+                }
+                .controlSize(.small)
+            }
+            HStack {
+                Toggle("Bypass step", isOn: Binding(get: { step.bypassed }, set: { value in modify(step.id) { $0.bypassed = value } }))
+                Spacer()
+                channelPicker("Step channels", active: Set(step.channels)) { model.retarget(step.id, channels: $0) }
+            }
             ForEach(step.ranges.indices, id: \.self) { i in
                 let span = step.ranges[i]
                 Text(model.description(of: span)).monospacedDigit().font(.callout)
@@ -249,25 +289,21 @@ struct EffectsRackView: View {
                 Button("Edit Plug-in…") { model.plugins(edit: true) }
             case .effect(let settings):
                 if let effect = EffectDefinition(title: settings.title) {
-                    let values = Binding(get: { settings.values }, set: { next in
+                    let values = Binding(get: {
+                        if let current = model.plan.steps.first(where: { $0.id == step.id }),
+                           case .effect(let edited) = current.processor { return edited.values }
+                        return settings.values
+                    }, set: { next in
                         modify(step.id) { item in
                             var new = settings
                             new.values = next
                             item.processor = .effect(new)
                         }
                     })
-                    if let kind = effect.envelope(for: settings.values) { EffectCurveEditor(kind: kind, values: values) }
-                    ForEach(effect.visibleParameters(for: step.channels.count, values: settings.values)) { parameter in
-                        let value = Binding(get: { values.wrappedValue[parameter.id] ?? parameter.initial },
-                                            set: { effect.assignParameter(parameter, value: $0, to: &values.wrappedValue) })
-                        if parameter.hasFixedChoices { DiscreteEffectControl(parameter: parameter, value: value) }
-                        else {
-                            LabeledContent(parameter.label) {
-                                TextField(parameter.label, value: value, format: .number).frame(width: 108)
-                                    .accessibilityIdentifier("rack.parameter." + parameter.id)
-                            }
-                        }
-                    }
+                    if let kind = effect.envelope(for: settings.values) { EffectCurveEditor(kind: kind, values: values, drafts: model.drafts, host: .rack, step: step.id) }
+                    let fields = effect.visibleParameters(for: step.channels.count, values: settings.values)
+                    EffectParameterForm(host: .rack, effect: effect, parameters: fields, values: values, drafts: model.drafts,
+                                        step: step.id, rate: model.audio.sampleRate)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12)

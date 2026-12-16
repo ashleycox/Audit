@@ -246,10 +246,9 @@ import SwiftUI
         case .setStartAtFinding: state.place(.start)
         case .setFinishAtFinding: state.place(.finish)
         case .cueSectionBoundaries:
-            show(doc)
-            // Collect section boundaries for the browser's marker confirmation. Keep the document unchanged until
-            // the user accepts the batch.
-            state.pendingCues = state.results.rows.filter { $0.kind == .section }
+            // Existing markers are protected and Undo removes the entire
+            // batch. Leave the originating editor or browser in focus.
+            state.addCues(state.results.rows.filter { $0.kind == .section })
         case .stopFindingAudition: state.stopPreview()
         case .selectFinding: state.place(.both)
         case .moveToFinding: state.place(.playhead)

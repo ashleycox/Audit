@@ -149,7 +149,6 @@ struct AnalysisResults {
     var clippingRepair: AnalysisClippingRepair?
     let stagedEdits = StagedEdits()
     var loudnessReport: LoudnessReport? { results.loudness }
-    var pendingCues: [AnalysisFinding] = []
     /// Store the browsing context with the decision. Changing a filter
     /// between a decision and its undo must not strand the restored row.
     private struct ReviewScope {
@@ -374,7 +373,6 @@ struct AnalysisResults {
         loadedKey = latest
         clip = nil
         proposal = nil
-        pendingCues = []
         undone.removeAll(); redone.removeAll()
         rebuildList()
     }
@@ -1064,6 +1062,10 @@ struct AnalysisResults {
             results = saved
             rebuildList()
         }
-        status = "\(count) new markers. Existing markers kept."
+        switch count {
+        case 0: status = "No new markers."
+        case 1: status = "Added 1 marker."
+        default: status = "Added \(count.formatted()) markers."
+        }
     }
 }

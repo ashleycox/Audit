@@ -12,26 +12,45 @@ struct GeneratorSettingsTests {
                             "Missing control: \(fragment)")
     }
 
-    @Test func aTabShortcutSelectsItsGeneratorInSettings() async throws {
+    @Test(arguments: GeneratorSettings.Tab.allCases, [false, true])
+    func aTabShortcutSelectsItsGeneratorInSettings(tab: GeneratorSettings.Tab, project: Bool) async throws {
         let key = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: key))
         defer { defaults.removePersistentDomain(forName: key) }
         defaults.set(SettingsPane.generators.rawValue, forKey: "lastSettingsPane")
-        let settings = SettingsWindowController(defaults: defaults)
+        let preferences = project ? ProjectPreferences(application: defaults, suite: key) : nil
+        let storage = preferences?.defaults ?? defaults
+        let initial: GeneratorSettings.Tab = tab == .tone ? .noise : .tone
+        storage.set(initial.rawValue, forKey: GeneratorSettings.Tab.preference)
+        let settings = SettingsWindowController(defaults: storage, project: preferences)
         let window = try #require(settings.window)
         defer { window.close() }
         // Assign the chord to the discovered tab control and route a local AppKit event. Updating the saved
         // tab through this path checks the same activation as keyboard navigation in Settings.
-        let noiseTab = try action("Noise —", in: window)
+        let segment = try action(tab.title + " —", in: window)
+        #expect(segment.target.controlName == tab.shortcutID)
+        // Project Settings uses the shared shortcut layout. Keep the test
+        // assignment in its own domain for both types of window.
+        let store = ShortcutStore(defaults: defaults)
         let chord = ShortcutChord("k", [.command, .option])
-        try settings.navigation.shortcuts.assign(chord, to: noiseTab.target)
+        try store.assign(chord, to: segment.target)
         let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option],
                                                  timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                  characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
-        #expect(InterfaceShortcuts().handle(event, store: settings.navigation.shortcuts, keyWindow: window))
+        #expect(InterfaceShortcuts().handle(event, store: store, keyWindow: window))
         await Task.yield()
-        #expect(defaults.string(forKey: "settings.generators.selectedTab") == "noise")
-        _ = try action("Noise colour", in: window)
+        #expect(storage.string(forKey: GeneratorSettings.Tab.preference) == tab.rawValue)
+        // Check a visible field in each pane. Punctuation is inside
+        // the collapsed speech details when opened through the tab.
+        let expected = switch tab {
+        case .tone: "defaults.tone.wave"
+        case .noise: "defaults.noise.color"
+        case .textToSpeech: "generator.speech.language"
+        case .silence: "defaults.silence.duration"
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let actions = InterfaceShortcuts().controls(in: window)
+        #expect(actions.contains { $0.target.controlName?.hasSuffix(expected) == true })
     }
 
     @Test func changingToneDurationInSettingsChangesTheNextInsertion() async throws {
@@ -321,6 +340,18 @@ extension GeneratorSettingsTests {
             window.setContentSize(host.view.fittingSize)
             try captureQualityWindow(window, name: "generator-" + kind.rawValue + (rate == 44_100 ? "" : "-dark"),
                                      appearance: rate == 44_100 ? .aqua : .darkAqua)
+            if kind != .silence {
+                let toggle = try action("Additional Options —", in: window)
+                try #require(toggle.perform())
+                await Task.yield()
+                window.setContentSize(NSSize(width: rate == 44_100 ? 520 : 620, height: 515))
+                window.contentView?.layoutSubtreeIfNeeded()
+                let field = kind == .tone ? "generator.relativePhase" : "generator.seed"
+                let controls = InterfaceShortcuts.shared.visibleControls(in: window)
+                #expect(controls.contains { $0.target.controlName == field && $0.enabled }, "\(controls.map(\.target.title))")
+                try captureQualityWindow(window, name: "generator-open-" + kind.rawValue + (rate == 44_100 ? "" : "-dark"),
+                                         appearance: rate == 44_100 ? .aqua : .darkAqua)
+            }
             try #require(action("Insert —", in: window).perform())
             let deadline = ContinuousClock.now + .seconds(4)
             while editor.isBusy && ContinuousClock.now < deadline { await Task.yield() }
@@ -367,15 +398,172 @@ extension GeneratorSettingsTests {
         #expect(SpeechGeneratorOptions.load(defaults: saved) == options)
         #expect(SpeechVoicePlan(options, voices: [intended, other]).resolved(in: local) == intended.id)
         #expect(SpeechVoicePlan(options, voices: []).resolved(in: local) == nil)
-        let fields = SpeechGeneratorFields(options: .constant(options), defaults: local, inventory: [other])
-        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(Form { fields }.formStyle(.grouped)))
+        let fields = SpeechGeneratorFields(options: .constant(options), defaults: local, inventory: [other], drafts: ProcessingDrafts())
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(Form { fields }.padding(20)))
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
         for (width, appearance) in [(540, NSAppearance.Name.aqua), (425, .darkAqua)] {
-            panel.setContentSize(.init(width: width, height: 605))
+            panel.setContentSize(.init(width: width, height: 410))
             try captureQualityWindow(panel, name: "speech-replacement-" + appearance.rawValue, appearance: appearance)
         }
         plan.replace(with: "", in: local)
         #expect(plan.resolved(in: local) == nil)
+    }
+}
+
+extension GeneratorSettingsTests {
+    @Test func projectCopiesOnlyTheChosenGeneratorPresetAndKeepsItWhenTheApplicationChanges() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let prefs = ProjectPreferences(application: app, suite: suite)
+        var payload: Data?
+        prefs.changed = { payload = $0 }
+        for kind in SignalGeneratorKind.allCases {
+            let application = GeneratorPresetLibrary(kind: .signal(kind), defaults: app)
+            let project = GeneratorPresetLibrary(kind: .signal(kind), defaults: prefs.defaults)
+            var sound = SignalGeneratorValues(kind, defaults: app, locale: Locale(identifier: "fr_FR"))
+            sound[.duration] = "0,125"
+            if kind == .noise { sound[.seed] = "18446744073709551615" }
+            if kind == .tone { sound[.frequency] = "16000" }
+            let chosen = GeneratorPreset(name: "Demo", values: .signal(sound.presetFields))
+            let unused = GeneratorPreset(name: "Unused", values: chosen.values)
+            try application.save(chosen, replacing: nil)
+            try application.save(unused, replacing: nil)
+            #expect(try project.snapshot().saved.isEmpty)
+            #expect(try project.recall(chosen) == chosen.values)
+            #expect(try project.snapshot().inherited == [unused])
+            let restored = try #require(SignalGeneratorValues(kind, preset: sound.presetFields, locale: Locale(identifier: "en_US")))
+            #expect(restored.duration == 0.125)
+            if kind == .tone { #expect(restored.issue(sampleRate: 8_000)?.field == .frequency) }
+            if kind == .noise { #expect(restored.noise.seed == UInt64.max) }
+            sound[.duration] = "2"
+            let edited = GeneratorPreset(name: "DEMO", values: .signal(sound.presetFields))
+            try application.save(edited, replacing: chosen)
+            let next = ProjectPreferences(application: app, suite: suite)
+            next.load(payload)
+            let reopened = GeneratorPresetLibrary(kind: .signal(kind), defaults: next.defaults)
+            #expect(try reopened.snapshot().saved == [chosen])
+            #expect(try reopened.snapshot().inherited == [unused])
+            try reopened.remove(chosen)
+            #expect(try reopened.snapshot().inherited.contains(edited))
+            #expect(try application.snapshot().named("demo") == edited)
+            #expect(SignalGeneratorValues(kind, defaults: app).duration == 1)
+        }
+        let transfer = try ProjectSettingTransfer.capture(prefs, panes: [.generators], includeInherited: true)
+        let imported = ProjectPreferences(application: app, suite: suite)
+        try ProjectSettingTransfer.apply(transfer, to: imported, panes: [.generators], replacing: true)
+        #expect(GeneratorPreset.Kind.all.allSatisfy { !imported.overrides(key: $0.key) })
+    }
+
+    @Test func generatorLibraryRejectsMalformedValuesAndConflictingWritesWithoutLosingSavedSounds() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = GeneratorPresetLibrary(kind: .signal(.tone), defaults: defaults)
+        var sound = SignalGeneratorValues(.tone, defaults: defaults)
+        let saved = GeneratorPreset(name: "Sweep", values: .signal(sound.presetFields))
+        try library.save(saved, replacing: nil)
+        let conflict = GeneratorPreset(name: "SWEEP", values: saved.values)
+        #expect(throws: ToolFailure.self) { try library.save(conflict, replacing: nil) }
+        sound[.sweep] = "Invalid"
+        #expect(throws: ToolFailure.self) {
+            try library.save(.init(name: "Invalid", values: .signal(sound.presetFields)), replacing: nil)
+        }
+        #expect(throws: ToolFailure.self) { try library.save(.init(name: " ", values: saved.values), replacing: nil) }
+        #expect(throws: ToolFailure.self) { try library.save(.init(name: "Starting Values", values: saved.values), replacing: nil) }
+        #expect(try library.snapshot().saved == [saved])
+        try library.save(conflict, replacing: saved)
+        #expect(throws: ToolFailure.self) { try library.remove(saved) }
+        let corrupt = try JSONEncoder().encode([saved, conflict])
+        defaults.set(corrupt, forKey: library.kind.key)
+        #expect(throws: ToolFailure.self) { try library.save(saved, replacing: nil) }
+        #expect(defaults.data(forKey: library.kind.key) == corrupt)
+        let project = ProjectPreferences(application: defaults, suite: suite)
+        project.replaceValues([library.kind.key: corrupt])
+        #expect(project.explicitValues[library.kind.key] == nil)
+    }
+
+    @Test func speechPresetCarriesPunctuationAndIntendedVoiceWithoutSharingLocalLibraryOrReplacement() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = GeneratorPresetLibrary(kind: .speech, defaults: defaults)
+        let rules = [SpeechPunctuationRule(punctuation: "!", speakAs: "bang")]
+        let list = try SpeechPunctuationPreset.save(name: "Symbols", rules: rules, replacing: nil, defaults: defaults)
+        var speech = SpeechGeneratorOptions()
+        speech.voiceIdentifier = "demo.unavailable"
+        speech.intendedName = "Studio"
+        speech.punctuation = .some
+        speech.list = .init(rules: rules, presetID: list.id)
+        let preset = GeneratorPreset(name: "Announcer", values: .speech(speech))
+        try library.save(preset, replacing: nil)
+        #expect(try library.recall(preset).speechOptions(in: defaults) == speech)
+        let changed = try SpeechPunctuationPreset.save(name: "Symbols", rules: [], replacing: list, defaults: defaults)
+        let restored = try #require(library.recall(preset).speechOptions(in: defaults))
+        #expect(restored.list.presetID == nil && restored.rules == rules)
+        #expect(SpeechPunctuationPreset.load(defaults: defaults) == [changed])
+        #expect(restored.voiceIdentifier == "demo.unavailable")
+        #expect(SpeechVoicePlan(restored, voices: []).resolved(in: defaults) == nil)
+        speech.rules = rules + rules
+        #expect(throws: ToolFailure.self) { try library.save(.init(name: "Duplicate", values: .speech(speech)), replacing: nil) }
+        speech.rules = rules
+        speech.rate = -1
+        #expect(throws: ToolFailure.self) { try library.save(.init(name: "Bad rate", values: .speech(speech)), replacing: nil) }
+        #expect(try library.snapshot().saved == [preset])
+        #expect(SpeechGeneratorOptions.load(defaults: defaults) == SpeechGeneratorOptions())
+    }
+
+    @Test func presetShortcutsSaveTheCurrentDurationAndRejectAnUnfinishedValue() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: try .silence(frames: 0, sampleRate: 8_000, channels: 1),
+                                   displayName: "Demo", speech: speech, defaults: defaults)
+        defer { editor.close() }
+        let host = ShortcutSurface.hosting(SoundSearchSheet(session: editor, mode: .silence))
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(host.view.fittingSize)
+        func type(_ text: String, in label: String) throws {
+            try #require(action(label, verb: "Focus", in: window).perform())
+            let field = try #require(window.firstResponder as? NSTextView)
+            field.selectAll(nil)
+            field.insertText(text, replacementRange: field.selectedRange())
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        await Task.yield()
+        let library = GeneratorPresetLibrary(kind: .signal(.silence), defaults: defaults)
+        try type("Short pause", in: "Preset name")
+        try type("-", in: "Duration (seconds)")
+        let save = try action("Save Preset", in: window)
+        let chord = ShortcutChord("j", [.command, .shift])
+        let shortcuts = ShortcutStore(defaults: defaults)
+        try shortcuts.assign(chord, to: save.target)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: chord.modifierFlags,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "J",
+            charactersIgnoringModifiers: "j", isARepeat: false, keyCode: 38))
+        let router = InterfaceShortcuts()
+        #expect(ProcessingShortcuts.targets.contains(save.target))
+        #expect(!save.enabled)
+        _ = router.handle(event, store: shortcuts, keyWindow: window)
+        #expect(try library.snapshot().saved.isEmpty)
+        try type("0.25", in: "Duration (seconds)")
+        try #require(router.handle(event, store: shortcuts, keyWindow: window))
+        await Task.yield()
+        let saved = try #require(library.snapshot().named("Short pause"))
+        #expect(saved.values == .signal(["length": "Duration", "duration": "0.25"]))
+        #expect(SignalGeneratorValues(.silence, defaults: defaults).duration == 1)
+        #expect(try action("Remove Preset", in: window).enabled)
+        try captureQualityWindow(window, name: "generator-presets", appearance: .aqua)
+        let menu = router.controls(in: window)
+        let recall = try #require(menu.first { $0.target.title.contains("Short pause") }, "\(menu.map(\.target.title))")
+        try type("0.5", in: "Duration (seconds)")
+        try #require(recall.perform())
+        await Task.yield()
+        try #require(action("Insert —", in: window).perform())
+        #expect(editor.clip.frameCount == 2_000)
     }
 }

@@ -32,6 +32,13 @@ struct FileProcessingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !merge {
+                HStack {
+                    Button("Load Recipe…") { loadRecipe() }
+                    Button("Save Recipe…") { saveRecipe() }
+                    Spacer()
+                }.disabled(job.running)
+            }
             if disc {
                 HStack {
                     if mounted.isEmpty {
@@ -60,7 +67,11 @@ struct FileProcessingView: View {
                     if !disc && !merge {
                         Button("Add Folder…") { chooseInputs() }
                     }
-                    Button("Remove", systemImage: "minus") { files.removeAll { $0.id == selected } }.disabled(selected == nil)
+                    Button("Remove", systemImage: "minus") {
+                        guard let index = files.firstIndex(where: { $0.id == selected }) else { return }
+                        files.remove(at: index)
+                        selected = files.isEmpty ? nil : files[min(index, files.count - 1)].id
+                    }.disabled(selected == nil)
                     // Input order affects both joined passage order and the format inferred from
                     // the first file.
                     if merge { reorder(files: true) }
@@ -83,15 +94,14 @@ struct FileProcessingView: View {
                         }
                         if let index = steps.firstIndex(where: { $0.id == selectedStep }) {
                             Button("Edit…") { editingStep = steps[index] }
-                            Button("Remove") { steps.remove(at: index); selectedStep = nil }
+                            Button("Remove") {
+                                steps.remove(at: index)
+                                selectedStep = steps.isEmpty ? nil : steps[min(index, steps.count - 1)].id
+                            }
                             reorder(files: false)
                         }
                     }
                     ExportEncodingPicker(settings: $settings)
-                    HStack {
-                        Button("Load Recipe…") { loadRecipe() }
-                        Button("Save Recipe…") { saveRecipe() }
-                    }
                 }.disabled(job.running)
             } else {
                 Toggle("Add a marker at the start of each file", isOn: $addCues).disabled(job.running)
@@ -227,8 +237,9 @@ struct FileProcessingView: View {
     }
 }
 
-private struct BatchStepView: View {
+struct BatchStepView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var drafts = ProcessingDrafts()
     @State var step: BatchStep
     let commit: (BatchStep) -> Void
 
@@ -241,32 +252,45 @@ private struct BatchStepView: View {
     }
 
     var body: some View {
-        VStack {
-            Form {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
                 Picker("Operation", selection: $step.effect) {
                     ForEach(choices) { Text($0.title).tag($0) }
-                }.onChange(of: step.effect) { _, _ in step.values = [:] }
-                ForEach(step.effect.definition?.visibleParameters(for: 2, values: step.values) ?? step.effect.parameters) { parameter in
-                    let binding = Binding(get: { step.values[parameter.id] ?? parameter.initial },
-                                          set: { newValue in
-                        if let definition = step.effect.definition { definition.assignParameter(parameter, value: newValue, to: &step.values) }
-                        else { step.values[parameter.id] = newValue }
-                    })
-                    if parameter.hasFixedChoices { DiscreteEffectControl(parameter: parameter, value: binding) } else {
-                    TextField(parameter.label, value: binding, format: .number).accessibilityIdentifier("batch.parameter." + parameter.id)
-                    Text("\(parameter.range.lowerBound.formatted()) to \(parameter.range.upperBound.formatted())")
-                        .font(.caption).foregroundStyle(.secondary)
+                }.accessibilityIdentifier("Operation").onChange(of: step.effect) { _, _ in
+                    drafts.clearAll()
+                    step.values = [:]
+                }
+                if let effect = step.effect.definition, !step.effect.parameters.isEmpty {
+                    StepPresets(effect: effect, defaults: .standard, channels: 2) { values in
+                        drafts.clearAll()
+                        step.values = values
                     }
                 }
-                if let shape = step.effect.definition?.envelope(for: step.values) { EffectCurveEditor(kind: shape, values: $step.values) }
-                if step.effect.definition?.requiresClipboard(step.values) == true { Text("Uses the audio copied before Batch Processing opened.").font(.caption) }
-            }.formStyle(.grouped)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Apply") { commit(step) }.keyboardShortcut(.defaultAction)
-                    .disabled((try? step.validate()) == nil)
-            }.padding(12)
-        }.frame(minWidth: 360, minHeight: 240)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let shape = step.effect.definition?.envelope(for: step.values) {
+                        EffectCurveEditor(kind: shape, values: $step.values, drafts: drafts, host: .batch)
+                    }
+                    let primary = step.effect.definition?.visibleParameters(for: 2, values: step.values) ?? step.effect.parameters
+                    EffectParameterForm(host: .batch, effect: step.effect.definition, parameters: primary, values: $step.values, drafts: drafts)
+                        .id(step.effect.id)
+                    if step.effect.definition?.requiresClipboard(step.values) == true {
+                        Text("Uses the audio copied before Batch Processing opened.").font(.callout)
+                    }
+                    if case .logic(let condition) = step.effect, condition.requiresNext {
+                        Text("Place this condition immediately before the step it controls.").font(.callout)
+                    }
+                }.padding(4)
+            }
+            Divider()
+            ProcessingActions(cancel: { dismiss() }, leading: { EmptyView() }) {
+                Button("Apply") {
+                    guard drafts.valid, (try? step.validate()) != nil else { return }
+                    commit(step)
+                }.disabled(!drafts.valid || (try? step.validate()) == nil)
+            }
+        }
+        .padding(18).frame(minWidth: 440, idealWidth: 515, minHeight: 250, idealHeight: 405)
     }
 }

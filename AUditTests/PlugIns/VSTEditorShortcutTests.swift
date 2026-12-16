@@ -42,6 +42,25 @@ import Testing
         #expect(!VSTEditorShortcuts.bindings(for: controls, classID: "fixture", store: store).contains { $0.name == "Gain [7]" })
     }
 
+    @Test func entryAndResetBindingsDoNotReplaceTheSliderBinding() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ShortcutStore(defaults: defaults)
+        let controls: [VSTEditorShortcuts.Control] = [
+            .init(name: "Gain [7]", actions: ["Increase"]),
+            .init(name: "Gain [7] Value", actions: ["Focus"]),
+            .init(name: "Reset Gain [7]", actions: ["Activate"])
+        ]
+        for (control, key) in zip(controls, ["u", "v", "r"]) {
+            let target = ShortcutTarget(kind: "control", context: "VST3 fixture", name: control.name, action: control.actions[0])
+            try store.assign(.init(key), to: target)
+        }
+        let bindings = VSTEditorShortcuts.bindings(for: controls, classID: "fixture", store: store)
+        #expect(bindings.map(\.key) == ["u", "v", "r"])
+        #expect(bindings.allSatisfy { !$0.availableDuringTextEntry })
+    }
+
     @Test func workerReceivesApprovedVoiceOverChordsAndPreservesTextShortcuts() throws {
         let suite = "AUdit.tests.vst.shortcuts." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -136,6 +155,40 @@ import Testing
 }
 
 @MainActor struct AudioUnitWindowOwnershipTests {
+    @Test func genericAudioUnitFieldsRespectLimitsAndRestoreTheOpeningValue() async throws {
+        let desc = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_HighPassFilter,
+                                             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+        let unit = try await AVAudioUnit.instantiate(with: desc, options: [.loadOutOfProcess])
+        let parameter = try #require(unit.auAudioUnit.parameterTree?.allParameters.first { $0.unit == .hertz })
+        parameter.value = 400
+        let window = PluginWindows.audioUnitWindow(unit.auAudioUnit, custom: nil, title: "High-pass Filter", owner: nil)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 420, height: 260))
+        let router = InterfaceShortcuts.shared
+        window.contentView?.layoutSubtreeIfNeeded()
+        let controls = router.visibleControls(in: window)
+        let name = parameter.displayName + " (2)"
+        let focus = controls.first { $0.target.controlName == name && $0.target.title.hasSuffix("— Focus") }
+        let number = try #require(focus, "\(controls.map(\.target.title))")
+        try #require(number.perform())
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.selectAll(nil)
+        field.insertText("1200", replacementRange: field.selectedRange())
+        await Task.yield()
+        #expect(parameter.value == 1200)
+        field.selectAll(nil)
+        field.insertText("oops", replacementRange: field.selectedRange())
+        await Task.yield()
+        #expect(parameter.value == 1200)
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "audio-unit-bad-value", appearance: .darkAqua)
+        let key = "processing.reset.au." + String(parameter.address)
+        let reset = try #require(router.visibleControls(in: window).first { $0.target.controlName == key })
+        try #require(reset.enabled && reset.perform())
+        #expect(parameter.value == 400)
+    }
+
     @Test func parameterWindowsShowTheDocumentWithoutRenamingTheShortcutScope() async throws {
         let owner = SoundDocument()
         owner.fileURL = URL(fileURLWithPath: "/Sessions/Reading/audit-demo.wav")
@@ -151,6 +204,7 @@ import Testing
         #expect(RelatedDocumentWindows.shared.document(for: window) === owner)
         #expect(window.collectionBehavior.contains(.fullScreenAuxiliary))
         for (width, appearance) in [(420, NSAppearance.Name.aqua), (640, .darkAqua)] {
+            window.appearance = NSAppearance(named: appearance)
             window.setContentSize(.init(width: width, height: 240))
             await Task.yield()
             window.contentView?.layoutSubtreeIfNeeded()

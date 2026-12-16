@@ -104,9 +104,6 @@ struct AnalysisBrowser: View {
         .sheet(isPresented: Binding(get: { model.stagedEdits.isReviewing }, set: { model.stagedEdits.isReviewing = $0 })) {
             StagedEditsView(model: model)
         }
-        .confirmationDialog("Add \(model.pendingCues.count) named markers?", isPresented: Binding(get: { !model.pendingCues.isEmpty }, set: { if !$0 { model.pendingCues = [] } }), presenting: model.pendingCues) { group in
-            Button("Add Markers") { model.addCues(group); model.pendingCues = [] }
-        }
         .sheet(item: $naming) { row in
             VStack(alignment: .leading, spacing: 16) {
                 TextField("Finding name", text: $newName).accessibilityIdentifier("analysis.findingName")

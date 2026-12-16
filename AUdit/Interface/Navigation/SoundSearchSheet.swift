@@ -18,18 +18,19 @@ struct SoundSearchSheet: View {
                 Text("Insert Silence at Playhead").font(.headline)
                 let followsSelection = silence.usesSelection(session.selection)
                 let validation = silence.validationError(sampleRate: session.clip.sampleRate, checkDuration: !followsSelection)
+                GeneratorPresetBar(signal: $silence, rate: session.clip.sampleRate, usesSelection: followsSelection,
+                                   defaults: session.defaults)
+                    .disabled(session.isBusy)
                 Form {
                     if followsSelection { LabeledContent("Selection length", value: "\(session.selection.count.formatted()) frames") }
                     SignalGeneratorFields(values: $silence, sampleRate: session.clip.sampleRate, showsDuration: !followsSelection)
                 }
-                if let validation { Text(validation).font(.callout).foregroundStyle(.secondary) }
-                HStack {
-                    Spacer()
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                ProcessingActions(cancel: { dismiss() }, leading: { EmptyView() }) {
                     Button("Insert") {
+                        guard !session.isBusy, validation == nil else { return }
                         session.insertSilence(frames: silence.insertionFrames(rate: session.clip.sampleRate, selection: session.selection))
                         dismiss()
-                    }.keyboardShortcut(.defaultAction).disabled(session.isBusy || validation != nil)
+                    }.disabled(session.isBusy || validation != nil)
                 }
             }.padding(20).frame(minWidth: 410).shortcutScope("Insert Silence at Playhead")
         } else {

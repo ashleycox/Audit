@@ -113,6 +113,37 @@ import Testing
         model.restoreReset()
         #expect(project.overrides(rate))
     }
+
+    @Test func choosingAFactoryToneValueKeepsTheOtherPinnedFields() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let duration = SignalGeneratorParameter.duration
+        let frequency = SignalGeneratorParameter.frequency
+        app.set("11", forKey: duration.key(in: .tone))
+        let project = ProjectPreferences(application: app, suite: suite)
+        project.defaults.set(frequency.factory(), forKey: frequency.key(in: .tone))
+        let previous = SignalGeneratorValues(.tone, defaults: project.defaults)
+        var values = previous
+        values[duration] = values.initial(duration, rate: nil)
+        values.save(in: project.defaults, changesFrom: previous)
+        #expect(project.defaults.string(forKey: duration.key(in: .tone)) == duration.factory())
+        #expect(Set(project.explicitValues.keys) == [duration.key(in: .tone), frequency.key(in: .tone)])
+    }
+
+    @Test func changingSpeechRateKeepsTheOtherGeneratorSettingsInherited() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let project = ProjectPreferences(application: app, suite: suite)
+        let previous = SpeechGeneratorOptions.load(defaults: project.defaults)
+        var options = previous
+        options.rate = 0.7
+        options.save(defaults: project.defaults, changesFrom: previous)
+        app.set(0.6, forKey: "generator.speech.volume")
+        #expect(Set(project.explicitValues.keys) == ["generator.speech.rate"])
+        #expect(SpeechGeneratorOptions.load(defaults: project.defaults).volume == 0.6)
+    }
 }
 
 extension ProjectSettingControlTests {

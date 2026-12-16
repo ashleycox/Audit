@@ -52,8 +52,8 @@ struct SpeechGeneratorOptions: Codable, Equatable, Sendable {
             return value
         }
         options.voiceIdentifier = defaults.string(forKey: "generator.speech.voice") ?? ""
-        options.language = defaults.string(forKey: "generator.speech.language")
-        options.intendedName = defaults.string(forKey: "generator.speech.intendedName")
+        options.language = defaults.string(forKey: "generator.speech.language").flatMap { $0.isEmpty ? nil : $0 }
+        options.intendedName = defaults.string(forKey: "generator.speech.intendedName").flatMap { $0.isEmpty ? nil : $0 }
         options.rate = number("generator.speech.rate", range: rateRange, fallback: options.rate)
         options.pitch = number("generator.speech.pitch", range: pitchRange, fallback: options.pitch)
         options.intonation = defaults.string(forKey: "generator.speech.intonation").flatMap(SpeechIntonation.init(rawValue:)) ?? .natural
@@ -68,17 +68,26 @@ struct SpeechGeneratorOptions: Codable, Equatable, Sendable {
         return options
     }
 
-    func save(defaults: UserDefaults) {
-        defaults.set(voiceIdentifier, forKey: "generator.speech.voice")
-        defaults.set(language, forKey: "generator.speech.language")
-        defaults.set(intendedName, forKey: "generator.speech.intendedName")
-        defaults.set(rate, forKey: "generator.speech.rate")
-        defaults.set(pitch, forKey: "generator.speech.pitch")
-        defaults.set(intonation.rawValue, forKey: "generator.speech.intonation")
-        defaults.set(volume, forKey: "generator.speech.volume")
-        defaults.set(punctuation.rawValue, forKey: "generator.speech.punctuation")
-        defaults.set(usesPunctuationForPhrasing, forKey: "generator.speech.punctuationPhrasing")
-        if list == PunctuationList() { defaults.removeObject(forKey: "generator.speech.list") }
+    /// Application preferences save the complete set. Project settings
+    /// record only fields edited in this change, including explicit choices
+    /// of Any Language or the starting punctuation list. Removing a key
+    /// here would silently restore a different value from AUdit Settings.
+    func save(defaults: UserDefaults, changesFrom previous: Self? = nil) {
+        func store<T: Equatable>(_ field: KeyPath<Self, T>, _ name: String, as value: Any?) {
+            if let previous, self[keyPath: field] == previous[keyPath: field] { return }
+            defaults.set(value, forKey: "generator.speech." + name)
+        }
+        store(\.voiceIdentifier, "voice", as: voiceIdentifier)
+        store(\.language, "language", as: previous == nil ? language : language ?? "")
+        store(\.intendedName, "intendedName", as: previous == nil ? intendedName : intendedName ?? "")
+        store(\.rate, "rate", as: rate)
+        store(\.pitch, "pitch", as: pitch)
+        store(\.intonation, "intonation", as: intonation.rawValue)
+        store(\.volume, "volume", as: volume)
+        store(\.punctuation, "punctuation", as: punctuation.rawValue)
+        store(\.usesPunctuationForPhrasing, "punctuationPhrasing", as: usesPunctuationForPhrasing)
+        if previous?.list == list { return }
+        if previous == nil, list == PunctuationList() { defaults.removeObject(forKey: "generator.speech.list") }
         else if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: "generator.speech.list") }
     }
 }

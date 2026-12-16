@@ -199,7 +199,7 @@ struct AnalysisFindingsView: View {
                         .disabled(model.selected == nil)
                     Button("Name Finding…") { if let row = model.selected { beginNaming(row) } }
                         .disabled(model.selected.map(canName) != true)
-                    Button("Add All Shown…") { model.pendingCues = model.visible }
+                    Button("Add All Shown") { model.addCues(model.visible) }
                 } label: { Label("Add Markers", systemImage: "chevron.down") }
                 .labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize().helpTag("Marker options")
                 .disabled(model.visible.isEmpty).accessibilityIdentifier("analysis.cues")

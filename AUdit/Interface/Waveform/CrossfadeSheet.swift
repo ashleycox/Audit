@@ -4,6 +4,8 @@ struct CrossfadeSheet: View {
     let session: EditorSession
     @Environment(\.dismiss) private var dismiss
     @State private var duration: Double
+    @State private var drafts = ProcessingDrafts()
+    private let startingOverlap: Double
     @State private var prepend = false
     @State private var equalPower = true
     @State private var previewTask: Task<Void, Never>?
@@ -18,8 +20,10 @@ struct CrossfadeSheet: View {
         let clipboardDuration = EditorSession.clipboard.map { Double($0.frameCount) / $0.sampleRate } ?? 0
         let preferences = FadeDefaults(defaults: session.defaults)
         _equalPower = State(initialValue: preferences.clipboardPower)
-        _duration = State(initialValue: preferences.shorten ? min(preferences.clipboardOverlap, selectedDuration, clipboardDuration)
-                                                           : preferences.clipboardOverlap)
+        // Reset always offers a usable overlap, including when automatic
+        // shortening is off and the configured duration is too long.
+        startingOverlap = min(preferences.clipboardOverlap, selectedDuration, clipboardDuration)
+        _duration = State(initialValue: preferences.shorten ? startingOverlap : preferences.clipboardOverlap)
     }
 
     private var limit: Double {
@@ -28,7 +32,8 @@ struct CrossfadeSheet: View {
     }
 
     private var valid: Bool {
-        EditorSession.clipboard != nil && duration.isFinite && duration >= 0 && duration <= limit
+        drafts.valid && !session.isBusy && !session.selection.isEmpty && EditorSession.clipboard != nil &&
+            duration.isFinite && duration >= 0 && duration <= limit
     }
 
     var body: some View {
@@ -38,25 +43,26 @@ struct CrossfadeSheet: View {
                 Picker("Clipboard placement", selection: $prepend) {
                     Text("After selection").tag(false); Text("Before selection").tag(true)
                 }
-                TextField("Overlap in seconds", value: $duration, format: .number.precision(.fractionLength(0...6)))
+                let overlap = EffectParameter("clipboardOverlap", "Overlap in seconds", 0...limit, min(limit, startingOverlap))
+                ProcessingValue(parameter: overlap, value: $duration, drafts: drafts, identifier: "Overlap in seconds",
+                                issue: overlap.range.contains(duration) ? nil : overlap.inputHint)
                 Picker("Fade curve", selection: $equalPower) {
                     Text("Equal power").tag(true); Text("Equal gain").tag(false)
                 }
             }
-            if !valid {
-                Text("Enter an overlap from 0 to \(limit.formatted(.number.precision(.fractionLength(0...9)))) seconds.")
-            } else if duration == limit, FadeDefaults(defaults: session.defaults).clipboardOverlap > limit {
+            if EditorSession.clipboard == nil || session.selection.isEmpty {
+                EffectDependencyWarning(text: "Copy audio and mark the selection to crossfade.")
+            } else if drafts.valid, duration == limit, FadeDefaults(defaults: session.defaults).clipboardOverlap > limit {
                 Text("Overlap shortened to fit the selection and clipboard.").foregroundStyle(.secondary)
             }
-            if let previewError { Text(previewError).foregroundStyle(.red) }
-            HStack {
+            if let previewError { EffectDependencyWarning(text: previewError) }
+            ProcessingActions(cancel: { stopPreview(); dismiss() }) {
                 Button(previewing ? "Stop Preview" : "Preview") {
                     if previewing { stopPreview() } else { preview() }
                 }.accessibilityIdentifier("crossfade.preview").disabled(!valid && !previewing)
-                Spacer()
-                Button("Cancel") { stopPreview(); dismiss() }.keyboardShortcut(.cancelAction)
+            } primary: {
                 Button("Apply") {
-                    guard let clip = EditorSession.clipboard, duration.isFinite, duration >= 0, duration <= limit else { return }
+                    guard valid, let clip = EditorSession.clipboard else { return }
                     stopPreview()
                     let channels = session.selectedChannels, total = session.clip.channelCount
                     let rate = session.clip.sampleRate, seconds = duration, before = prepend, curve = equalPower
@@ -65,10 +71,10 @@ struct CrossfadeSheet: View {
                                                           channels: channels, sourceCount: total, before: before, equalPower: curve)
                     }
                     dismiss()
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(!valid)
+                }.disabled(!valid)
             }
         }.padding(20).frame(width: 410).shortcutScope("Crossfade")
+        .onChange(of: drafts.valid) { if !drafts.valid { stopPreview() } }
         .onChange(of: duration) { stopPreview() }
         .onChange(of: prepend) { stopPreview() }
         .onChange(of: equalPower) { stopPreview() }
@@ -79,6 +85,8 @@ struct CrossfadeSheet: View {
     // applied only by the confirmation action.
     private func stopPreview() {
         previewTask?.cancel()
+        previewTask = nil
+        previewError = nil
         previewAudio.stop()
         previewing = false
     }
@@ -111,7 +119,10 @@ struct CrossfadeSheet: View {
                 let sequence = try context.sequence(for: 0..<routed.frameCount, rate: routed.sampleRate)
                 try previewAudio.start(routed, at: 0, rate: 1, until: routed.frameCount, sequence: sequence)
                 while previewAudio.isRunning { try await Task.sleep(for: .milliseconds(100)) }
-                previewing = false
+                if !Task.isCancelled {
+                    if previewAudio.interrupted { previewError = "Preview playback was interrupted." }
+                    previewing = false
+                }
             } catch is CancellationError {} catch {
                 if !Task.isCancelled { previewError = error.localizedDescription; previewing = false }
             }

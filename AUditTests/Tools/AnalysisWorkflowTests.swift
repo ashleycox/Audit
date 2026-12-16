@@ -736,3 +736,67 @@ extension AnalysisWorkflowTests {
         #expect(f.model.results.runs.last?.range == 130..<7300)
     }
 }
+
+extension AnalysisWorkflowTests {
+    @Test func addingTheDisplayedFindingsMakesOneUndoableEditAndPreservesNames() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        fixture.populate()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        fixture.editor.undoManager = undo
+        fixture.model.kind = .word
+        fixture.model.query = "second"
+        let matches = fixture.model.visible
+        let row = try #require(matches.first)
+        undo.beginUndoGrouping()
+        fixture.model.addCues(matches)
+        undo.endUndoGrouping()
+        #expect(fixture.editor.cues == [row.range.lowerBound])
+        #expect(undo.undoActionName == "Add Analysis Markers")
+        fixture.model.query = ""
+        let existing = fixture.editor.clip.cuePoints
+        let original = try #require(existing.first)
+        undo.beginUndoGrouping()
+        fixture.model.addCues(fixture.model.visible)
+        undo.endUndoGrouping()
+        #expect(fixture.editor.cues.count > 1 && fixture.editor.clip.cuePoints.contains(original))
+        undo.undo()
+        #expect(fixture.editor.clip.cuePoints == existing)
+        undo.undo()
+        #expect(fixture.editor.cues.isEmpty)
+    }
+}
+
+extension DocumentActivityTests {
+    @Test func finishedActivityReviewProtectsRecoveryAndTasksFinishingDuringTheDecision() {
+        let ledger = ActivityLedger()
+        let saved = ledger.begin(.save, "Save")
+        saved.finish(.completed)
+        let later = ledger.begin(.analysis, "Analysis")
+        #expect(!FinishedActivities(ledger.entries).needsReview)
+        let failed = ledger.begin(.export, "Export")
+        failed.finish(.failed, "No space", recovery: "Try another folder.")
+        let decision = FinishedActivities(ledger.entries)
+        #expect(decision.needsReview)
+        later.finish(.completed)
+        ledger.clear(decision.rows)
+        #expect(ledger.entries.map(\.id) == [later.id])
+    }
+
+    @Test func aSuccessfulTaskCanBeClearedWithoutASecondDecision() throws {
+        let ledger = ActivityLedger()
+        let row = ledger.begin(.tool, "Measure")
+        row.finish(.completed)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(ActivityView(ledger: ledger, filter: ActivityFilter())))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = "Activity"
+        window.setContentSize(.init(width: 650, height: 470))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let target = ShortcutTarget(kind: "control", context: "Activity", name: "activity.clear", action: "Activate")
+        let clear = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == target })
+        #expect(clear.perform() && ledger.entries.isEmpty)
+        #expect(window.attachedSheet == nil)
+    }
+}

@@ -153,6 +153,16 @@ import UniformTypeIdentifiers
 
 struct SpatialMixView: View {
     @Bindable var model: SpatialMixControls
+    @State private var drafts = ProcessingDrafts()
+    private let strength = EffectParameter("spatial.strength", "Mix strength (%)", 0...100, 100)
+
+    private var strengthApplies: Bool { model.part == .enhanced || model.part == .removed }
+    private var intensity: Binding<Double> {
+        Binding(get: { model.intensity }, set: {
+            drafts.clearAll()
+            model.intensity = $0
+        })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -172,13 +182,25 @@ struct SpatialMixView: View {
                     }.labelsHidden()
                 }
                 GridRow {
-                    Text("Strength")
+                    Text("Strength (%)")
                     HStack {
-                        Slider(value: $model.intensity, in: 0...1, step: 0.05) { Text("Mix strength") }
+                        Slider(value: intensity, in: 0...1, step: 0.05) { Text("Mix strength") }
                             .labelsHidden()
                             .accessibilityValue(model.intensity.formatted(.percent))
-                        Text(model.intensity.formatted(.percent)).monospacedDigit().frame(minWidth: 40, alignment: .trailing)
-                    }.disabled(model.part != .enhanced && model.part != .removed)
+                        ProcessingNumber(parameter: strength, value: Binding(
+                            get: { model.intensity * 100 }, set: { intensity.wrappedValue = $0 / 100 }
+                        ), drafts: drafts, step: nil, identifier: "processing.spatial.strength")
+                        .labelsHidden()
+                        ParameterReset(label: strength.label, id: strength.id, changed: !drafts.valid || model.intensity != 1) {
+                            intensity.wrappedValue = 1
+                        }
+                    }.disabled(!strengthApplies)
+                }
+                if !drafts.valid {
+                    GridRow {
+                        Color.clear.frame(width: 1, height: 1)
+                        EffectDependencyWarning(text: strength.inputHint).font(.callout)
+                    }
                 }
                 GridRow {
                     Text("Output")
@@ -191,11 +213,11 @@ struct SpatialMixView: View {
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Audition") { model.audition() }
-                    .disabled(model.source == nil || model.job.running || model.playing)
+                    .disabled(!drafts.valid || model.source == nil || model.job.running || model.playing)
                 Button("Stop") { model.stop(keepPosition: true) }.disabled(!model.playing)
                 Spacer()
                 Button("Export Output…") { model.export() }
-                    .disabled(model.source == nil || model.job.running)
+                    .disabled(!drafts.valid || model.source == nil || model.job.running)
             }
             Divider()
             Button("Open Original and Stems as Tracks") { model.openTracks() }
@@ -206,7 +228,11 @@ struct SpatialMixView: View {
         .padding(16)
         .frame(maxWidth: 680, alignment: .topLeading)
         .frame(minWidth: 460, maxWidth: .infinity, minHeight: 335, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: model.part) { model.reset(keepPosition: true) }
+        .onChange(of: model.part) {
+            if !strengthApplies { drafts.clearAll() }
+            model.reset(keepPosition: true)
+        }
+        .onChange(of: drafts.valid) { if !drafts.valid { model.stop(keepPosition: true) } }
         .onChange(of: model.style) { model.reset(keepPosition: true) }
         .onChange(of: model.intensity) { model.reset(keepPosition: true) }
         .shortcutScope("Spatial Audio Mix")

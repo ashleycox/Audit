@@ -41,7 +41,9 @@ struct GeneratorSettings: View {
                         SpeechPreviewLengthField(defaults: defaults)
                             .id(SpeechPreviewLength.key)
                     }.formStyle(.grouped)
-                    .onChange(of: speech) { _, options in options.save(defaults: defaults) }
+                    .onChange(of: speech) { previous, options in
+                        options.save(defaults: defaults, changesFrom: ProjectPreferences.owner(of: defaults) == nil ? nil : previous)
+                    }
                     .task(id: speechFieldToReveal) {
                         // Settings search can switch to the speech pane before it can reveal
                         // a field. Keep the reveal key until the receiving view is in place.
@@ -90,7 +92,7 @@ private struct SpeechPreviewLengthField: View {
     var body: some View {
         TextField("Preview length (characters)", text: $draft)
             .accessibilityLabel("Preview length (characters)")
-            .accessibilityIdentifier(SpeechPreviewLength.key)
+            .settingIdentifier(SpeechPreviewLength.key)
             .onChange(of: draft) { _, text in
                 // Persist only a valid parsed duration. Keep partial localized number input
                 // in the draft while the user is typing.
@@ -108,17 +110,26 @@ private struct SpeechPreviewLengthField: View {
 private struct SignalGeneratorSettings: View {
     let defaults: UserDefaults
     @State private var values: SignalGeneratorValues
+    @State private var saved: SignalGeneratorValues
 
     init(kind: SignalGeneratorKind, defaults: UserDefaults) {
         self.defaults = defaults
-        _values = State(initialValue: SignalGeneratorValues(kind, defaults: defaults))
+        let initial = SignalGeneratorValues(kind, defaults: defaults)
+        _values = State(initialValue: initial)
+        _saved = State(initialValue: initial)
     }
 
     var body: some View {
         Form {
             SignalGeneratorFields(values: $values)
         }.formStyle(.grouped)
-        .onChange(of: values) { _, values in values.save(in: defaults) }
+        .onChange(of: values) { _, values in
+            // Keep the last valid set while the user edits a group of
+            // dependent options. A partial edit can affect several fields.
+            guard values.validationError() == nil else { return }
+            values.save(in: defaults, changesFrom: ProjectPreferences.owner(of: defaults) == nil ? nil : saved)
+            saved = values
+        }
     }
 }
 

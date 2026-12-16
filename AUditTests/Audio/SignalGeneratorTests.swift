@@ -52,6 +52,26 @@ struct SignalGeneratorTests {
         #expect(abs(sample - sin(2 * .pi * cycles)) < 1e-9)
     }
 
+    @Test func shortenedSweepPreviewFollowsTheFullDurationAndSelectedChannel() async throws {
+        let source = try AudioClip.silence(frames: 80, sampleRate: 8_000, channels: 2)
+        let tone = ToneGenerator(sweep: .linear, frequency: 200, endFrequency: 400, amplitudeDB: -3)
+        let preview = try await GeneratedSignal.tone(tone).preview(in: source, channels: [1], frames: 500,
+                                                                    count: 80, originalAt: nil)
+        let whole = try tone.render(into: .silence(frames: 500, sampleRate: 8_000, channels: 1))
+        #expect(preview.samples(channel: 0, in: 0..<80).allSatisfy { $0 == 0 })
+        #expect(preview.samples(channel: 1, in: 0..<80) == whole.samples(channel: 0, in: 0..<80))
+    }
+
+    @Test func previewingTheOriginalDoesNotIncludeOtherChannelsOrFrames() async throws {
+        let audio = try AudioClip(samples: [[0.25, 0.5, 0, 0], [0, 0, 0.5, 1]], sampleRate: 8_000)
+        let signal = GeneratedSignal.tone(.init())
+        let original = try await signal.preview(in: audio, channels: [1], frames: 3, count: 2, originalAt: 1)
+        #expect(original.interleaved(0..<2) == [0, 0, 0, 0.5])
+        await #expect(throws: AudioEditError.self) {
+            _ = try await signal.preview(in: audio, channels: [1], frames: 4, count: 2, originalAt: 3)
+        }
+    }
+
     @Test(arguments: NoiseGenerator.Color.allCases)
     func seededNoiseIsReproducibleAndReachesTheRequestedPeak(color: NoiseGenerator.Color) throws {
         let bed = try AudioClip.silence(frames: 8_201, sampleRate: 16_000, channels: 2)
@@ -184,7 +204,8 @@ struct SignalGeneratorTests {
             } else { values[.color] = NoiseGenerator.Color.spectrum.rawValue }
             values.save(in: editor.defaults)
         }
-        let sheet = GeneratorSheet(session: editor, action: action)
+        let player = SilentPlayback()
+        let sheet = GeneratorSheet(session: editor, action: action, previewPlayer: player)
         let controller = ShortcutSurface.hosting(sheet)
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
@@ -203,12 +224,21 @@ struct SignalGeneratorTests {
             }
         }
         let actions = InterfaceShortcuts.shared.controls(in: window)
+        let preview = try #require(actions.first { $0.target.controlName == "processing.preview" })
+        try #require(preview.perform())
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !player.isRunning && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(player.isRunning)
+        #expect(editor.waveformRevision == 0)
         let label = action.replacesSelection ? "Replace" : "Insert"
         let apply = try #require(actions.first { $0.target.title.contains(label + " — Activate") })
         #expect(apply.perform())
         try await finish(editor)
         #expect(editor.waveformRevision == 1)
+        #expect(!player.isRunning)
         #expect(editor.clip.frameCount == (action.replacesSelection ? 64 : 8_064))
+        // An empty random seed should reuse this sheet's preview on Apply.
+        #expect(editor.clip.interleaved(editor.selection) == player.clip.interleaved(0..<player.clip.frameCount))
         #expect(editor.selection == (action.replacesSelection ? 8..<32 : 0..<8_000))
     }
 

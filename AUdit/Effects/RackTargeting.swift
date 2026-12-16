@@ -81,6 +81,7 @@ extension RackEditor {
 
     func remove() {
         guard !plan.frozen, task == nil, let index else { return }
+        drafts.clear(plan.steps[index].id)
         plan.steps.remove(at: index)
         if plan.steps.isEmpty { plan = RackPlan(); selected = nil }
         else { selected = plan.steps[min(index, plan.steps.count - 1)].id }

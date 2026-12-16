@@ -116,7 +116,7 @@ import AppKit
             project.projectCues.sort { $0.frame < $1.frame }
             guard timeline.commit(project, action: "Add Analysis Markers") else { return 0 }
         } else if let waveform {
-            waveform.setCuePoints((existing + cues).sorted { $0.frame < $1.frame })
+            waveform.setCuePoints((existing + cues).sorted { $0.frame < $1.frame }, action: "Add Analysis Markers")
         }
         return cues.count
     }

@@ -9,35 +9,42 @@ struct VSTCatalogFolders: View {
     @State private var message: String?
 
     var body: some View {
-        HStack {
-            Button("Add VST3 Folder…") { choose() }
-            if !locations.isEmpty {
-                Menu("Folders") {
-                    ForEach(locations) { entry in
-                        Button("Remove " + entry.path + (entry.available ? "" : " (unavailable)")) {
-                            Task { await PluginFolders.shared.remove(entry.id); revision = UUID() }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button("Add VST3 Folder…") { choose() }
+                if !locations.isEmpty {
+                    Menu("Folders") {
+                        ForEach(locations) { entry in
+                            Button("Remove " + entry.path + (entry.available ? "" : " (unavailable)")) {
+                                Task { await PluginFolders.shared.remove(entry.id); revision = UUID() }
+                            }
                         }
-                    }
-                }.fixedSize()
+                    }.fixedSize()
+                }
+                if scanning { ProgressView().controlSize(.small).accessibilityLabel("Scanning plug-ins") }
             }
-            if scanning { ProgressView().controlSize(.small).accessibilityLabel("Scanning plug-ins") }
+            if let message {
+                EffectDependencyWarning(text: message).font(.callout)
+            }
         }
         .task(id: revision) {
             scanning = true
-            locations = await PluginFolders.shared.locations()
+            message = nil
+            defer {
+                // A superseded scan must leave the next progress indicator alone.
+                if !Task.isCancelled { scanning = false }
+            }
+            let current = await PluginFolders.shared.locations()
+            guard !Task.isCancelled else { return }
+            locations = current
             do {
                 let entries = try await PluginHealth.shared.scan()
                 try Task.checkCancellation()
                 result(entries)
-                scanning = false
-            } catch is CancellationError {} catch {
-                message = error.localizedDescription
-                scanning = false
+            } catch {
+                if !Task.isCancelled && !(error is CancellationError) { message = error.localizedDescription }
             }
         }
-        .alert("VST3 Folders", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            Button("OK") { message = nil }
-        } message: { Text(message ?? "") }
     }
 
     private func choose() {
@@ -53,7 +60,7 @@ struct VSTCatalogFolders: View {
             guard response == .OK, let url = panel.url else { return }
             Task {
                 do { try await PluginFolders.shared.add(url); revision = UUID() }
-                catch { message = error.localizedDescription }
+                catch { if !Task.isCancelled && !(error is CancellationError) { message = error.localizedDescription } }
             }
         }
     }

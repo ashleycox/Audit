@@ -54,7 +54,9 @@ import Testing
             try bitmap.representation(using: .png, properties: [:])?.write(to: URL(filePath: folder).appending(path: "speech-typing.png"))
         }
         if ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil {
-            window.setContentSize(.init(width: 500, height: 680))
+            window.setContentSize(.init(width: 500, height: 672))
+            try #require(action("Additional Options", "Activate", in: window).perform())
+            await Task.yield()
             try captureQualityWindow(window, name: "speech-generator", appearance: .aqua)
             window.setContentSize(.init(width: 360, height: 300))
             try captureQualityWindow(window, name: "speech-generator-compact", appearance: .darkAqua)
@@ -130,6 +132,39 @@ import Testing
         #expect(try !action("Preview", "Activate", in: window).perform())
         #expect(try !action("Insert", "Activate", in: window).perform())
         #expect(!session.isBusy && session.waveformRevision == 0)
+    }
+
+    @Test func speechConverterAuditionsWithoutCreatingADocumentAndStopsWhenEdited() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: .empty, displayName: "Demo", speech: speech, defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        let player = SilentPlayback()
+        let contents = SpeechToolView(editor: editor, transcribe: false, job: ToolWork(), previewPlayer: player)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(contents))
+        window.title = "Speech Converter"
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 520, height: 550))
+        try #require(action("Text to speak", "Focus", in: window).perform())
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.insertText("Check one, two.", replacementRange: field.selectedRange())
+        await Task.yield()
+        try captureQualityWindow(window, name: "speech-converter", appearance: .aqua)
+        try #require(action("Preview", "Activate", in: window).perform())
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !player.isRunning && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(player.isRunning)
+        #expect(player.clip.frameCount > 0)
+        #expect(editor.waveformRevision == 0)
+        field.insertText(" Three.", replacementRange: field.selectedRange())
+        await Task.yield()
+        window.setContentSize(.init(width: 360, height: 320))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(!player.isRunning)
+        try captureQualityWindow(window, name: "speech-converter-compact", appearance: .darkAqua)
     }
 
     private func action(_ label: String, _ verb: String, in window: NSWindow) throws -> InterfaceShortcuts.Action {

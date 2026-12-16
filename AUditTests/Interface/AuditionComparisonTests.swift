@@ -218,9 +218,15 @@ import Testing
         try store.assign(.init("b", [.command, .option, .shift]), to: switchTarget)
         let binding = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option, .shift], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: "B", charactersIgnoringModifiers: "B", isARepeat: false, keyCode: 11))
+        // Merely selecting a source must be silent. Preview uses that
+        // source and A/B switches it without losing the listening point.
+        try activate("› Original")
+        await Task.yield()
+        #expect(audition.mode == nil && starts == 0)
         try activate("Match preview loudness")
-        try activate("Play Original")
+        try activate("› Preview")
         try await waitForStart(1)
+        #expect(audition.mode == .original)
         player.elapsedFrames = 731
         try #require(router.handle(binding, store: store, keyWindow: window))
         try await waitForStart(2)
@@ -229,9 +235,11 @@ import Testing
         try capture(window, name: "effect-light", size: .init(width: 520, height: 430), appearance: .aqua)
         try capture(window, name: "effect-dark", size: .init(width: 680, height: 540), appearance: .darkAqua)
         player.elapsedFrames = 96
-        try activate("Switch A/B")
+        try activate("› Original")
         try await waitForStart(3)
         #expect(audition.mode == .original && player.currentFrame == 827)
+        try activate("Play Original")
+        #expect(audition.mode == nil && !player.isRunning)
         try activate("Apply to Audio")
         let until = ContinuousClock.now.advanced(by: .seconds(5))
         while editor.waveformRevision == 0 && ContinuousClock.now < until { await Task.yield() }
@@ -420,20 +428,26 @@ extension AuditionComparisonTests {
         let editor = EditorSession(clip: source, displayName: "audit-demo.wav", speech: speech, defaults: defaults, audio: SilentPlayback())
         defer { editor.close() }
         editor.select(0..<source.frameCount)
-        let sheets: [(String, EffectDefinition, CGFloat)] = [
-            ("change-volume", .basic(.gain), 360), ("fade-in", .basic(.fadeIn), 472),
-            ("pitch", .catalog(.pitch), 510), ("restoration", .catalog(.restoreGaps), 620),
+        let sheets: [(String, EffectDefinition, CGFloat?)] = [
+            ("change-volume", .basic(.gain), nil), ("fade-in", .basic(.fadeIn), 403),
+            ("pitch", .catalog(.pitch), 372), ("restoration", .catalog(.restoreGaps), 432),
             ("equalizer", .catalog(.equalizer), 702)
         ]
         for (name, effect, height) in sheets {
             let audition = EffectAudition(player: SilentPlayback(), defaults: defaults)
             let panel = NSWindow(contentViewController: ShortcutSurface.hosting(
                 EffectEditor(effect: effect, editor: editor, named: nil, audition: audition) {}
-                    .defaultAppStorage(defaults), sizing: []))
+                    .defaultAppStorage(defaults), sizing: height == nil ? nil : []))
             panel.isReleasedWhenClosed = false
             defer { panel.close() }
             panel.title = effect.title
-            panel.setContentSize(.init(width: 620, height: height))
+            if let height {
+                panel.setContentSize(.init(width: 620, height: height))
+            } else {
+                let size = try #require(panel.contentView?.fittingSize)
+                #expect((450...540).contains(size.width) && (170...300).contains(size.height))
+                panel.setContentSize(size)
+            }
             panel.contentView?.layoutSubtreeIfNeeded()
             let actions = InterfaceShortcuts().controls(in: panel)
             #expect(actions.contains { $0.target.title.contains("Listening Options") }, "\(actions.map(\.target.title))")
@@ -442,5 +456,324 @@ extension AuditionComparisonTests {
             try captureQualityWindow(panel, name: name + "-dark", appearance: .darkAqua)
         }
         try inspectEditSheet(ChainForm(editor: editor) {}.defaultAppStorage(defaults), "effect-chain", 610, 510)
+    }
+}
+
+extension AuditionComparisonTests {
+    private struct TestDisclosure: View {
+        let route: ShortcutTarget
+        let disabled: Bool
+        let action: () -> Void
+        @State private var open = false
+
+        var body: some View {
+            VStack {
+                Button("Additional Options") { open.toggle() }
+                    .revealShortcuts([route], whenExpanded: $open)
+                if open {
+                    Button("Adjust", action: action)
+                        .accessibilityIdentifier("processing.test").disabled(disabled)
+                }
+            }.shortcutScope("Test disclosure")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func assignedActionOpensDisclosureAndRechecksItsEnabledState(disabled: Bool) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let target = ShortcutTarget(kind: "control", context: "Test disclosure", name: "processing.test", action: "Activate")
+        let store = ShortcutStore(defaults: defaults)
+        try store.assign(.init("q"), to: target, replacingConflict: true)
+        var calls = 0
+        let fixture = TestDisclosure(route: target, disabled: disabled) { calls += 1 }
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(fixture))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let router = InterfaceShortcuts()
+        #expect(!router.visibleControls(in: window).contains { $0.target == target })
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+                                               isARepeat: false, keyCode: 12))
+        try #require(router.handle(key, store: store, keyWindow: window))
+        await ShortcutDisclosure.pending(in: window)?.value
+        #expect(router.visibleControls(in: window).contains { $0.target == target && $0.enabled != disabled })
+        #expect(calls == (disabled ? 0 : 1))
+    }
+}
+
+extension AuditionComparisonTests {
+    @Test func aHiddenCompressorParameterCanBeFocusedCorrectedResetAndApplied() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let clip = try AudioClip(samples: [[0.25, 0.5, 0.4], [0.5, 0.4, 0.3]], sampleRate: 48_000)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: clip, displayName: "audit-demo.wav", speech: speech, defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        editor.select(0..<3)
+        let model = EffectAudition(player: SilentPlayback(), defaults: defaults)
+        let form = EffectEditor(effect: .basic(.compressor), editor: editor, named: nil, audition: model) {}
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(form.defaultAppStorage(defaults), sizing: []))
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.title = "Compressor"
+        panel.setContentSize(.init(width: 520, height: 510))
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let router = InterfaceShortcuts(), store = ShortcutStore(defaults: defaults)
+        func target(_ id: String, _ verb: String = "Activate") -> ShortcutTarget {
+            .init(kind: "control", context: "Compressor", name: id, action: verb)
+        }
+        let focus = target("effectParameter.knee.entry", "Focus")
+        try store.assign(.init("q"), to: focus, replacingConflict: true)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+                                                 isARepeat: false, keyCode: 12))
+        try #require(router.handle(event, store: store, keyWindow: panel))
+        await ShortcutDisclosure.pending(in: panel)?.value
+        panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(router.visibleControls(in: panel).contains { $0.target == focus }, "\(router.visibleControls(in: panel).map(\.target.title))")
+        let field = try #require(panel.firstResponder as? NSTextView)
+        field.selectAll(nil)
+        field.insertText("1.2oops", replacementRange: field.selectedRange())
+        await Task.yield()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let disabled = router.visibleControls(in: panel)
+        #expect(disabled.contains { $0.target == target("Apply") && !$0.enabled })
+        #expect(disabled.contains { $0.target == target("effect.preview") && !$0.enabled })
+        #expect(editor.waveformRevision == 0)
+        try captureQualityWindow(panel, name: "compressor-invalid", appearance: .aqua)
+        field.selectAll(nil)
+        field.insertText("6", replacementRange: field.selectedRange())
+        await Task.yield()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let action = try #require(router.visibleControls(in: panel).first { $0.target == target("processing.reset.knee") })
+        try #require(action.enabled && action.perform())
+        await Task.yield()
+        panel.setContentSize(.init(width: 630, height: 532))
+        panel.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(panel, name: "compressor-options", appearance: .aqua)
+        try captureQualityWindow(panel, name: "compressor-options-dark", appearance: .darkAqua)
+        let apply = try #require(router.visibleControls(in: panel).first { $0.target == target("Apply") })
+        try #require(apply.enabled && apply.perform())
+        let finished = ContinuousClock.now.advanced(by: .seconds(4))
+        while editor.isBusy && ContinuousClock.now < finished { await Task.yield() }
+        #expect(editor.waveformRevision == 1)
+        #expect(defaults.dictionary(forKey: "effect.last.Compressor")?["knee"] as? Double == 0)
+    }
+
+    @Test func processingNumbersAcceptLocalDecimalsWithoutConvertingIncompleteInputToZero() {
+        let french = Locale(identifier: "fr_FR")
+        #expect(ProcessingNumber.parse(" −3,75 ", locale: french) == -3.75)
+        #expect(ProcessingNumber.parse("2.5", locale: french) == 2.5)
+        for invalid in ["", "-", "NaN", "Inf", "1e", "3.5dB"] {
+            #expect(ProcessingNumber.parse(invalid, locale: french) == nil)
+        }
+    }
+}
+
+extension AuditionComparisonTests {
+    /// Work through the real sheet so a stale numeric draft cannot escape
+    /// into an audition, a saved preset or a destructive edit.
+    @Test func envelopeFieldsKeepTheirPointWhileAnEditIsIncomplete() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let effect = EffectDefinition.catalog(.spectrum)
+        defaults.set("last", forKey: "effect.start." + effect.title)
+        defaults.set(["dynamicSpectrum": 1.0], forKey: "effect.last." + effect.title)
+        let audio = try AudioClip.silence(frames: 8192, sampleRate: 48_000, channels: 2)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: audio, displayName: "Demo", speech: speech, defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        editor.select(0..<audio.frameCount)
+        let view = EffectEditor(effect: effect, editor: editor, named: nil, audition: EffectAudition(player: SilentPlayback())) {}
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = effect.title
+        window.setContentSize(.init(width: 560, height: 720))
+        let router = InterfaceShortcuts()
+        func action(_ name: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let controls = router.controls(in: window)
+            return try #require(controls.first {
+                $0.target.controlName == name && ($0.target.controlAction == "Focus" || $0.target.controlAction == "Activate")
+            }, "\(controls.map(\.target.title))")
+        }
+        try #require(action("spectrumKeyframe.add").perform())
+        await Task.yield()
+        try captureQualityWindow(window, name: "spectrum-curve", appearance: .aqua)
+        for (name, draft) in [("spectrumKeyframe.time", "100"), ("effectCurve.level", "-"),
+                              ("effectCurve.position", "0"), ("effectCurve.graphMin", "31")] {
+            try #require(action(name).perform())
+            await ShortcutDisclosure.pending(in: window)?.value
+            let field = try #require(window.firstResponder as? NSTextView)
+            field.selectAll(nil)
+            field.insertText(draft, replacementRange: field.selectedRange())
+            await Task.yield()
+            #expect(try !action("Apply").enabled)
+            #expect(try !action("effect.preview").enabled)
+            #expect(try !action("spectrumKeyframe.remove").enabled)
+            if name == "effectCurve.graphMin" {
+                window.setContentSize(.init(width: 520, height: 540))
+                try captureQualityWindow(window, name: "spectrum-curve-unfinished", appearance: .darkAqua)
+            }
+            try #require(action("processing.reset." + name).perform())
+            await Task.yield()
+            #expect(try action("Apply").enabled)
+            #expect(try action("spectrumKeyframe.remove").enabled)
+        }
+    }
+
+    @Test func clipboardOverlapResetRestoresAUsableJoinAndDisabledApplyPreservesAudio() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let audio = try AudioClip.silence(frames: 16_000, sampleRate: 8_000, channels: 1)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: audio, displayName: "Demo", speech: speech, defaults: defaults, audio: SilentPlayback())
+        let prior = EditorSession.clipboard
+        defer { editor.close(); EditorSession.clipboard = prior }
+        editor.select(0..<audio.frameCount)
+        EditorSession.clipboard = audio
+        let view = CrossfadeSheet(session: editor)
+        let host = ShortcutSurface.hosting(view)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(host.view.fittingSize)
+        let router = InterfaceShortcuts()
+        func action(_ name: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let controls = router.controls(in: window)
+            return try #require(controls.first {
+                $0.target.controlName == name && ($0.target.controlAction == "Focus" || $0.target.controlAction == "Activate")
+            }, "\(controls.map(\.target.title))")
+        }
+        try captureQualityWindow(window, name: "clipboard-crossfade", appearance: .aqua)
+        try #require(action("Overlap in seconds").perform())
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.selectAll(nil)
+        field.insertText("3", replacementRange: field.selectedRange())
+        await Task.yield()
+        #expect(try !action("crossfade.preview").enabled)
+        #expect(try !action("Apply").perform())
+        #expect(editor.clip.frameCount == audio.frameCount)
+        window.setContentSize(.init(width: 410, height: 270))
+        try captureQualityWindow(window, name: "clipboard-crossfade-invalid", appearance: .darkAqua)
+        try #require(action("processing.reset.clipboardOverlap").perform())
+        await Task.yield()
+        try #require(action("Apply").perform())
+        let deadline = ContinuousClock.now + .seconds(5)
+        while editor.isBusy && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(editor.clip.frameCount == 24_000)
+        #expect(editor.selection == 0..<24_000)
+    }
+}
+
+extension AuditionComparisonTests {
+    /// Opening a named chain through Run Command uses the same draft and
+    /// library as choosing its name in the sheet. No audio changes on open.
+    @Test func openingANamedChainEditsTheChosenStepsAndAppliesOnlyOnRequest() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let effect = EffectDefinition.basic(.gain)
+        let half = BuiltInStep(title: effect.title, values: ["value": -6.020599913279624])
+        ProjectEffectLibrary.saveChain([half], named: "Half volume", in: defaults)
+        let audio = try AudioClip(samples: [[0.5, -0.25, 0.75, -0.5]], sampleRate: 48_000)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: audio, displayName: "audit-demo.wav", speech: speech,
+                                   defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        editor.select(1..<3)
+        var closed = false
+        let form = ChainForm(editor: editor, presetName: "Half volume") { closed = true }
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(form.defaultAppStorage(defaults), sizing: []))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(.init(width: 660, height: 485))
+        defer { window.close() }
+        await Task.yield()
+        func operation(_ name: String, _ verb: String = "Activate") throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let target = ShortcutTarget(kind: "control", context: "Effect Chain", name: name, action: verb)
+            let actions = InterfaceShortcuts().controls(in: window)
+            return try #require(actions.first { $0.target == target })
+        }
+        #expect(try operation("effectParameter.value.entry", "Focus").enabled)
+        #expect(try operation("effectParameter.value.slider", "Increase").enabled)
+        #expect(try operation("Chain steps", "Focus").enabled)
+        #expect(try operation("processing.reset.value").enabled)
+        #expect(!closed && editor.waveformRevision == 0)
+        try captureQualityWindow(window, name: "chain-loaded", appearance: .aqua)
+        try captureQualityWindow(window, name: "chain-loaded-dark", appearance: .darkAqua)
+        // Save only the selected step into the normal effect library.
+        // The chain name and all values must remain intact.
+        try #require(operation("processing.stepName", "Focus").perform())
+        let entry = try #require(window.firstResponder as? NSTextView)
+        entry.selectAll(nil)
+        entry.insertText("Half level", replacementRange: entry.selectedRange())
+        await Task.yield()
+        try #require(operation("processing.saveStep").perform())
+        await Task.yield()
+        #expect(ProjectEffectLibrary.writable(effect, in: defaults)["Half level"] == half.values)
+        #expect(try operation("processing.removeStep").enabled)
+        #expect(ProjectEffectLibrary.chains(in: defaults)["Half volume"] == [half])
+        let apply = try operation("Apply Chain")
+        try #require(apply.enabled && apply.perform())
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while editor.isBusy, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(closed)
+        #expect(editor.clip.interleaved(0..<4) == [0.5, -0.125, 0.375, -0.5])
+        #expect(editor.selection == 1..<3)
+    }
+
+    @Test func removingAProjectChainRevealsTheInheritedDefinitionAndKeepsOtherNames() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let original = [BuiltInStep(title: WaveEffect.gain.rawValue, values: ["value": 2])]
+        let attached = [BuiltInStep(title: WaveEffect.gain.rawValue, values: ["value": 3])]
+        ProjectEffectLibrary.saveChain(original, named: "Interview", in: defaults)
+        let project = ProjectPreferences(application: defaults, suite: domain)
+        ProjectEffectLibrary.saveChain(attached, named: "Interview", in: project.defaults)
+        ProjectEffectLibrary.saveChain(attached, named: "Music", in: project.defaults)
+        #expect(ProjectEffectLibrary.chains(in: project.defaults)["Interview"] == attached)
+        ProjectEffectLibrary.removeChain("Interview", in: project.defaults)
+        #expect(ProjectEffectLibrary.chains(in: project.defaults)["Interview"] == original)
+        #expect(ProjectEffectLibrary.writableChains(in: project.defaults) == ["Music": attached])
+        #expect(ProjectEffectLibrary.chains(in: defaults) == ["Interview": original])
+    }
+}
+
+
+extension AuditionComparisonTests {
+    @Test func selectionPluginOpensWithTheRequestedInsertAndAppliesOnlyOnCommand() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = try AudioClip.silence(frames: 48_000, sampleRate: 48_000, channels: 2)
+        let preview = PluginAudition(audio: source, channels: [0, 1], options: .init(defaults: defaults))
+        let insert = PluginInsert(descriptor: .init(name: "High-pass Filter", manufacturer: "Apple",
+            type: kAudioUnitType_Effect, subtype: kAudioUnitSubType_HighPassFilter, vendor: kAudioUnitManufacturer_Apple))
+        var saved: [PluginInsert] = []
+        let controller = PluginWindows.shared.controller(for: [insert], title: "Selection Plug-in Chain",
+            preview: preview, defaults: defaults) { saved = $0 }
+        let panel = try #require(controller.window as? NSPanel)
+        defer { panel.close() }
+        #expect(!panel.isFloatingPanel)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let controls = InterfaceShortcuts().controls(in: panel)
+        #expect(controls.contains { $0.target.controlName == "Open Plug-in Editor" && $0.enabled })
+        #expect(controls.contains { $0.target.controlName == "plugInChain.preview" && $0.enabled })
+        #expect(saved.isEmpty)
+        try captureQualityWindow(panel, name: "selection-insert", appearance: .aqua)
+        try captureQualityWindow(panel, name: "selection-insert-dark", appearance: .darkAqua)
+        let apply = try #require(controls.first { $0.target.controlName == "Apply" })
+        #expect(apply.perform())
+        #expect(saved == [insert])
     }
 }

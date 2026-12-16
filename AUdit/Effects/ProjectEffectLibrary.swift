@@ -130,14 +130,27 @@ import Foundation
         ProjectPreferences.owner(of: defaults)?.effects.missing.chains.sorted() ?? []
     }
 
+    /// Only the writable part of the library belongs to this settings
+    /// scope. Removing a project copy can reveal an inherited chain.
+    static func writableChains(in defaults: UserDefaults) -> ChainLibrary {
+        if let project = ProjectPreferences.owner(of: defaults) {
+            return decoded(project.storedValue(chainsKey) as? Data) ?? [:]
+        }
+        return decoded(defaults.data(forKey: chainsKey)) ?? [:]
+    }
+
+    static func removeChain(_ name: String, in defaults: UserDefaults) {
+        var library = writableChains(in: defaults)
+        guard library.removeValue(forKey: name) != nil else { return }
+        if library.isEmpty { defaults.removeObject(forKey: chainsKey) }
+        else if let data = try? JSONEncoder().encode(library) { defaults.set(data, forKey: chainsKey) }
+    }
+
     /// Store a single chosen chain. Saving to a project never serialises the
     /// entire inherited library or changes an application preset.
     static func saveChain(_ steps: [BuiltInStep], named name: String, in defaults: UserDefaults) {
         guard validChain(steps), ProjectPreferenceSchema.Rule.name(name) else { return }
-        let data: Data?
-        if let project = ProjectPreferences.owner(of: defaults) { data = project.storedValue(chainsKey) as? Data }
-        else { data = defaults.data(forKey: chainsKey) }
-        var library = decoded(data) ?? [:]
+        var library = writableChains(in: defaults)
         guard library[name] != steps else { return }
         library[name] = steps
         if let data = try? JSONEncoder().encode(library) { defaults.set(data, forKey: chainsKey) }

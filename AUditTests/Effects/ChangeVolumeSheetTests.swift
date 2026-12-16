@@ -1,5 +1,4 @@
 import AppKit
-import AVFAudio
 import Testing
 @testable import AUdit
 
@@ -18,7 +17,8 @@ import Testing
 
         let samples = [Float](repeating: 0.00001, count: 48_000)
         let sound = try AudioClip(samples: [samples], sampleRate: 48_000)
-        let editor = EditorSession(clip: sound, displayName: "Change Volume")
+        let playback = SilentPlayback()
+        let editor = EditorSession(clip: sound, displayName: "Change Volume", audio: playback)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 420),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -30,18 +30,15 @@ import Testing
         }
         let selected = 12_000..<36_000
         editor.select(selected)
-        let hasOutput = withExtendedLifetime(AVAudioEngine()) { engine in
-            engine.outputNode.outputFormat(forBus: 0).channelCount > 0
-        }
-        if hasOutput {
-            editor.play(rate: 1, from: 12_000)
-            #expect(editor.transportLabel == "Playing")
-        }
+        // Opening controls leaves the original playing. Only starting
+        // a preview should take over the transport.
+        editor.play(rate: 1, from: selected.lowerBound)
+        try #require(playback.isRunning)
 
         EffectWindows.show(.basic(.gain), editor: editor, in: window)
         let firstSheet = try #require(window.attachedSheet)
         #expect(firstSheet.title == "Change Volume")
-        #expect(editor.transportLabel == "Paused")
+        #expect(editor.transportLabel == "Playing" && playback.isRunning)
         EffectWindows.show(.basic(.gain), editor: editor, in: window)
         #expect(window.sheets.count == 1)
         try press(53, "\u{1B}", in: firstSheet)
@@ -101,16 +98,28 @@ import Testing
         #expect(values[1...3].allSatisfy { abs($0 - pow(10, -6.0 / 20)) < 1e-12 })
     }
 
-    @Test func aCancelledPreviewCannotOverwriteItsReplacement() async throws {
+    @Test(.timeLimit(.minutes(1))) func aCancelledPreviewCannotOverwriteItsReplacement() async throws {
         let source = try AudioClip.silence(frames: 16, sampleRate: 8000, channels: 1)
         let editor = EditorSession(clip: source, displayName: "Preview")
-        let player = EffectAudition()
+        let player = EffectAudition(player: SilentPlayback())
         defer { player.stop(); editor.close() }
         editor.select(0..<16)
+        // Replacing a task before it starts would exercise only the
+        // early cancellation check. Wait until the first renderer is
+        // actually running. Cancellation ends its AsyncStream iteration.
+        let started = AsyncStream<Void>.makeStream()
+        let pending = AsyncStream<Void>.makeStream()
+        defer {
+            started.continuation.finish()
+            pending.continuation.finish()
+        }
         player.play(.processed, editor: editor, needsFullSelection: true) { _ in
-            try await Task.sleep(for: .seconds(30))
+            started.continuation.yield()
+            for await _ in pending.stream {}
             throw AudioEditError.invalidParameter
         }
+        var starts = started.stream.makeAsyncIterator()
+        try #require(await starts.next() != nil)
         player.play(.processed, editor: editor, needsFullSelection: true, refreshing: true) { _ in
             throw AudioEditError.invalidRange
         }

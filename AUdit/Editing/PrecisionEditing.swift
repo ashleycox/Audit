@@ -18,7 +18,22 @@ import SwiftUI
         panel.contentViewController = ShortcutSurface.hosting(view, sizing: [])
         panel.contentMinSize = size
         panel.setContentSize(size)
-        parent.beginSheet(panel)
+        present(panel, on: parent)
+    }
+
+    /// The editor owns its bookmark, including the current insertion
+    /// point, and observes the end of every sheet. Let it decide whether a
+    /// new focus request supersedes the bookmark. Standalone panels can
+    /// only restore a responder that still belongs to the same window.
+    static func present(_ panel: NSPanel, on parent: NSWindow, finished: (() -> Void)? = nil) {
+        let invoker = parent.firstResponder
+        if let editor = parent as? DocumentWindow { _ = editor.focusRoute }
+        parent.beginSheet(panel) { [weak parent, weak invoker] _ in
+            finished?()
+            guard let parent, !(parent is DocumentWindow), parent.isKeyWindow, parent.attachedSheet == nil,
+                  parent.firstResponder === parent, let view = invoker as? NSView, view.window === parent else { return }
+            parent.makeFirstResponder(view)
+        }
     }
 }
 

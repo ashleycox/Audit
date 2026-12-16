@@ -350,3 +350,23 @@ extension EffectsRackTests {
         #expect(opened.unavailableInsertNames([descriptor]) == ["Piano, insert 1, Example Echo"])
     }
 }
+
+extension EffectsRackTests {
+    /// The values shown by Measure A/B must be pre-match, even if playback
+    /// has loudness matching enabled. The measurement never starts transport.
+    @MainActor @Test func rackMeasurementsPreserveTheUnmatchedRenderAndTheInput() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let audio = try AudioClip(samples: [[0.25, -0.5, 0.5, -0.25]], sampleRate: 48_000)
+        let model = RackEditor(audio: audio, defaults: defaults, player: SilentPlayback())
+        model.listening.match = true
+        model.add(.effect(.init(title: WaveEffect.gain.rawValue, values: ["value": -6.020599913279624])))
+        let reading = try await model.measurement()()
+        #expect(reading.original.frames == 4 && reading.processed.frames == 4)
+        #expect(reading.original.channels.first?.peak == 0.5)
+        #expect(reading.processed.channels.first?.peak == 0.25)
+        #expect(model.preview.original == nil && model.task == nil)
+        #expect(model.audio.interleaved(0..<4) == [0.25, -0.5, 0.5, -0.25])
+    }
+}

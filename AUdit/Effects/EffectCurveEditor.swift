@@ -3,20 +3,33 @@ import SwiftUI
 struct EffectCurveEditor: View {
     let kind: EffectEnvelope
     @Binding var values: [String: Double]
+    let drafts: ProcessingDrafts
+    let host: ParameterHost
+    var step: UUID?
+
     var body: some View {
         if kind == .spectrum && values["dynamicSpectrum"] == 1 {
-            SpectrumKeyframeEditor(values: $values)
-        } else { CurvePointEditor(kind: kind, values: $values) }
+            SpectrumKeyframeEditor(values: $values, drafts: drafts, host: host, step: step)
+        } else { CurvePointEditor(kind: kind, values: $values, drafts: drafts, host: host, step: step) }
     }
 }
 
 struct CurvePointEditor: View {
     let kind: EffectEnvelope
     @Binding var values: [String: Double]
-    @State private var selection = 0
+    let drafts: ProcessingDrafts
+    let host: ParameterHost
+    let step: UUID?
+    @State private var showRange = false
+    private var selection: Int {
+        get { drafts.selected(step, "effectCurve.point") }
+        nonmutating set { drafts.select(newValue, in: step, "effectCurve.point") }
+    }
+    private var valid: Bool { drafts.validCurve(step) }
     @State private var dragging = false
     private var graphMinimum: Double? {
-        guard let value = values["graphMin"], kind.yRange.contains(value), value < (values["graphMax"] ?? kind.yRange.upperBound) else { return nil }
+        guard let value = values["graphMin"], kind.yRange.contains(value), value < kind.yRange.upperBound,
+              value < (values["graphMax"] ?? kind.yRange.upperBound) else { return nil }
         return value
     }
     private var graphMaximum: Double? {
@@ -29,25 +42,8 @@ struct CurvePointEditor: View {
             let points = curve.points, index = min(selection, points.count - 1)
             let range = positionRange(at: index, in: points)
             VStack(alignment: .leading, spacing: 8) {
-                graph(curve, selected: index)
-                if kind.logarithmic {
-                    DisclosureGroup("Graph range") {
-                        HStack {
-                            LabeledContent("Minimum (dB)") {
-                                TextField("Minimum displayed level", value: Binding(get: { graphMinimum ?? kind.yRange.lowerBound },
-                                    set: { value in
-                                        if kind.yRange.contains(value), value < (graphMaximum ?? kind.yRange.upperBound) { values["graphMin"] = value }
-                                    }), format: .number).accessibilityIdentifier("effectCurve.graphMin")
-                            }
-                            LabeledContent("Maximum (dB)") {
-                                TextField("Maximum displayed level", value: Binding(get: { graphMaximum ?? kind.yRange.upperBound },
-                                    set: { value in
-                                        if kind.yRange.contains(value), value > (graphMinimum ?? kind.yRange.lowerBound) { values["graphMax"] = value }
-                                    }), format: .number).accessibilityIdentifier("effectCurve.graphMax")
-                            }
-                        }
-                    }
-                }
+                graph(curve, selected: index).disabled(!valid)
+                if kind.logarithmic { graphRange }
                 HStack {
                     Picker("Point", selection: Binding(get: { index }, set: { selection = $0 })) {
                         ForEach(points.indices, id: \.self) { Text("\($0 + 1) of \(points.count)").tag($0) }
@@ -70,34 +66,69 @@ struct CurvePointEditor: View {
                     }.disabled(points.count == 2 || (!kind.logarithmic && range == nil))
                     .accessibilityIdentifier("effectCurve.remove")
                 }
-                Grid(alignment: .leading) {
-                    GridRow {
-                        Text(kind.xLabel)
-                        TextField(kind.xLabel, value: Binding(get: { points[index].x }, set: { x in
-                            guard let range, range.contains(x) else { return }
-                            var next = points
-                            next[index].x = x
-                            update(next, selecting: index)
-                        }), format: .number.precision(.fractionLength(0...8)))
-                        .disabled(range == nil).accessibilityIdentifier("effectCurve.position")
-                    }
-                    GridRow {
-                        Text(kind.yLabel)
-                        TextField(kind.yLabel, value: Binding(get: { points[index].y }, set: { y in
-                            guard kind.yRange.contains(y) else { return }
-                            var next = points
-                            next[index].y = y
-                            update(next, selecting: index)
-                        }), format: .number.precision(.fractionLength(0...8)))
-                        .accessibilityIdentifier("effectCurve.level")
-                    }
-                }
+                .disabled(!valid)
+                // Reset the position halfway between its neighbours, with
+                // fixed endpoints for normalised time. A level reset samples
+                // the factory curve at the current position.
+                let x = points[index].x
+                let resetX = initialPosition(index, in: points)
+                let initialY = (try? kind.read([:]))?.value(at: x) ?? points[index].y
+                ProcessingValue(parameter: .init("effectCurve.position", kind.xLabel, range ?? x...x, resetX),
+                                value: Binding(get: { x }, set: { value in
+                    guard let range, range.contains(value) else { return }
+                    var next = points
+                    next[index].x = value
+                    update(next, selecting: index)
+                }), drafts: drafts, identifier: "effectCurve.position", step: step, labelWidth: 144)
+                .disabled(range == nil)
+                ProcessingValue(parameter: .init("effectCurve.level", kind.yLabel, kind.yRange, initialY),
+                                value: Binding(get: { points[index].y }, set: { value in
+                    var next = points
+                    next[index].y = value
+                    update(next, selecting: index)
+                }), drafts: drafts, identifier: "effectCurve.level", step: step, labelWidth: 144)
             }
         } else {
             Button("Reset Invalid Curve") {
                 values = values.filter { !$0.key.hasPrefix("curve.") }
                 selection = 0
             }.accessibilityIdentifier("effectCurve.reset")
+        }
+    }
+
+    private func initialPosition(_ index: Int, in points: [EnvelopePoint]) -> Double {
+        guard let range = positionRange(at: index, in: points) else { return points[index].x }
+        // A frequency endpoint has only one neighbour. Restore the first
+        // or last position of the supplied curve if it still fits.
+        if index == 0 || index == points.count - 1 {
+            guard let factory = try? kind.read([:]) else { return points[index].x }
+            let endpoint = factory.points[index == 0 ? 0 : factory.points.count - 1].x
+            return min(range.upperBound, max(range.lowerBound, endpoint))
+        }
+        let a = points[index - 1].x, b = points[index + 1].x
+        return min(range.upperBound, max(range.lowerBound, kind.logarithmic ? sqrt(a * b) : a + (b - a) / 2))
+    }
+
+    private var graphRange: some View {
+        let floor = graphMinimum ?? kind.yRange.lowerBound
+        let ceiling = graphMaximum ?? kind.yRange.upperBound
+        let unit = kind == .noise ? "dBFS" : "dB"
+        let low = EffectParameter("effectCurve.graphMin", "Minimum (\(unit))", kind.yRange.lowerBound...ceiling.nextDown, kind.yRange.lowerBound)
+        let high = EffectParameter("effectCurve.graphMax", "Maximum (\(unit))", floor.nextUp...kind.yRange.upperBound, kind.yRange.upperBound)
+        let targets = [low, high].flatMap { p in
+            [ShortcutTarget(kind: "control", context: host.scope, name: p.id, action: "Focus", label: p.label),
+             ShortcutTarget(kind: "control", context: host.scope, name: "processing.reset." + p.id,
+                            action: "Activate", label: "Reset " + p.label)]
+        }
+        return DisclosureGroup("Graph range", isExpanded: $showRange) {
+            ProcessingValue(parameter: low, value: Binding(get: { floor }, set: { values["graphMin"] = $0 }),
+                            drafts: drafts, identifier: low.id, step: step, labelWidth: 144)
+            ProcessingValue(parameter: high, value: Binding(get: { ceiling }, set: { values["graphMax"] = $0 }),
+                            drafts: drafts, identifier: high.id, step: step, labelWidth: 144)
+        }
+        .revealShortcuts(targets, whenExpanded: $showRange)
+        .onChange(of: drafts[step, low.id] != nil || drafts[step, high.id] != nil, initial: true) {
+            if drafts[step, low.id] != nil || drafts[step, high.id] != nil { showRange = true }
         }
     }
 
@@ -145,7 +176,7 @@ struct CurvePointEditor: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 let size = geometry.size
-                guard size.width > 10 && size.height > 10 else { return }
+                guard valid, size.width > 10 && size.height > 10 else { return }
                 var index = selected, next = points
                 let fraction = min(1, max(0, (drag.location.x - 5) / (size.width - 10)))
                 let axis = low + fraction * (high - low)

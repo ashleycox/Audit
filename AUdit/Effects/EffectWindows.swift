@@ -37,16 +37,6 @@ enum EffectWindows {
 
     static func show(_ effect: EffectDefinition, editor: EditorSession, in parent: NSWindow? = NSApp.mainWindow, presetName: String? = nil) {
         guard let parent, parent.attachedSheet == nil, !editor.selection.isEmpty, !editor.isBusy, effect.supports(channels: editor.selectedChannels.count) else { return }
-        if effect.changesFormat && (editor.selection != 0..<editor.clip.frameCount || editor.selectedChannels.count != editor.clip.channelCount) {
-            let alert = NSAlert()
-            alert.messageText = "Change the whole sound?"
-            alert.informativeText = "Sample rate applies to the entire document."
-            alert.addButton(withTitle: "Select All and Continue")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            editor.navigation.channelScope = nil
-            editor.select(0..<editor.clip.frameCount)
-        }
         // Keep listening while choosing an effect. Preview takes over the transport.
         let panel = NSPanel()
         let view = EffectEditor(effect: effect, editor: editor, named: presetName) { [weak panel] in
@@ -55,12 +45,7 @@ enum EffectWindows {
         }
         panel.contentViewController = ShortcutSurface.hosting(view.defaultAppStorage(editor.defaults))
         panel.title = effect.title
-        let invoker = parent.firstResponder
-        parent.beginSheet(panel) { [weak parent, weak invoker] _ in
-            guard let parent, parent.isVisible, parent.attachedSheet == nil else { return }
-            if let view = invoker as? NSView, view.window === parent, parent.makeFirstResponder(view) { return }
-            if parent is DocumentWindow { FloatingTransport.focusWaveform(in: parent) }
-        }
+        AudioEditSheet.present(panel, on: parent)
     }
 }
 
@@ -73,6 +58,7 @@ struct EffectEditor: View {
     @State private var presets: [String: [String: Double]]
     @State private var presetName = ""
     @State private var presetProblem: String?
+    @State private var drafts = ProcessingDrafts()
     @State private var audition: EffectAudition
 
     init(effect: EffectDefinition, editor: EditorSession, named: String?, audition: EffectAudition? = nil, dismiss: @escaping () -> Void) {
@@ -105,64 +91,61 @@ struct EffectEditor: View {
     // Check every target channel count in a project, since tracks may have different
     // layouts. Clipboard and format constraints also gate application.
     private var valid: Bool {
-        presetProblem == nil && !editor.isBusy && !editor.selection.isEmpty &&
+        drafts.valid && presetProblem == nil && !needsWholeDocument && !editor.isBusy && !editor.selection.isEmpty &&
             (editor.projectTarget?.channelCounts ?? [editor.selectedChannels.count]).allSatisfy { effect.accepts(values, channels: $0) } &&
             filterFormatIssue == nil &&
             (!effect.requiresClipboard(values) || (EditorSession.clipboard?.frameCount ?? 0) > 0)
     }
 
+    private var needsWholeDocument: Bool {
+        effect.changesFormat && (editor.selection != 0..<editor.clip.frameCount || editor.selectedChannels.count != editor.clip.channelCount)
+    }
+
     private var filterFormatIssue: String? { effect.filterFormatIssue(values, rate: editor.clip.sampleRate) }
 
+    private var compact: Bool { if case .basic(.gain) = effect { true } else { false } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(effect.title).font(.title2.bold())
-            EffectTargetReadout(editor: editor, audition: audition, identifier: "effect.previewContext")
-            if case .basic(.gain) = effect, let decibels = values["value"], decibels.isFinite {
-                LabeledContent("Amplitude", value: pow(10, decibels / 20).formatted(.percent.precision(.fractionLength(0...2))))
-            }
-            if case .catalog(.autoGain) = effect, audition.mode == .processed, !audition.channelGains.isEmpty {
-                DisclosureGroup("Preview gain by channel") {
-                    ScrollView {
-                        VStack(alignment: .leading) {
-                            ForEach(Array(audition.channelGains.enumerated()), id: \.offset) { index, gain in
-                                let ch = editor.selectedChannels.indices.contains(index) ? editor.selectedChannels[index] + 1 : index + 1
-                                if let gain, gain > 0 {
-                                    let percent = gain.formatted(.percent.precision(.fractionLength(1)))
-                                    let level = (20 * log10(gain)).formatted(.number.precision(.fractionLength(1)))
-                                    Text("Channel \(ch), \(percent), \(level) dB")
-                                } else { Text("Channel \(ch), silence") }
-                            }
-                        }
-                    }.frame(maxHeight: 80)
-                }.accessibilityIdentifier("effectAutoGain.readings")
-            }
-            if case .basic(let kind) = effect, kind == .fadeIn || kind == .fadeOut {
-                let span = AudioEffects.FadeSpan(seconds: values["fadeDuration"] ?? 0, rate: editor.clip.sampleRate,
-                                                 frames: editor.selection.count, atEnd: kind == .fadeOut)
-                if span.requested > span.range.count {
-                    Text("Fade shortened from \(span.requested) to \(span.range.count) frames to fit the selection.")
-                } else {
-                    Text("Fade length: \(span.range.count) frames. Set duration to 0 for the whole selection.")
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(effect.title).font(.headline).accessibilityAddTraits(.isHeader)
+                if compact && editor.projectTarget == nil {
+                    Spacer()
+                    EffectTargetReadout(editor: editor).font(.callout)
                 }
             }
-            if case .basic(.normalize) = effect {
-                SelectionPeakReadout(editor: editor)
+            if presetProblem != nil || !effect.parameters(for: editor.selectedChannels.count).isEmpty { presetControls }
+            if !compact || editor.projectTarget != nil { EffectTargetReadout(editor: editor) }
+            if needsWholeDocument {
+                HStack {
+                    Text("Sample rate applies to every channel of the whole sound.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Select All and Continue") {
+                        audition.stop()
+                        editor.navigation.channelScope = nil
+                        editor.select(0..<editor.clip.frameCount)
+                    }
+                    .disabled(editor.isBusy)
+                }
             }
-            if case .catalog(let catalog) = effect, catalog == .matchVolume || catalog == .loudness {
-                LoudnessReadout(editor: editor, loudness: catalog == .loudness, settings: values)
-            }
+            if let presetProblem { EffectDependencyWarning(text: presetProblem) }
             if effect.requiresClipboard(values) {
-                Label((EditorSession.clipboard?.frameCount ?? 0) == 0 ? "Copy a reference recording before applying this effect." : "Using the audio clipboard",
-                      systemImage: "waveform")
+                if (EditorSession.clipboard?.frameCount ?? 0) == 0 {
+                    EffectDependencyWarning(text: "Copy a reference recording before applying this effect.")
+                } else {
+                    Label("Using the audio clipboard", systemImage: "waveform")
+                }
             }
-            if let presetProblem {
-                EffectDependencyWarning(text: presetProblem)
-            }
-            if presetProblem != nil || !effect.parameters(for: editor.selectedChannels.count).isEmpty {
-                presetControls
-                parameterControls
-            }
+            if compact {
+                // A gain field and a percentage do not need a scrolling
+                // container or the height of a multi-band filter.
+                EffectParameterForm(host: .effect(effect.title), effect: effect,
+                                    parameters: effect.visibleParameters(for: editor.selectedChannels.count, values: values),
+                                    values: $values, drafts: drafts, rate: editor.clip.sampleRate)
+                readouts
+            } else if !effect.parameters(for: editor.selectedChannels.count).isEmpty { parameterControls }
+            Divider()
+            EffectPreviewContext(editor: editor, audition: audition, identifier: "effect.previewContext")
             comparisonControls
             if isNoiseReduction {
                 Button((audition.mode == .alternateNoiseOutput ? "Stop " : "Play ") + alternateNoiseLabel) {
@@ -171,17 +154,16 @@ struct EffectEditor: View {
                 .accessibilityIdentifier("effect.previewComplementaryNoise")
                 .disabled(!valid && audition.mode != .alternateNoiseOutput)
             }
-            if let errorText = filterFormatIssue ?? audition.error { Text(errorText).foregroundStyle(.red) }
-            HStack {
-                Button(audition.mode == .processed ? "Stop Preview" : "Preview") {
-                    if audition.mode == .processed { audition.stop() } else { preview(.processed) }
-                }.accessibilityIdentifier("effect.preview").disabled(!valid && audition.mode != .processed)
-                Button(audition.mode == .original ? "Stop Original" : "Play Original") {
-                    if audition.mode == .original { audition.stop() } else { preview(.original) }
-                }.accessibilityIdentifier("effect.previewOriginal")
-                Spacer()
-                Button("Cancel") { audition.stop(); dismiss() }.keyboardShortcut(.cancelAction)
+            if let problem = audition.error { EffectDependencyWarning(text: problem) }
+            ProcessingActions(cancel: { audition.stop(); dismiss() }) {
+                if !effect.parameters(for: editor.selectedChannels.count).isEmpty {
+                    Button("Reset") { recall(name: "", settings: [:]) }
+                        .accessibilityIdentifier("processing.resetAll")
+                        .helpTag("Restore the effect’s factory values.")
+                }
+            } primary: {
                 Button("Apply to Audio") {
+                    guard valid else { return }
                     audition.stop()
                     let settings = values, noise = effect.requiresClipboard(values) ? EditorSession.clipboard : nil, channels = editor.selectedChannels, sourceCount = editor.clip.channelCount
                     // A toolbar choice can bypass the Presets menu. Save
@@ -196,9 +178,13 @@ struct EffectEditor: View {
                         return try await effect.render(input, values: settings, clipboard: profile)
                     }
                     dismiss()
-                }.accessibilityIdentifier("Apply").keyboardShortcut(.defaultAction).disabled(!valid)
+                }.accessibilityIdentifier("Apply").disabled(!valid)
             }
-        }.padding(24).frame(minWidth: 520)
+        }.padding(16).frame(minWidth: compact ? 476 : 500)
+        .shortcutScope(effect.title)
+        .onChange(of: drafts.valid) {
+            if !drafts.valid && audition.mode != .original { audition.stop() }
+        }
         .onChange(of: values) { _, _ in
             audition.invalidate()
             guard let mode = audition.mode, mode != .original else { return }
@@ -216,17 +202,15 @@ struct EffectEditor: View {
 
     private var comparisonControls: some View {
         @Bindable var audition = audition
-        return AuditionComparisonControls(mode: audition.mode, options: $audition.listening, detail: audition.status,
-                                          available: valid || audition.mode == .processed, processedLabel: processedLabel,
-                                          alternateLabel: alternateNoiseLabel,
-                                          measurement: { self.measureComparison() }, canMeasure: valid) {
-            preview(audition.mode == .processed ? .original : .processed)
-        }
+        return AuditionComparisonControls(scope: effect.title, previewID: "effect.preview",
+                                          mode: audition.mode, options: $audition.listening, detail: audition.status,
+                                          available: valid, originalAvailable: !editor.isBusy && !editor.selection.isEmpty,
+                                          measurement: { self.measureComparison() },
+                                          play: { preview($0 ? .original : .processed) }, stop: audition.stop)
     }
 
     private var presetControls: some View {
         let factory = EffectPresetStore.factory(for: effect)
-        let name = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
         return HStack {
             Menu("Presets") {
                 Button("Reset Parameters") { recall(name: "", settings: [:]) }
@@ -235,32 +219,87 @@ struct EffectEditor: View {
                         if let settings = presets[key] ?? factory[key] { recall(name: key, settings: settings) }
                     }
                 }
+            }.accessibilityIdentifier("Presets")
+            EffectPresetControls(kind: .effect, name: $presetName,
+                                 valid: drafts.valid && presetProblem == nil && effect.accepts(values, channels: editor.selectedChannels.count),
+                                 existing: { ProjectEffectLibrary.writable(effect, in: editor.defaults)[$0] != nil },
+                                 writable: { ProjectEffectLibrary.writable(effect, in: editor.defaults)[$0] != nil },
+                                 save: save) { key in
+                ProjectEffectLibrary.savePreset(nil, named: key, for: effect, in: editor.defaults)
+                presets = ProjectEffectLibrary.presets(effect, in: editor.defaults)
             }
-            TextField("Preset name", text: $presetName)
-            Button("Save Preset") {
-                ProjectEffectLibrary.savePreset(values, named: name, for: effect, in: editor.defaults)
-                presets = ProjectEffectLibrary.presets(effect, in: editor.defaults)
-                presetName = name
-            }.disabled(presetProblem != nil || !effect.accepts(values, channels: editor.selectedChannels.count) || name.isEmpty || name == "Default")
-            Button("Remove Preset", systemImage: "minus") {
-                ProjectEffectLibrary.savePreset(nil, named: name, for: effect, in: editor.defaults)
-                presets = ProjectEffectLibrary.presets(effect, in: editor.defaults)
-                presetName = ""
-            }.labelStyle(.iconOnly).disabled(ProjectEffectLibrary.writable(effect, in: editor.defaults)[name] == nil)
+        }
+    }
+
+    private func save(_ name: String) {
+        ProjectEffectLibrary.savePreset(values, named: name, for: effect, in: editor.defaults)
+        presets = ProjectEffectLibrary.presets(effect, in: editor.defaults)
+        presetName = name
+    }
+
+    @ViewBuilder private var readouts: some View {
+        if case .basic(.gain) = effect, let decibels = values["value"], decibels.isFinite {
+            LabeledContent("Amplitude", value: pow(10, decibels / 20).formatted(.percent.precision(.fractionLength(0...2))))
+                .accessibilityElement(children: .combine)
+        }
+        if case .catalog(.autoGain) = effect, audition.mode == .processed, !audition.channelGains.isEmpty {
+            DisclosureGroup("Preview gain by channel") {
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        ForEach(Array(audition.channelGains.enumerated()), id: \.offset) { index, gain in
+                            let ch = editor.selectedChannels.indices.contains(index) ? editor.selectedChannels[index] + 1 : index + 1
+                            if let gain, gain > 0 {
+                                let percent = gain.formatted(.percent.precision(.fractionLength(1)))
+                                let level = (20 * log10(gain)).formatted(.number.precision(.fractionLength(1)))
+                                Text("Channel \(ch), \(percent), \(level) dB")
+                            } else { Text("Channel \(ch), silence") }
+                        }
+                    }
+                }.frame(maxHeight: 80)
+            }.accessibilityIdentifier("effectAutoGain.readings")
+        }
+        if case .basic(let kind) = effect, kind == .fadeIn || kind == .fadeOut {
+            let span = AudioEffects.FadeSpan(seconds: values["fadeDuration"] ?? 0, rate: editor.clip.sampleRate,
+                                             frames: editor.selection.count, atEnd: kind == .fadeOut)
+            if span.requested > span.range.count {
+                Text("Fade shortened from \(span.requested) to \(span.range.count) frames to fit the selection.")
+            } else {
+                Text("Fade length: \(span.range.count) frames. Set duration to 0 for the whole selection.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        if case .basic(.normalize) = effect {
+            SelectionPeakReadout(editor: editor)
+        }
+        if case .catalog(let catalog) = effect, catalog == .matchVolume || catalog == .loudness {
+            LoudnessReadout(editor: editor, loudness: catalog == .loudness, settings: values)
         }
     }
 
     private var parameterControls: some View {
         let parameters = effect.visibleParameters(for: editor.selectedChannels.count, values: values)
         let kind = effect.envelope(for: values)
-        // Reserve a row for the collapsed inspector so the last fade
-        // parameter stays visible at the sheet’s preferred size.
-        var extras = kind == nil ? 10 : 240
-        if case .basic(let operation) = effect, operation == .fadeIn || operation == .fadeOut { extras += 36 }
-        if showsSpectrum { extras += 40 }
-        let height = min(320, CGFloat(parameters.count * 36 + extras))
+        let primaryCount = parameters.filter { !effect.additional($0.id) }.count
+        let hasExtra = primaryCount < parameters.count
+        var extras = kind == nil ? 6 : 245
+        if case .basic(let operation) = effect {
+            switch operation {
+            case .normalize: extras += 78
+            case .fadeIn, .fadeOut: extras += 80
+            case .gain: extras += 36
+            default: break
+            }
+        }
+        if case .catalog(let e) = effect, e == .loudness || e == .matchVolume { extras += 114 }
+        if showsSpectrum { extras += 60 }
+        if hasExtra { extras += 44 }
+        let height = min(390, CGFloat(primaryCount * 36 + extras))
         return ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                if let kind { EffectCurveEditor(kind: kind, values: $values, drafts: drafts, host: .effect(effect.title)) }
+                EffectParameterForm(host: .effect(effect.title), effect: effect, parameters: parameters,
+                                    values: $values, drafts: drafts, rate: editor.clip.sampleRate)
+                readouts
                 if case .catalog(.offset) = effect { OffsetScanButton(editor: editor, settings: $values) }
                 if case .basic(.pan) = effect { StereoBalanceInspector(editor: editor) }
                 EffectResponseReadout(effect: effect, settings: values, rate: editor.clip.sampleRate, frames: editor.selection.count)
@@ -271,46 +310,10 @@ struct EffectEditor: View {
                     EffectSpectrumInspector(editor: editor, fftSize: Int(exactly: values["fftSize"] ?? 1024) ?? 1024,
                                             currentPosition: values["profile"] == 1 ? values["time"] ?? 0 : nil)
                 }
-                if let kind { EffectCurveEditor(kind: kind, values: $values) }
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                    ForEach(parameters) { parameter in
-                        let binding = Binding(get: { values[parameter.id] ?? parameter.initial }, set: { effect.assignParameter(parameter, value: $0, to: &values) })
-                        if parameter.hasFixedChoices {
-                            GridRow { DiscreteEffectControl(parameter: parameter, value: binding).gridCellColumns(3) }
-                        } else {
-                            GridRow {
-                                Text(parameter.label)
-                                parameterSlider(parameter, value: binding)
-                                TextField(parameter.label, value: binding, format: .number.precision(.fractionLength(0...3)))
-                                    .accessibilityIdentifier("effectParameter." + parameter.id + ".entry")
-                                    .frame(width: 72).multilineTextAlignment(.trailing)
-                            }
-                        }
-                    }
-                }
-            }.padding(.vertical, 4)
-        }.frame(minHeight: min(96, height), idealHeight: height, maxHeight: height)
-            .layoutPriority(-1)
-    }
-
-    private func parameterSlider(_ parameter: EffectParameter, value: Binding<Double>) -> some View {
-        let slider = Binding(get: {
-            let number = value.wrappedValue
-            return number.isFinite ? min(parameter.range.upperBound, max(parameter.range.lowerBound, number)) : parameter.initial
-        }, set: { value.wrappedValue = $0 })
-        let lower = parameter.range.lowerBound, upper = parameter.range.upperBound
-        return Group {
-            if ["echoCount", "bandCount"].contains(parameter.id) { Slider(value: slider, in: parameter.range, step: 1) }
-            else if parameter.label.hasSuffix("(Hz)"), lower > 0, upper / lower >= 10 {
-                let span = log(upper / lower)
-                let position = Binding(get: { log(slider.wrappedValue / lower) / span }, set: { progress in
-                    slider.wrappedValue = progress <= 0 ? lower : progress >= 1 ? upper : lower * exp(progress * span)
-                })
-                Slider(value: position, in: 0...1)
-                    .accessibilityValue(slider.wrappedValue.formatted(.number.precision(.fractionLength(0...3))) + " Hz")
-            }
-            else { Slider(value: slider, in: parameter.range) }
-        }.accessibilityLabel(parameter.label).accessibilityIdentifier("effectParameter." + parameter.id + ".slider")
+            }.padding(.vertical, 4).padding(.trailing, 4)
+        }
+        .frame(minHeight: min(86, height), idealHeight: height, maxHeight: .infinity)
+        .layoutPriority(-1)
     }
 
     // Merge the preset over defaults for controls introduced after it was saved, and refresh
@@ -321,6 +324,7 @@ struct EffectEditor: View {
             return
         }
         presetProblem = nil
+        drafts.clearAll()
         values = effect.defaults(channels: editor.selectedChannels.count).merging(settings) { _, saved in saved }
         presetName = name
         if !name.isEmpty, ProjectPreferences.owner(of: editor.defaults) != nil {

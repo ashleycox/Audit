@@ -139,7 +139,7 @@ struct RecordingAnalysisInterfaceTests {
 @MainActor func captureQualityWindow(_ window: NSWindow, name: String, appearance: NSAppearance.Name, includesTitlebar: Bool = false) throws {
     guard let directory = ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] else { return }
     window.appearance = NSAppearance(named: appearance)
-    let view = try #require(includesTitlebar ? window.contentView?.superview : window.contentView)
+    let view = try #require((includesTitlebar || window.windowController is SettingsWindowController) ? window.contentView?.superview : window.contentView)
     view.layoutSubtreeIfNeeded()
     let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
     view.cacheDisplay(in: view.bounds, to: bitmap)

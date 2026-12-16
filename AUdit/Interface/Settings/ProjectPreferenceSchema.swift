@@ -30,6 +30,11 @@ import Foundation
         // These are written by editing commands outside the settings window.
         rules[CommandHistory.projectKey] = Self.scalar[CommandHistory.projectKey]
         for key in ["documentLayouts", "projectTemplates", "builtInChains"] { rules[key] = Self.payload[key] }
+        // Named sounds travel with the project, separate from the starting
+        // values in Settings. Section resets and transfers leave them alone.
+        for kind in GeneratorPreset.Kind.all {
+            rules[kind.key] = .data { (try? GeneratorPreset.decode($0, for: kind)) != nil }
+        }
         for format in AudioEncoding.allCases {
             rules[ProjectEncoderOverrides.key(format)] = .data { ProjectEncoderOverrides.decode($0, format: format) != nil }
             rules[DeliverySpecification.key(format)] = .data { DeliverySpecification.decode($0) != nil }

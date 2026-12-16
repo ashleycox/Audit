@@ -11,6 +11,16 @@ enum EditingSheetShortcuts {
     static func previous(scope: String, name: String, verb: String) -> ShortcutTarget? {
         let old: String?
         switch scope {
+        case "Batch Step":
+            old = name == "Operation" ? "PopUpButton" : nil
+        case "Effect Chain":
+            old = ["Presets": "MenuButton (2)", "Add Effect": "MenuButton"][name]
+        case "Selection Plug-in Chain", "Master Effects", "Track Effects":
+            old = ["Move Up": "chevron.up", "Move Down": "chevron.down"][name]
+        case "Expression Evaluator":
+            old = ["Formula": "TextField", "Load Preset": "MenuButton (2)", "Insert Source": "MenuButton"][name]
+        case "Speech Converter", "Transcribe Audio":
+            old = ["generator.speech.voice": "Voice", "generator.speech.rate": "Speaking rate"][name]
         case "Sample Editor":
             old = ["Channel": "PopUpButton", "View": "PopUpButton (2)", "Scale": "PopUpButton (3)",
                    "Context": "PopUpButton (4)"][name]
@@ -18,7 +28,11 @@ enum EditingSheetShortcuts {
             old = ["Audio": "PopUpButton", "Output rate": "PopUpButton (2)"][name]
         case "Effects Rack":
             old = ["Add Effect": "MenuButton", "Rack steps": "Outline"][name]
-        default: old = nil
+        default:
+            // The effect sheet originally exposed anonymous AppKit menu
+            // and image names. Preserve keys assigned to those controls.
+            old = (name == "Presets" || name == "Remove Preset") && EffectDefinition(title: scope) != nil ?
+                (name == "Presets" ? "MenuButton" : "minus") : nil
         }
         return old.map { ShortcutTarget(kind: "control", context: scope, name: $0, action: verb) }
     }
@@ -113,6 +127,7 @@ enum EditingSheetShortcuts {
         controls("Import Timeline", ["Choose Timeline…", "Project rate", "Cancel", "Open Project"])
         controls("Export Timeline", ProjectInterchange.Format.allCases.map(\.title) + ["Audio", "Output rate", "Restore Last Value", "Use Mix", "Trim to Clips", "Include complete sources", "Include source metadata", "Cancel", "Export…", "Show in Finder", "Done"],
                  fields: ["Format", "Handles (seconds)"])
+        all.formUnion(ProcessingShortcuts.targets)
         return all
     }()
 }

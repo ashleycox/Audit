@@ -27,15 +27,29 @@ final class PluginWindows {
         return window
     }
 
-    func edit(_ chain: [PluginInsert], title: String, owner: NSDocument?, preview: PluginAudition? = nil,
+    func edit(_ chain: [PluginInsert], title: String, owner: NSDocument?, parent: NSWindow? = nil, preview: PluginAudition? = nil,
               channelInserts: Bool = false, master: Bool = false, defaults: UserDefaults = .standard, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) {
-        let controller = controller(for: chain, title: title, preview: preview, channelInserts: channelInserts, master: master, defaults: defaults, onClose: onClose, commit: commit)
-        if let panel = controller.window {
-            RelatedDocumentWindows.shared.attach(panel, to: owner, title: title)
+        // Destructive selection edits belong to the originating document,
+        // even when a project had to prepare its audio asynchronously.
+        // Track and master inserts remain available alongside the mixer.
+        let editors = owner?.windowControllers.compactMap { $0.window as? DocumentWindow } ?? []
+        let document = parent ?? editors.first(where: \.isKeyWindow) ?? editors.first
+        if preview != nil, document == nil || document?.attachedSheet != nil { return }
+        let controller = controller(for: chain, title: title, preview: preview, channelInserts: channelInserts,
+                                    master: master, defaults: defaults, onClose: onClose, commit: commit)
+        guard let panel = controller.window as? NSPanel else { return }
+        if let floating = controller as? PluginEditorController, preview == nil,
+           let owner, RelatedDocumentWindows.shared.document(for: floating.returnTo) !== owner {
+            floating.returnTo = document
         }
-        controller.window?.center()
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
+        if preview != nil, let document {
+            AudioEditSheet.present(panel, on: document) { [weak panel] in panel?.close() }
+        } else {
+            RelatedDocumentWindows.shared.attach(panel, to: owner, title: title)
+            panel.center()
+            controller.showWindow(nil)
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     func controller(for chain: [PluginInsert], title: String, preview: PluginAudition? = nil,
@@ -44,15 +58,15 @@ final class PluginWindows {
         let panel = NSPanel()
         model.chainPanel = panel
         panel.title = title
-        panel.styleMask = [.titled, .closable, .resizable, .utilityWindow]
-        panel.isFloatingPanel = true
-        panel.contentViewController = ShortcutSurface.hosting(ChainView(model: model, defaults: defaults) { [weak self, weak panel] in
+        panel.styleMask = preview == nil ? [.titled, .closable, .resizable, .utilityWindow] : [.titled, .resizable]
+        panel.isFloatingPanel = preview == nil
+        panel.contentViewController = ShortcutSurface.hosting(ChainView(model: model, defaults: defaults) {
             commit(model.savedChain())
-            panel?.close()
-            self?.windows[id] = nil
+            model.dismiss()
         }.defaultAppStorage(defaults).shortcutScope(preview != nil ? "Selection Plug-in Chain" : (master ? "Master Effects" : "Track Effects")))
-        panel.setContentSize(NSSize(width: 560, height: 460))
-        let controller = NSWindowController(window: panel)
+        panel.setContentSize(NSSize(width: 560, height: preview == nil ? 460 : 394))
+        let controller = PluginEditorController(window: panel)
+        if preview == nil { controller.returnTo = NSApp.keyWindow }
         windows[id] = controller
         closeActions[id] = onClose
         panel.isReleasedWhenClosed = false
@@ -65,6 +79,22 @@ final class PluginWindows {
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: panel)
         windows.removeValue(forKey: id)
         closeActions.removeValue(forKey: id)?()
+    }
+}
+
+/// Floating insert and AU windows leave the invoking control mounted.
+/// Closing an inactive panel must not foreground its document or another
+/// editor, especially when a vendor view finishes loading in the background.
+@MainActor
+private final class PluginEditorController: NSWindowController, NSWindowDelegate {
+    weak var returnTo: NSWindow? {
+        didSet { window?.delegate = self }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard window?.isKeyWindow == true, let returnTo, returnTo.isVisible,
+              returnTo.attachedSheet == nil else { return }
+        returnTo.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -100,9 +130,11 @@ private final class ChainEditor {
         status = ComparisonStatus()
     }
 
-    func audition() {
-        if previewing { stopPreview() }
-        else { play(.processed) }
+    func dismiss() {
+        guard let panel = chainPanel else { return }
+        stopPreview()
+        if let parent = panel.sheetParent { parent.endSheet(panel) }
+        else { panel.close() }
     }
 
     func play(_ choice: EffectAudition.Mode) {
@@ -140,6 +172,7 @@ private final class ChainEditor {
     }
 
     func close() {
+        chainPanel = nil
         stopPreview()
         for controller in editors.values { controller.close() }
         editors.removeAll()
@@ -168,7 +201,7 @@ private final class ChainEditor {
             if insert.descriptor.vstPath != nil {
                 let owner = RelatedDocumentWindows.shared.document(for: chainPanel)
                 let saved = try await VSTWorker.edit(insert, vendor: vendor, window: HostedEditorWindow(owner))
-                if let index = chain.firstIndex(where: { $0.id == saved.id }) { chain[index] = saved }
+                if chainPanel != nil, let index = chain.firstIndex(where: { $0.id == saved.id }) { chain[index] = saved }
                 return
             }
             let unit: AVAudioUnit
@@ -180,11 +213,14 @@ private final class ChainEditor {
             guard let chainPanel, chain.contains(where: { $0.id == insert.id }) else { return }
             let owner = RelatedDocumentWindows.shared.document(for: chainPanel)
             let window = PluginWindows.audioUnitWindow(unit.auAudioUnit, custom: custom, title: insert.descriptor.name, owner: owner)
-            let wc = NSWindowController(window: window)
+            let wc = PluginEditorController(window: window)
+            wc.returnTo = chainPanel
             editors[insert.id]?.close()
             editors[insert.id] = wc
             wc.showWindow(nil)
             window.makeKeyAndOrderFront(nil)
+        } catch is CancellationError {
+            // Closing a vendor editor without accepting is a normal exit.
         } catch { message = error.localizedDescription }
     }
 }
@@ -231,45 +267,40 @@ private struct ChainView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let preview = model.preview {
+                Text("Selection Plug-in Chain").font(.headline).accessibilityAddTraits(.isHeader)
                 LabeledContent("Apply to", value: preview.channelLabel).accessibilityElement(children: .combine)
-                AuditionComparisonControls(mode: model.mode, options: $model.listening, detail: model.status,
-                    available: !model.working && model.chain.contains { !$0.bypassed }, measurement: {
-                        let context = model.listening.context, chain = model.chain
-                        let loudness = defaults.object(forKey: PreviewMeasurements.loudnessKey) as? Bool ?? true
-                        return {
-                            let original = try await preview.render(original: true, context: context, chain: chain)
-                            let processed = try await preview.render(original: false, context: context, chain: chain)
-                            return try await PreviewMeasurements.measure(original: original, processed: processed, includeLoudness: loudness)
-                        }
-                    }) {
-                    model.play(model.mode == .processed ? .original : .processed)
-                }.onChange(of: model.listening) { if let mode = model.mode { model.play(mode) } }
-                if preview.passage != nil || preview.channels.count != preview.audio.channelCount {
-                    Toggle(preview.passage == nil ? "Preview with other channels" : "Preview with project mix", isOn: $model.listening.context)
-                        .accessibilityIdentifier("plugInChain.previewContext")
-                }
             }
             List(selection: $model.selected) {
                 ForEach($model.chain) { $insert in
                     HStack {
                         Toggle("Enable " + insert.descriptor.name, isOn: Binding(get: { !insert.bypassed }, set: { insert.bypassed = !$0 }))
                             .labelsHidden()
-                        Text(insert.descriptor.name)
+                            .accessibilityLabel(insert.descriptor.name)
+                            .accessibilityHint(insert.descriptor.formatName)
+                        Text(insert.descriptor.name).accessibilityHidden(true)
                         Spacer()
-                        Text(insert.descriptor.formatName).foregroundStyle(.secondary)
+                        Text(insert.descriptor.formatName).foregroundStyle(.secondary).accessibilityHidden(true)
                     }.tag(insert.id)
                 }
             }
+            .overlay {
+                if model.chain.isEmpty {
+                    Text("Choose Add Effect to start a chain.").foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityLabel("Plug-ins").shortcutField("Plug-ins")
+            .disabled(model.working)
             HStack {
                 Button("Add Effect…", systemImage: "plus") { adding = true }
                 Button("Remove", systemImage: "minus") {
                     if let index { model.chain.remove(at: index); model.selected = model.chain.isEmpty ? nil : model.chain[min(index, model.chain.count - 1)].id }
                 }.disabled(index == nil)
                 Button("Move Up", systemImage: "chevron.up") { if let index, index > 0 { model.chain.swapAt(index, index - 1) } }
-                    .disabled((index ?? 0) < 1).labelStyle(.iconOnly)
+                    .disabled((index ?? 0) < 1).labelStyle(.iconOnly).accessibilityIdentifier("Move Up")
                 Button("Move Down", systemImage: "chevron.down") { if let index, index + 1 < model.chain.count { model.chain.swapAt(index, index + 1) } }
-                    .disabled(index == nil || index == model.chain.count - 1).labelStyle(.iconOnly)
-            }
+                    .disabled(index == nil || index == model.chain.count - 1).labelStyle(.iconOnly).accessibilityIdentifier("Move Down")
+            }.disabled(model.working)
             if model.channelInserts, let index {
                 let id = model.chain[index].id
                 Picker("Process channels", selection: Binding(get: {
@@ -280,23 +311,41 @@ private struct ChainView: View {
                     }
                 })) {
                     ForEach(StereoEditTarget.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("plugInChain.insertChannel")
+                }.accessibilityIdentifier("plugInChain.insertChannel").disabled(model.working)
             }
             HStack {
                 Button("Open Plug-in Editor") { open(nil) }.disabled(index == nil)
                 Button("Parameters…") { open(false) }.disabled(index == nil)
-                if model.preview != nil {
-                    Button(model.previewing ? "Stop Preview" : "Preview", action: model.audition)
-                        .accessibilityIdentifier("plugInChain.preview")
-                        .disabled(!model.previewing && !model.chain.contains { !$0.bypassed })
-                }
-                Spacer()
-                Button(model.preview == nil ? "Save Inserts" : "Apply to Audio", action: commit)
-                    .accessibilityIdentifier("Apply").keyboardShortcut(.defaultAction)
-                    .disabled(model.preview != nil && !model.chain.contains { !$0.bypassed })
             }.disabled(model.working)
-            if let message = model.message { Text(message).foregroundStyle(.red).textSelection(.enabled) }
+            if let message = model.message { EffectDependencyWarning(text: message).textSelection(.enabled) }
+            Divider()
+            if let preview = model.preview {
+                AuditionComparisonControls(scope: "Selection Plug-in Chain", previewID: "plugInChain.preview",
+                    mode: model.mode, options: $model.listening, detail: model.status,
+                    available: model.chain.contains { !$0.bypassed }, originalAvailable: true, busy: model.working, measurement: {
+                        let context = model.listening.context, chain = model.savedChain(), tail = model.listening.tail
+                        let loudness = defaults.object(forKey: PreviewMeasurements.loudnessKey) as? Bool ?? true
+                        return {
+                            let original = try await preview.render(original: true, context: context, chain: chain)
+                            let processed = try await preview.render(original: false, context: context, chain: chain, tail: tail)
+                            return try await PreviewMeasurements.measure(original: original, processed: processed, includeLoudness: loudness)
+                        }
+                    }, play: { model.play($0 ? .original : .processed) }, stop: model.stopPreview)
+                    .onChange(of: model.listening) { if let mode = model.mode { model.play(mode) } }
+                if preview.passage != nil || preview.channels.count != preview.audio.channelCount {
+                    Toggle(preview.passage == nil ? "Preview with other channels" : "Preview with project mix", isOn: $model.listening.context)
+                        .accessibilityIdentifier("plugInChain.previewContext")
+                }
+            }
+            ProcessingActions(cancel: model.dismiss) {
+                if model.working { ProgressView().controlSize(.small).accessibilityLabel("Opening plug-in") }
+            } primary: {
+                Button(model.preview == nil ? "Save Inserts" : "Apply to Audio", action: commit)
+                    .accessibilityIdentifier("Apply")
+                    .disabled(model.working || (model.preview != nil && !model.chain.contains { !$0.bypassed }))
+            }
         }
+        .onChange(of: model.chain) { model.stopPreview(); model.message = nil }
         .onDisappear { model.close() }
         .padding(16).frame(minWidth: 460, minHeight: 300)
         .sheet(isPresented: $adding) {
@@ -317,31 +366,85 @@ private struct ChainView: View {
 
 struct AudioUnitParameters: View {
     let unit: AUAudioUnit
+    @State private var drafts = ProcessingDrafts()
+    /// Audio Units may publish the same name for several bands or
+    /// channels. Preserve both old ordinal IDs per row, even with just
+    /// one adjustable field in the reading order.
+    private var controls: [ParameterRow] {
+        var count = [String: Int]()
+        return (unit.parameterTree?.allParameters ?? []).compactMap { parameter in
+            guard parameter.maxValue > parameter.minValue,
+                  parameter.minValue.isFinite, parameter.maxValue.isFinite else { return nil }
+            let name = parameter.displayName
+            let ordinal = count[name, default: 0]
+            count[name] = ordinal + 2
+            return ParameterRow(parameter: parameter, drafts: drafts, ordinal: ordinal)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(unit.parameterTree?.allParameters ?? [], id: \.address) { parameter in
-                    ParameterRow(parameter: parameter)
-                }
+                let rows = controls
+                if rows.isEmpty { Text("This plug-in publishes no parameters.") }
+                ForEach(rows, id: \.parameter.address) { row in row }
             }.padding(16)
-        }.frame(minWidth: 380, minHeight: 240)
+        }.frame(minWidth: 410, minHeight: 240)
     }
 }
 
 private struct ParameterRow: View {
     let parameter: AUParameter
+    let drafts: ProcessingDrafts
+    private let sliderID: String
+    private let fieldID: String
     @State private var value: Double
-    init(parameter: AUParameter) { self.parameter = parameter; _value = State(initialValue: Double(parameter.value)) }
-    var body: some View {
-        if parameter.maxValue > parameter.minValue {
-            HStack {
-                Slider(value: $value, in: Double(parameter.minValue)...Double(parameter.maxValue)) { Text(parameter.displayName) }
-                TextField(parameter.displayName, value: $value, format: .number.precision(.fractionLength(0...3))).frame(width: 72)
-            }
-            .disabled(!parameter.flags.contains(.flag_IsWritable))
-            .onChange(of: value) { _, amount in
-                parameter.value = min(parameter.maxValue, max(parameter.minValue, AUValue(amount)))
-            }
+    @State private var opening: Double
+    init(parameter: AUParameter, drafts: ProcessingDrafts, ordinal: Int) {
+        self.parameter = parameter
+        let name = parameter.displayName
+        sliderID = ordinal == 0 ? name : name + " (" + String(ordinal + 1) + ")"
+        fieldID = name + " (" + String(ordinal + 2) + ")"
+        self.drafts = drafts
+        _opening = State(initialValue: Double(parameter.value))
+        _value = State(initialValue: Double(parameter.value))
+    }
+
+    private var title: String {
+        let suffix: String? = switch parameter.unit {
+        case .hertz: "Hz"
+        case .decibels: "dB"
+        case .seconds: "s"
+        case .milliseconds: "ms"
+        case .percent: "%"
+        case .cents: "cents"
+        case .degrees: "degrees"
+        default: parameter.unitName
         }
+        guard let suffix, !suffix.isEmpty else { return parameter.displayName }
+        return parameter.displayName + " (" + suffix + ")"
+    }
+
+    var body: some View {
+        let control = EffectParameter("au." + String(parameter.address), title,
+                                      Double(parameter.minValue)...Double(parameter.maxValue), opening)
+        let binding = Binding<Double>(get: { value }, set: { next in
+            drafts[nil, control.id] = nil
+            guard next.isFinite, control.range.contains(next) else { return }
+            parameter.value = AUValue(next)
+            value = Double(parameter.value)
+        })
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
+            HStack {
+                ParameterScale(parameter: control, value: binding).slider
+                ProcessingNumber(parameter: control, value: binding, drafts: drafts, step: nil,
+                                 identifier: fieldID, sliderID: sliderID)
+                ParameterReset(label: title, id: control.id, changed: drafts[nil, control.id] != nil || opening != value) {
+                    binding.wrappedValue = opening
+                }.helpTag("Restore the value when this window opened.")
+            }
+            if drafts[nil, control.id] != nil { EffectDependencyWarning(text: control.inputHint).font(.callout) }
+        }.disabled(!parameter.flags.contains(.flag_IsWritable))
     }
 }

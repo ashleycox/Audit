@@ -38,9 +38,9 @@ struct ComparisonSettings: View {
     @AppStorage("compare.tail") private var tail = ComparisonOptions.Tail.limit
     var body: some View {
         SettingsSection(.comparison) {
-            Toggle("Match preview loudness", isOn: $match).accessibilityIdentifier("compare.match")
+            Toggle("Match preview loudness", isOn: $match).settingIdentifier("compare.match")
             ComparisonFields(basis: $basis, follow: $follow, tail: $tail)
-            Toggle("Include other channels or the project mix", isOn: $context).accessibilityIdentifier("compare.context")
+            Toggle("Include other channels or the project mix", isOn: $context).settingIdentifier("compare.context")
             Text("These choices affect previews only. Short or very quiet clips use RMS when integrated loudness is unavailable.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -55,12 +55,12 @@ struct ComparisonFields: View {
     var body: some View {
         Picker("Match by", selection: $basis) {
             ForEach(ComparisonOptions.Basis.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.accessibilityIdentifier("compare.basis")
-        Toggle("Keep position when switching", isOn: $follow).accessibilityIdentifier("compare.follow")
+        }.settingIdentifier("compare.basis")
+        Toggle("Keep position when switching", isOn: $follow).settingIdentifier("compare.follow")
         if !fixedLength {
             Picker("Effect tails", selection: $tail) {
                 ForEach(ComparisonOptions.Tail.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.accessibilityIdentifier("compare.tail")
+            }.settingIdentifier("compare.tail")
         }
     }
 }

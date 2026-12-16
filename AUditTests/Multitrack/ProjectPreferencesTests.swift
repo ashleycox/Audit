@@ -30,12 +30,17 @@ import Testing
         #expect(session.defaults.integer(forKey: "rewindSpeed") == 5)
     }
 
-    @Test func window() throws {
-        let prefs = ProjectPreferences()
+    @Test func window() async throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let prefs = ProjectPreferences(application: app, suite: suite)
         let controller = SettingsWindowController(defaults: prefs.defaults, project: prefs)
         let window = try #require(controller.window)
         defer { controller.close() }
+        window.appearance = NSAppearance(named: .aqua)
         controller.navigation.show(.editing)
+        await controller.navigation.revealTask?.value
         try captureQualityWindow(window, name: "project-settings", appearance: .aqua)
         window.setContentSize(window.contentMinSize)
         try captureQualityWindow(window, name: "project-settings-small", appearance: .darkAqua)
@@ -347,6 +352,7 @@ extension ProjectPreferencesTests {
         let window = try #require(controller.window)
         defer { controller.close() }
         let entry = try #require(SettingEntry.catalogue(in: project.defaults).first { $0.matches("FLAC true peak") })
+        window.appearance = NSAppearance(named: .aqua)
         controller.navigation.show(.files, setting: entry)
         await controller.navigation.revealTask?.value
         #expect(controller.navigation.changed(entry))
@@ -522,30 +528,36 @@ extension ProjectPreferencesTests {
         project.defaults.set(15, forKey: "snapSearchMS")
         model.pane = .editing
         model.requestReset(model.resettable(SettingEntry.catalogue(in: project.defaults)))
-        for (view, name, size) in [
-            (ShortcutSurface.hosting(SettingsReviewView(model: model)), "settings-review", NSSize(width: 740, height: 540)),
-            (ShortcutSurface.hosting(SettingsResetView(model: model)), "settings-reset", NSSize(width: 580, height: 360)),
-            (ShortcutSurface.hosting(SettingsTransferView(model: model, project: project)), "settings-transfer", NSSize(width: 760, height: 570))
-        ] {
-            let window = NSWindow(contentViewController: view)
-            window.isReleasedWhenClosed = false
-            defer { window.close() }
-            window.setContentSize(size)
-            window.contentView?.layoutSubtreeIfNeeded()
-            await Task.yield()
-            try captureQualityWindow(window, name: name, appearance: .aqua)
-            // Offscreen fixture windows add title-bar and scroll-bar
-            // actions. Neither belongs to the sheet's controls.
-            let chrome = ["CloseButton", "MinimizeButton", "ZoomButton", "IncrementArrow",
-                          "DecrementArrow", "IncrementPage", "DecrementPage"]
-            let scope = InterfaceShortcuts.shared.context(for: window)
-            let systemTargets = Set(chrome.map { ShortcutTarget(kind: "control", context: scope, name: $0, action: "Activate") })
-            let actions = InterfaceShortcuts().controls(in: window).filter {
-                $0.target.title.hasSuffix("— Activate") && !systemTargets.contains($0.target)
+        // Mount each detached table in the appearance being captured.
+        // Changing it on an existing window leaves the native column
+        // headers in the old appearance until the window becomes visible.
+        for (appearance, suffix) in [(NSAppearance.Name.aqua, ""), (.darkAqua, "-dark")] {
+            for (view, name, size) in [
+                (ShortcutSurface.hosting(SettingsReviewView(model: model)), "settings-review", NSSize(width: 896, height: 650)),
+                (ShortcutSurface.hosting(SettingsResetView(model: model)), "settings-reset", NSSize(width: 580, height: 360)),
+                (ShortcutSurface.hosting(SettingsTransferView(model: model, project: project)), "settings-transfer", NSSize(width: 760, height: 570))
+            ] {
+                let window = NSWindow(contentViewController: view)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
+                window.appearance = NSAppearance(named: appearance)
+                window.setContentSize(size)
+                window.contentView?.layoutSubtreeIfNeeded()
+                await Task.yield()
+                try captureQualityWindow(window, name: name + suffix, appearance: appearance)
+                // Offscreen fixture windows add title-bar and scroll-bar
+                // actions. Neither belongs to the sheet's controls.
+                let chrome = ["CloseButton", "MinimizeButton", "ZoomButton", "IncrementArrow",
+                              "DecrementArrow", "IncrementPage", "DecrementPage"]
+                let scope = InterfaceShortcuts.shared.context(for: window)
+                let systemTargets = Set(chrome.map { ShortcutTarget(kind: "control", context: scope, name: $0, action: "Activate") })
+                let actions = InterfaceShortcuts().controls(in: window).filter {
+                    $0.target.title.hasSuffix("— Activate") && !systemTargets.contains($0.target)
+                }
+                #expect(actions.count >= 2)
+                let registered = SettingsReviewShortcuts.targets
+                for action in actions { #expect(registered.contains(action.target)) }
             }
-            #expect(actions.count >= 2)
-            for action in actions { #expect(SettingsReviewShortcuts.targets.contains(action.target)) }
-            try captureQualityWindow(window, name: name + "-dark", appearance: .darkAqua)
         }
     }
 }
@@ -753,6 +765,13 @@ extension ProjectPreferencesTests {
         values["builtInChains"] = try encoder.encode(["Speech": chain])
         let list = SpeechGeneratorOptions.PunctuationList(rules: [.init(punctuation: "+", speakAs: "plus")])
         values["generator.speech.list"] = try encoder.encode(list)
+        for kind in GeneratorPreset.Kind.all {
+            let options: GeneratorPreset.Values = switch kind {
+            case .signal(let signal): .signal(SignalGeneratorValues(signal, defaults: store).presetFields)
+            case .speech: .speech(SpeechGeneratorOptions())
+            }
+            values[kind.key] = try encoder.encode([GeneratorPreset(name: "Demo", values: options)])
+        }
         let preset = SpeechPunctuationPreset(id: UUID(), name: "Signs", rules: list.rules)
         values[SpeechPunctuationPreset.storageKey] = try encoder.encode([preset])
         values[SavedAnalysisRecipe.key] = try encoder.encode([SavedAnalysisRecipe(name: "Voice", value: .init(store))])

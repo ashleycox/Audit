@@ -17,7 +17,7 @@ struct TimelineCrossfadeSheet: View {
         func frameCount(_ text: String, rate: Double) -> Int? {
             switch self {
             case .milliseconds:
-                guard let value = try? Double(text, format: .number.grouping(.never), lenient: false), value > 0 else { return nil }
+                guard let value = ProcessingNumber.parse(text), value > 0 else { return nil }
                 // Convert milliseconds to a whole sample-frame count using the current project rate
                 // before checking the join's allowed overlap.
                 return Int(exactly: (value / 1_000 * rate).rounded())
@@ -31,6 +31,8 @@ struct TimelineCrossfadeSheet: View {
     static let shortcutTargets: Set<ShortcutTarget> = Set([
         ("crossfade.units", "Units", "Activate"),
         ("crossfade.duration", "Duration", "Focus"),
+        ("processing.reset.crossfade.duration", "Reset Duration", "Activate"),
+        ("crossfade.curve", "Curve", "Activate"),
         ("crossfade.preview", "Preview", "Activate"),
         ("crossfade.stopPreview", "Stop Preview", "Activate"),
         ("crossfade.cancel", "Cancel", "Activate"),
@@ -45,6 +47,7 @@ struct TimelineCrossfadeSheet: View {
     @State private var duration: String
     @State private var equalPower: Bool
     private let requested: Int
+    private let startingFrames: Int
     @State private var applyFailed = false
 
     init(session: TimelineSession, draft: TimelineCrossfadeDraft) {
@@ -53,7 +56,8 @@ struct TimelineCrossfadeSheet: View {
         let preferences = FadeDefaults(defaults: session.defaults)
         _equalPower = State(initialValue: preferences.timelinePower)
         requested = draft.initialFrames ?? max(2, Int((session.rate * preferences.timelineOverlap).rounded()))
-        let initial = preferences.shorten ? min(draft.join.maximumFrames, max(draft.join.minimumFrames, requested)) : requested
+        startingFrames = min(draft.join.maximumFrames, max(draft.join.minimumFrames, requested))
+        let initial = preferences.shorten ? startingFrames : requested
         _duration = State(initialValue: Unit.milliseconds.duration(initial, rate: session.rate))
     }
 
@@ -70,7 +74,7 @@ struct TimelineCrossfadeSheet: View {
 
     private var message: String? {
         if applyFailed || !session.canApplyCrossfade(draft) { return "The cut changed. Close this sheet and try again." }
-        if frames == nil { return "Enter a duration within the available range." }
+        if frames == nil { return nil }
         if let error = session.crossfadePreviewError { return error }
         if !session.canPreviewCrossfade(draft) { return "This track is muted or excluded by solo. Include it in the mix to preview the crossfade." }
         if session.previewingCrossfade { return session.status }
@@ -97,10 +101,21 @@ struct TimelineCrossfadeSheet: View {
                         duration = current.duration(value, rate: session.rate)
                     }
                 }
-                TextField("Duration", text: $duration)
-                    .accessibilityIdentifier("crossfade.duration")
-                    .accessibilityHint("Enter a value from \(limits) in \(unit.rawValue.lowercased()).")
-                    .focused($durationFocused)
+                LabeledContent("Duration") {
+                    HStack {
+                        TextField("Duration", text: $duration)
+                            .labelsHidden().accessibilityLabel("Duration")
+                            .shortcutField("crossfade.duration")
+                            .accessibilityHint("Enter a value from \(limits) in \(unit.rawValue.lowercased()).")
+                            .focused($durationFocused)
+                        ParameterReset(label: "Duration", id: "crossfade.duration", changed: frames != startingFrames) {
+                            duration = unit.duration(startingFrames, rate: session.rate)
+                        }
+                    }
+                }
+                if frames == nil {
+                    EffectDependencyWarning(text: "Enter a duration within the available range.").font(.callout)
+                }
                 LabeledContent("Available duration", value: limits)
                 Picker("Curve", selection: $equalPower) {
                     Text("Equal gain").tag(false)

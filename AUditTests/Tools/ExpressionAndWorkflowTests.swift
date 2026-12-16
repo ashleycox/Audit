@@ -1,4 +1,5 @@
 import AVFAudio
+import SwiftUI
 import Foundation
 import Testing
 @testable import AUdit
@@ -165,5 +166,69 @@ extension ExpressionAndWorkflowTests {
         let run = BatchRun(review: review)
         try inspectEditSheet(BatchReviewView(run: run, job: ToolWork()), "batch-review", 720, 525)
         #expect(run.ready == 2 && run.remaining == 2)
+    }
+}
+
+extension ExpressionAndWorkflowTests {
+    @Test @MainActor func aBatchStepCannotApplyAnUnfinishedGainValue() async throws {
+        var result: BatchStep?
+        let step = BatchStep(effect: .waveform(.gain), values: ["value": -3])
+        let sheet = BatchStepView(step: step) { result = $0 }.shortcutScope("Batch Step")
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(sheet))
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 440, height: 250))
+        let router = InterfaceShortcuts.shared
+        func control(_ name: String) throws -> InterfaceShortcuts.Action {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            let actions = router.visibleControls(in: panel)
+            return try #require(actions.first { $0.target.controlName == name && ($0.target.title.hasSuffix("— Focus") || $0.target.title.hasSuffix("— Activate")) }, "\(actions.map(\.target.title))")
+        }
+        let focus = try control("batch.parameter.value")
+        try #require(focus.perform())
+        let field = try #require(panel.firstResponder as? NSTextView)
+        field.selectAll(nil)
+        field.insertText("-", replacementRange: field.selectedRange())
+        await Task.yield()
+        let disabled = try control("Apply")
+        #expect(!disabled.enabled)
+        #expect(result == nil)
+        try captureQualityWindow(panel, name: "batch-step-invalid", appearance: .darkAqua)
+        let reset = try control("processing.reset.value")
+        try #require(reset.enabled && reset.perform())
+        await Task.yield()
+        try captureQualityWindow(panel, name: "batch-step", appearance: .aqua)
+        let apply = try control("Apply")
+        try #require(apply.enabled && apply.perform())
+        #expect(result?.values["value"] == step.effect.parameters.first?.initial)
+    }
+
+    @Test @MainActor func theEvaluatorChecksTheFormulaBeforePreviewOrCreation() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let view = ExpressionToolView(editor: nil, job: ToolWork()).defaultAppStorage(defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        window.title = "Expression Evaluator"
+        defer { window.close() }
+        window.setContentSize(.init(width: 570, height: 695))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let router = InterfaceShortcuts.shared
+        let actions = router.visibleControls(in: window)
+        try captureQualityWindow(window, name: "expression-evaluator", appearance: .aqua)
+        let formula = try #require(actions.first { $0.target.controlName == "Formula" && $0.target.title.hasSuffix("— Focus") }, "\(actions.map(\.target.title))")
+        try #require(formula.perform())
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.selectAll(nil)
+        field.insertText("sin(", replacementRange: field.selectedRange())
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let controls = router.visibleControls(in: window)
+        for name in ["Preview", "Create Sound"] {
+            #expect(controls.contains { $0.target.controlName == name && !$0.enabled })
+        }
+        window.setContentSize(.init(width: 360, height: 484))
+        try captureQualityWindow(window, name: "expression-evaluator-invalid", appearance: .darkAqua)
     }
 }

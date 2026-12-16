@@ -31,16 +31,18 @@ struct NoiseGenerator: Sendable {
         return points
     }
 
-    func validationError(rate: Double) -> String? {
+    func validationError(rate: Double) -> String? { issue(rate: rate)?.message }
+
+    func issue(rate: Double) -> SignalIssue? {
         let upper = highCut ?? rate / 2
         guard lowCut >= 0, upper <= rate / 2, lowCut < upper else {
-            return "Enter cutoffs between 0 and \((rate / 2).formatted()) Hz, with the low cutoff first."
+            return SignalIssue(lowCut < 0 || !lowCut.isFinite || lowCut >= rate / 2 ? .lowCut : .highCut, "Enter cutoffs between 0 and \((rate / 2).formatted()) Hz, with the low cutoff first.")
         }
-        guard (-180...0).contains(peakDB) else { return "Enter a peak level from −180 to 0 dBFS." }
+        guard (-180...0).contains(peakDB) else { return SignalIssue(.level, "Enter a peak level from −180 to 0 dBFS.") }
         if color == .spectrum {
             guard (2...128).contains(spectrum.count), spectrum.allSatisfy({ $0.x > 0 && $0.x <= rate / 2 && (-100...30).contains($0.y) }),
                   zip(spectrum, spectrum.dropFirst()).allSatisfy({ $0.x < $1.x }) else {
-                return "Enter at least two increasing frequencies up to \((rate / 2).formatted()) Hz, each with a gain from −100 to +30 dB."
+                return SignalIssue(.spectrum, "Enter at least two increasing frequencies up to \((rate / 2).formatted()) Hz, each with a gain from −100 to +30 dB.")
             }
         }
         return nil

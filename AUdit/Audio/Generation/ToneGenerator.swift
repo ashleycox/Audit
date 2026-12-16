@@ -41,31 +41,35 @@ struct ToneGenerator: Sendable {
     var harmonics = [Harmonic(weight: 1, phaseDegrees: 0)]
     var amplitudeDB = -12.0
 
-    func validationError(rate: Double) -> String? {
+    func validationError(rate: Double) -> String? { issue(rate: rate)?.message }
+
+    func issue(rate: Double) -> SignalIssue? {
         let nyquist = rate / 2
         let frequencies = sweep == .fixed ? [frequency] : [frequency, endFrequency]
         guard frequencies.allSatisfy({ $0 > 0 && $0 < nyquist }) else {
-            return "Enter a frequency above zero and below \(nyquist.formatted()) Hz."
+            return SignalIssue(frequency > 0 && frequency < nyquist ? .endFrequency : .frequency, "Enter a frequency above zero and below \(nyquist.formatted()) Hz.")
         }
-        guard (-180...0).contains(amplitudeDB) else { return "Enter an amplitude from −180 to 0 dBFS." }
-        guard phaseDegrees.isFinite else { return "Enter a starting phase in degrees." }
-        guard phaseStep.isFinite else { return "Enter the phase offset between successive channels in degrees." }
-        if wave == .pulse && !(dutyPercent > 0 && dutyPercent < 100) { return "Enter a pulse width between 0 and 100 percent." }
+        guard (-180...0).contains(amplitudeDB) else { return SignalIssue(.level, "Enter an amplitude from −180 to 0 dBFS.") }
+        guard phaseDegrees.isFinite else { return SignalIssue(.phase, "Enter a starting phase in degrees.") }
+        guard phaseStep.isFinite else { return SignalIssue(.relativePhase, "Enter the phase offset between successive channels in degrees.") }
+        if wave == .pulse && !(dutyPercent > 0 && dutyPercent < 100) { return SignalIssue(.pulseWidth, "Enter a pulse width between 0 and 100 percent.") }
         if wave == .harmonics {
             let total = harmonics.reduce(0) { $0 + abs($1.weight) }
             guard (1...128).contains(harmonics.count), total.isFinite, total > 0, harmonics.allSatisfy({ $0.phaseDegrees.isFinite }) else {
-                return "Enter up to 128 harmonic weights, with at least one nonzero weight."
+                return SignalIssue(.harmonics, "Enter up to 128 harmonic weights, with at least one nonzero weight.")
             }
         }
         return nil
     }
 
-    func render(into bed: AudioClip) throws -> AudioClip {
+    /// A bounded preview follows the same sweep trajectory as the full
+    /// insertion. Shortening the sweep itself would audition different notes.
+    func render(into bed: AudioClip, totalFrames: Int? = nil) throws -> AudioClip {
         let rate = bed.sampleRate
         guard validationError(rate: rate) == nil else { throw AudioEditError.invalidParameter }
         let amplitude = pow(10, amplitudeDB / 20)
         let duty = wave == .square ? 0.5 : dutyPercent / 100
-        let duration = Double(max(1, bed.frameCount - 1))
+        let duration = Double(max(1, max(bed.frameCount, totalFrames ?? 0) - 1))
         let logStart = log(frequency)
         let logSpan = sweep == .logarithmic ? log(endFrequency) - logStart : 0
         let scale = harmonics.reduce(0) { $0 + abs($1.weight) }

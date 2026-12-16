@@ -55,26 +55,26 @@ struct SpeechAnalysisSettingsView: View {
                 ForEach(languages.contains(language) ? languages : [language] + languages, id: \.self) { code in
                     Text(Self.name(code)).tag(code)
                 }
-            }.accessibilityIdentifier(SpeechAnalysisPreferences.Key.language)
+            }.settingIdentifier(SpeechAnalysisPreferences.Key.language)
             Picker("Translation language", selection: $target) {
                 ForEach(targets.contains(target) ? targets : [target] + targets, id: \.self) { code in
                     Text(Self.name(code)).tag(code)
                 }
-            }.accessibilityIdentifier(SpeechAnalysisPreferences.Key.target)
+            }.settingIdentifier(SpeechAnalysisPreferences.Key.target)
             Picker("Speech detection sensitivity", selection: $sensitivity) {
                 ForEach(["Low", "Medium", "High"], id: \.self) { Text($0) }
-            }.accessibilityIdentifier(SpeechAnalysisPreferences.Key.sensitivity)
+            }.settingIdentifier(SpeechAnalysisPreferences.Key.sensitivity)
             LabeledContent("Minimum sound confidence") {
                 Slider(value: $confidence, in: 0...1, step: 0.05).accessibilityLabel("Minimum sound confidence").accessibilityIdentifier(SpeechAnalysisPreferences.Key.confidence)
-                Text(confidence.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
-            }
+                Text(confidence.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit().fixedSize()
+            }.projectSetting(SpeechAnalysisPreferences.Key.confidence)
             LabeledContent("Room tone ceiling") {
                 Slider(value: $roomTone, in: -90...0, step: 1).accessibilityLabel("Room tone ceiling").accessibilityIdentifier(SpeechAnalysisPreferences.Key.roomTone)
-                Text(roomTone.formatted(.number.precision(.fractionLength(0))) + " dBFS").monospacedDigit()
-            }
-            Toggle("Live captions and history while recording", isOn: $live).accessibilityIdentifier(SpeechAnalysisPreferences.Key.live)
-            Toggle("Follow playback in caption editor", isOn: $follow).accessibilityIdentifier(SpeechAnalysisPreferences.Key.follow)
-            Toggle("Use system caption appearance", isOn: $appearance).accessibilityIdentifier(SpeechAnalysisPreferences.Key.appearance)
+                Text(roomTone.formatted(.number.precision(.fractionLength(0))) + " dBFS").monospacedDigit().fixedSize()
+            }.projectSetting(SpeechAnalysisPreferences.Key.roomTone)
+            Toggle("Live captions and history while recording", isOn: $live).settingIdentifier(SpeechAnalysisPreferences.Key.live)
+            Toggle("Follow playback in caption editor", isOn: $follow).settingIdentifier(SpeechAnalysisPreferences.Key.follow)
+            Toggle("Use system caption appearance", isOn: $appearance).settingIdentifier(SpeechAnalysisPreferences.Key.appearance)
             DisclosureGroup("On-device availability", isExpanded: $checking) {
                 LabeledContent("Speech language", value: speechAssets)
                 LabeledContent("Translation pair", value: translationAssets)

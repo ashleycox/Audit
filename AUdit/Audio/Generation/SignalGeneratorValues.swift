@@ -1,6 +1,6 @@
 import Foundation
 
-enum SignalGeneratorKind: String {
+enum SignalGeneratorKind: String, CaseIterable, Sendable {
     case tone, noise, silence
 
     var parameters: [SignalGeneratorParameter] {
@@ -83,6 +83,18 @@ enum SignalGeneratorParameter: String {
     }
 }
 
+/// Keep the failing parameter with its explanation so the sheet can
+/// identify it without guessing from a translated message.
+struct SignalIssue: Sendable {
+    let field: SignalGeneratorParameter
+    let message: String
+
+    init(_ field: SignalGeneratorParameter, _ message: String) {
+        self.field = field
+        self.message = message
+    }
+}
+
 /// Generator text fields keep incomplete edits local. Only a valid group of options becomes a default.
 struct SignalGeneratorValues: Equatable {
     let kind: SignalGeneratorKind
@@ -155,32 +167,68 @@ struct SignalGeneratorValues: Equatable {
                        seed: UInt64(normalized(.seed)), spectrum: NoiseGenerator.parseSpectrum(normalized(.spectrum)) ?? [])
     }
 
+    func initial(_ parameter: SignalGeneratorParameter, rate: Double?) -> String {
+        parameter.factory(sampleRate: rate).replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
+    }
+
     func validationError(sampleRate: Double? = nil, checkDuration: Bool = true) -> String? {
+        issue(sampleRate: sampleRate, checkDuration: checkDuration)?.message
+    }
+
+    func issue(sampleRate: Double? = nil, checkDuration: Bool = true) -> SignalIssue? {
         if checkDuration, !(duration > 0 && duration <= 86_400) ||
             sampleRate.map({ Int(exactly: (duration * $0).rounded()) ?? 0 < 1 }) == true {
-            return "Enter a duration of at least one sample frame and up to 24 hours."
+            return SignalIssue(.duration, "Enter a duration of at least one sample frame and up to 24 hours.")
         }
         // A default may be intended for a different document rate. The sheet checks its actual Nyquist limit.
         let rate = sampleRate ?? Double(UInt32.max)
         switch kind {
         case .silence: return nil
-        case .tone: return tone.validationError(rate: rate)
+        case .tone: return tone.issue(rate: rate)
         case .noise:
             if !normalized(.seed).isEmpty && noise.seed == nil {
-                return "Enter a nonnegative 64-bit integer seed, or leave it blank."
+                return SignalIssue(.seed, "Enter a nonnegative 64-bit integer seed, or leave it blank.")
             }
-            return noise.validationError(rate: rate)
+            return noise.issue(rate: rate)
         }
     }
 
-    func save(in defaults: UserDefaults) {
+    /// Store only parameters used by this sound. A pulse-width draft
+    /// should not invalidate a sine wave. Selection lengths are rules,
+    /// never frame counts copied from the current document.
+    var presetFields: [String: String] {
+        Dictionary(uniqueKeysWithValues: kind.parameters.filter(shows).map { ($0.rawValue, normalized($0)) })
+    }
+
+    /// Rebuild dependent fields from their factory values so a previously
+    /// edited waveform cannot supply hidden settings to the next preset.
+    /// Check against the destination rate in the sheet, where the user can
+    /// fix frequencies outside the current document's range.
+    init?(_ kind: SignalGeneratorKind, preset: [String: String], sampleRate: Double? = nil, locale: Locale = .current) {
+        self.kind = kind
+        self.locale = locale
+        values = [:]
+        for parameter in kind.parameters {
+            let text = preset[parameter.rawValue] ?? parameter.factory(sampleRate: sampleRate)
+            if let choices = parameter.choices, !choices.contains(text) { return nil }
+            values[parameter] = text.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
+        }
+        guard presetFields == preset, validationError() == nil else { return nil }
+    }
+
+    func save(in defaults: UserDefaults, changesFrom previous: Self? = nil) {
         guard validationError() == nil else { return }
         // Persist only settings that apply to the current generator mode. Hidden fields keep
         // their previous defaults.
         for parameter in kind.parameters where shows(parameter) {
             let key = parameter.key(in: kind)
             let value = normalized(parameter)
-            if value == parameter.factory() { defaults.removeObject(forKey: key) }
+            // Editing one field must preserve pins on other factory values.
+            // An explicit choice of the factory value takes precedence over
+            // a different inherited value until the user removes the pin.
+            if let previous {
+                if value != previous.normalized(parameter) { defaults.set(value, forKey: key) }
+            } else if value == parameter.factory() { defaults.removeObject(forKey: key) }
             else if defaults.string(forKey: key) != value { defaults.set(value, forKey: key) }
         }
     }

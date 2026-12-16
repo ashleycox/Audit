@@ -2,7 +2,16 @@ import SwiftUI
 
 struct SpectrumKeyframeEditor: View {
     @Binding var values: [String: Double]
-    @State private var selection = 0
+    let drafts: ProcessingDrafts
+    let host: ParameterHost
+    let step: UUID?
+    private var selection: Int {
+        get { drafts.selected(step, "spectrumKeyframe.point") }
+        nonmutating set {
+            if newValue != selection { drafts.select(0, in: step, "effectCurve.point") }
+            drafts.select(newValue, in: step, "spectrumKeyframe.point")
+        }
+    }
 
     var body: some View {
         if let frames = try? SpectrumKeyframe.read(values) {
@@ -28,15 +37,21 @@ struct SpectrumKeyframeEditor: View {
                         store(next, at: index - 1)
                     }.disabled(index == 0 || index == frames.count - 1).accessibilityIdentifier("spectrumKeyframe.remove")
                 }
-                LabeledContent("Keyframe position (%)") {
-                    TextField("Keyframe position", value: Binding(get: { frames[index].position }, set: { time in
-                        guard index > 0, index < frames.count - 1, time > frames[index - 1].position, time < frames[index + 1].position else { return }
-                        var next = frames
-                        next[index].position = time
-                        store(next, at: index)
-                    }), format: .number).disabled(index == 0 || index == frames.count - 1)
-                    .accessibilityIdentifier("spectrumKeyframe.time")
-                }
+                .disabled(!drafts.validCurve(step))
+                let fixed = index == 0 || index == frames.count - 1
+                let time = frames[index].position
+                let a = fixed ? time : frames[index - 1].position
+                let b = fixed ? time : frames[index + 1].position
+                let range = fixed ? time...time : a.nextUp...b.nextDown
+                let initial = max(range.lowerBound, min(range.upperBound, a + (b - a) / 2))
+                ProcessingValue(parameter: .init("spectrumKeyframe.time", "Keyframe position (%)", range, initial),
+                                value: Binding(get: { time }, set: { position in
+                    guard !fixed, range.contains(position) else { return }
+                    var next = frames
+                    next[index].position = position
+                    store(next, at: index)
+                }), drafts: drafts, identifier: "spectrumKeyframe.time", step: step, labelWidth: 144)
+                .disabled(fixed)
                 CurvePointEditor(kind: .spectrum, values: Binding(get: {
                     var points = values.filter { $0.key == "graphMin" || $0.key == "graphMax" }
                     EffectEnvelope.spectrum.write(frames[index].curve.points, to: &points)
@@ -47,7 +62,7 @@ struct SpectrumKeyframeEditor: View {
                     var next = frames
                     next[index].curve = curve
                     store(next, at: index)
-                })).id(index)
+                }), drafts: drafts, host: host, step: step).id(index)
             }
         } else {
             Button("Reset Invalid Keyframes") { values = values.filter { !$0.key.hasPrefix("keyframe.") }; selection = 0 }

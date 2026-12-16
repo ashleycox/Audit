@@ -48,7 +48,7 @@ extension RackEditor {
         !plan.bypassed && plan.steps.contains { !$0.bypassed } && settingsValid
     }
     var settingsValid: Bool {
-        plan.bypassed || plan.steps.allSatisfy { $0.bypassed || $0.issue(rate: audio.sampleRate) == nil }
+        drafts.valid && (plan.bypassed || plan.steps.allSatisfy { $0.bypassed || $0.issue(rate: audio.sampleRate) == nil })
     }
     var contextLabel: String? {
         if target != nil { return "Preview with project mix" }
@@ -110,6 +110,21 @@ extension RackEditor {
         let channels = editor.selectedChannels
         return try await ChannelEditing.audition(ChannelEditing.selected(slice, channels: channels),
                                                    channels: channels, sourceCount: audio.channelCount)
+    }
+
+    /// Measure the same range and channel context as playback, before
+    /// applying any listening-only gain compensation.
+    func measurement() -> PreviewMeasurementView.Work {
+        let changes = plan, range = listeningRange, context = listening.context
+        let loudness = defaults.object(forKey: PreviewMeasurements.loudnessKey) as? Bool ?? true
+        let dry = audio.rack?.dry ?? audio
+        return { [self] in
+            let source = try await materialized(changes)
+            try Task.checkCancellation()
+            let original = try await excerpt(dry, within: range, context: context)
+            let processed = try await excerpt(source, within: range, context: context)
+            return try await PreviewMeasurements.measure(original: original, processed: processed, includeLoudness: loudness)
+        }
     }
 
     func listen(original: Bool) {

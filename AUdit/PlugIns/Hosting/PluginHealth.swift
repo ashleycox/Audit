@@ -85,7 +85,7 @@ actor PluginHealth {
     }
     func require(_ descriptor: PluginDescriptor) throws {
         if blocked(descriptor) {
-            throw PluginError.failed("Check \(descriptor.name) in Effects & Plug-ins settings before loading it.")
+            throw PluginError.failed("Check \(descriptor.name) in Effects settings before loading it.")
         }
     }
 

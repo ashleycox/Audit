@@ -64,34 +64,105 @@ import SwiftUI
     }
 }
 
+/// Hosts share their transport but keep the existing command identities.
+/// An original can still be heard while the processed settings need repair.
 struct AuditionComparisonControls: View {
+    let scope: String
+    let previewID: String
     let mode: EffectAudition.Mode?
     @Binding var options: ComparisonOptions
     let detail: ComparisonStatus
     let available: Bool
-    var processedLabel = "Processed"
-    var alternateLabel = "Removed Noise"
+    let originalAvailable: Bool
+    var fixedLength = false
+    var context: String?
+    var busy = false
     var measurement: (() -> PreviewMeasurementView.Work)?
     var canMeasure = true
-    let toggle: () -> Void
+    let play: (Bool) -> Void
+    let stop: () -> Void
     @AppStorage(PreviewMeasurements.effectsKey) private var showMeasurements = true
     @State private var work: PreviewMeasurementView.Work?
+    @State private var original = false
 
-    private var status: String {
-        switch mode {
-        case .original: "Original"
-        case .processed: processedLabel
-        case .alternateNoiseOutput: alternateLabel
-        case nil: "Stopped"
+    private var rack: Bool { scope == "Effects Rack" }
+    private var playing: Bool { mode != nil || detail.preparing != nil }
+    // Difference and Removed Noise have their own Play/Stop button.
+    // Preview must remain a way back to the processed result at the
+    // current listening point while that third version is playing.
+    private var alternate: Bool { mode == .alternateNoiseOutput }
+    private var previewing: Bool { playing && !alternate }
+    private var originalID: String {
+        switch scope {
+        case "Effects Rack": "Play Original"
+        case "Selection Plug-in Chain": "plugInChain.previewOriginal"
+        case "Effect Chain": "effectChain.previewOriginal"
+        default: "effect.previewOriginal"
         }
+    }
+
+    private func target(_ id: String, _ label: String) -> ShortcutTarget {
+        .init(kind: "control", context: scope, name: id, action: "Activate", label: label)
+    }
+
+    private func listen(_ dry: Bool) {
+        guard !busy, dry ? originalAvailable : available else { return }
+        original = dry
+        play(dry)
+    }
+
+    private func select(_ dry: Bool) {
+        guard !busy, dry ? originalAvailable : available else { return }
+        if playing {
+            if mode != (dry ? .original : .processed) { listen(dry) }
+        } else { original = dry }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            ViewThatFits(in: .horizontal) {
-                HStack { controls }
-                VStack(alignment: .leading) { controls }
+            HStack(spacing: 5) {
+                Button(previewing ? "Stop" : "Preview", systemImage: previewing ? "stop.fill" : "play.fill") {
+                    if previewing { stop() } else { listen(original && !alternate) }
+                }
+                .accessibilityIdentifier(previewID)
+                .disabled(!previewing && (busy || !(original && !alternate ? originalAvailable : available)))
+                .fixedSize()
+                // Choosing the source before starting is silent. Changing
+                // it during playback switches at the configured position.
+                Picker("Preview source", selection: Binding<Bool?>(get: {
+                    alternate ? nil : mode == nil ? original : mode == .original
+                }, set: { if let dry = $0 { select(dry) } })) {
+                    Text("Original").tag(true).disabled(!originalAvailable)
+                    Text("Processed").tag(false).disabled(!available)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(busy)
+                // AppKit exposes each segment as a radio button, but its
+                // action cannot always be pressed on an inactive panel.
+                .shortcutAction(target("Original", "Original"), enabled: originalAvailable && !busy) { select(true) }
+                .shortcutAction(target("Processed", "Processed"), enabled: available && !busy) { select(false) }
+                .shortcutAction(target("audition.switchAB", "Switch A/B"), enabled: available && originalAvailable && !busy) {
+                    listen(mode == .processed)
+                }
+                .shortcutAction(target(originalID, "Play Original"), enabled: !busy && (originalAvailable || mode == .original)) {
+                    if mode == .original { stop() } else { listen(true) }
+                }
+                Spacer(minLength: 0)
+                Toggle("Match loudness", isOn: $options.match)
+                    .accessibilityIdentifier(rack ? "Match loudness" : "audition.matchLoudness")
+                    .accessibilityLabel("Match preview loudness")
+                    .helpTag("Match the listening level without changing the applied gain.")
+                    .disabled(busy)
+                ComparisonMenu(options: $options, fixedLength: fixedLength, context: context)
+                    .disabled(busy)
+                if showMeasurements, let measurement {
+                    Button("Measure A/B", systemImage: "chart.bar.xaxis") { work = measurement() }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("audition.measureAB")
+                        .helpTag("Compare original and processed levels before loudness matching.")
+                        .disabled(!available || !canMeasure || busy)
+                }
             }
+            .controlSize(.small)
             if let description = detail.text {
                 Text(description).font(.callout).monospacedDigit().fixedSize(horizontal: false, vertical: true)
             }
@@ -99,21 +170,5 @@ struct AuditionComparisonControls: View {
         .sheet(isPresented: Binding(get: { work != nil }, set: { if !$0 { work = nil } })) {
             if let work { PreviewMeasurementView(title: "A/B Measurements", work: work) }
         }
-    }
-
-    @ViewBuilder private var controls: some View {
-            Button("Switch A/B", action: toggle).disabled(!available)
-                .accessibilityIdentifier("audition.switchAB")
-                .accessibilityValue(detail.text ?? status)
-                .helpTag("Switch between original and processed audio. Listening Options controls where playback resumes.")
-            Toggle("Match preview loudness", isOn: $options.match)
-                .accessibilityIdentifier("audition.matchLoudness")
-                .helpTag("Adjust the listening level only. Applying the effect keeps its unadjusted level.")
-            ComparisonMenu(options: $options)
-            if showMeasurements, let measurement {
-                Button("Measure A/B") { work = measurement() }.disabled(!available || !canMeasure)
-                    .accessibilityIdentifier("audition.measureAB")
-                    .helpTag("Compare the original and processed levels without adjusting preview loudness.")
-            }
     }
 }

@@ -12,6 +12,9 @@ struct ExpressionToolView: View {
     @State private var destination: Int
     @State private var formula = "y*sin(2*pi*f*t)"
     @State private var constants = AudioExpression.Constants()
+    @State private var drafts = ProcessingDrafts()
+    @State private var removing: String?
+    @State private var replacing: String?
     @State private var seconds = 1.0
     @State private var sampleRate = 44_100.0
     @State private var channels = 1
@@ -32,56 +35,92 @@ struct ExpressionToolView: View {
 
     private var editor: EditorSession? { sources.first { $0.id == destination }?.editor }
     private var presets: [String: String] { (try? JSONDecoder().decode([String: String].self, from: presetData)) ?? [:] }
+    private var name: String { presetName.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var formulaIssue: String? {
+        do {
+            let expression = try AudioExpression(formula)
+            for id in expression.sourceIDs.sorted() where id != 0 && id != destination {
+                if !sources.contains(where: { $0.id == id && $0.editor != nil }) {
+                    return "Wave source \(id) is unavailable."
+                }
+            }
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    private var durationIssue: String? {
+        guard destination == 0, drafts[nil, "expression.rate"] == nil else { return nil }
+        if (seconds * sampleRate).rounded() < 1 { return "Enter a duration of at least one sample frame." }
+        return nil
+    }
+
     private var valid: Bool {
-        !formula.isEmpty && constants.x.isFinite && constants.y.isFinite && constants.f.isFinite &&
-        (destination == 0 ? seconds.isFinite && seconds > 0 && seconds <= 86_400 && (1...384_000).contains(sampleRate) :
-            editor?.selection.isEmpty == false && editor?.isBusy == false)
+        guard drafts.valid, formulaIssue == nil, durationIssue == nil else { return false }
+        return destination == 0 || (editor?.selection.isEmpty == false && editor?.isBusy == false)
     }
 
     var body: some View {
         VStack {
             Form {
-                Picker("Destination", selection: $destination) {
-                    Text("New Sound").tag(0)
-                    ForEach(sources) { source in Text(source.name).tag(source.id) }
-                }
-                if destination == 0 {
-                    TextField("Duration (seconds)", value: $seconds, format: .number)
-                    TextField("Sample rate (Hz)", value: $sampleRate, format: .number)
-                    Stepper("Channels: \(channels)", value: $channels, in: 1...32).accessibilityIdentifier("expression.channels")
+                Section { presetControls }
+                Section {
+                    Picker("Destination", selection: $destination) {
+                        Text("New Sound").tag(0)
+                        ForEach(sources) { source in Text(source.name).tag(source.id) }
+                    }
+                    if destination == 0 {
+                        ProcessingValue(parameter: .init("expression.seconds", "Duration (seconds)", 0...86_400, 1),
+                                        value: $seconds, drafts: drafts, identifier: "Duration (seconds)", issue: durationIssue)
+                        ProcessingValue(parameter: .init("expression.rate", "Sample rate (Hz)", 1...384_000, 44_100),
+                                        value: $sampleRate, drafts: drafts, identifier: "Sample rate (Hz)")
+                        HStack {
+                            Stepper("Channels: \(channels)", value: $channels, in: 1...32).accessibilityIdentifier("expression.channels")
+                            ParameterReset(label: "Channels", id: "expression.channels", changed: channels != 1) { channels = 1 }
+                        }
+                    } else if editor == nil {
+                        EffectDependencyWarning(text: "The destination has closed. Choose another sound.")
+                    } else if editor?.selection.isEmpty == true {
+                        EffectDependencyWarning(text: "Select some audio in the destination.")
+                    }
                 }
                 Section("Expression") {
                     TextField("Formula", text: $formula, axis: .vertical).font(.body.monospaced())
-                    HStack {
-                        Menu("Insert Source") { ForEach(sources) { source in
+                        .accessibilityLabel("Formula").shortcutField("Formula")
+                    if let formulaIssue { EffectDependencyWarning(text: formulaIssue).font(.callout) }
+                    Menu("Insert Source") {
+                        ForEach(sources) { source in
                             Button("wave\(source.id) · " + source.name) { formula += "wave\(source.id)(n)" }
-                        } }.disabled(sources.isEmpty)
-                        Menu("Load Preset") {
-                            Button("Sine Tone") { formula = "y*sin(2*pi*f*t)" }
-                            Button("White Noise") { formula = "y-rand(2*y)" }
-                            Button("Half Volume") { formula = "wave(n)*0.5" }
-                            ForEach(presets.keys.sorted(), id: \.self) { name in Button(name) { if let saved = presets[name] { formula = saved } } }
+                                .disabled(source.editor == nil)
                         }
-                    }
-                    LabeledContent("x") { TextField("Constant x", value: $constants.x, format: .number).labelsHidden() }
-                    LabeledContent("y") { TextField("Constant y", value: $constants.y, format: .number).labelsHidden() }
-                    TextField("Frequency f", value: $constants.f, format: .number)
-                    TextField("Preset name", text: $presetName)
-                    HStack {
-                        Button("Save Preset") { changePreset(remove: false) }.disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || formula.isEmpty)
-                        Button("Delete Preset") { changePreset(remove: true) }.disabled(presets[presetName.trimmingCharacters(in: .whitespacesAndNewlines)] == nil)
-                    }
+                    }.accessibilityIdentifier("Insert Source").disabled(sources.isEmpty)
+                    constant("Constant x", id: "x", value: $constants.x, initial: 0)
+                    constant("Constant y", id: "y", value: $constants.y, initial: 0.25)
+                    constant("Frequency f", id: "f", value: $constants.f, initial: 440)
                 }
             }.formStyle(.grouped).disabled(job.running)
             ToolResults(job: job)
             HStack {
-                Button("Preview") { evaluate(preview: true) }.disabled(!valid || job.running)
-                Button("Stop Preview") { stopPreview() }.disabled(previewID == nil)
+                if previewID == nil {
+                    Button("Preview") { evaluate(preview: true) }.disabled(!valid || job.running)
+                } else {
+                    Button("Stop Preview") { stopPreview() }
+                }
                 Spacer()
                 Button(destination == 0 ? "Create Sound" : "Apply to Selection") { evaluate(preview: false) }
                     .keyboardShortcut(.defaultAction).disabled(!valid || job.running)
             }.padding([.horizontal, .bottom], 16)
-        }.frame(minWidth: 360, minHeight: 320).onDisappear { stopPreview() }
+        }.frame(minWidth: 360, minHeight: 320)
+            .onChange(of: destination) {
+                // These fields cease to exist for a document destination.
+                drafts[nil, "expression.seconds"] = nil
+                drafts[nil, "expression.rate"] = nil
+                stopPreview()
+            }
+            .onChange(of: formula) { stopPreview() }
+            .onChange(of: [seconds, sampleRate, Double(channels), constants.x, constants.y, constants.f]) { stopPreview() }
+            .onChange(of: drafts.valid) { if !drafts.valid { stopPreview() } }
+            .onDisappear { stopPreview() }
             .task(id: previewID) {
                 // Identify the audition this task started so completion from an older render cannot
                 // stop the current preview.
@@ -91,10 +130,55 @@ struct ExpressionToolView: View {
             }
     }
 
-    private func changePreset(remove: Bool) {
+    private func constant(_ label: String, id: String, value: Binding<Double>, initial: Double) -> some View {
+        let limit = Double.greatestFiniteMagnitude
+        let parameter = EffectParameter("expression." + id, id == "f" ? label + " (Hz)" : label, -limit...limit, initial)
+        return ProcessingValue(parameter: parameter, value: value, drafts: drafts, identifier: label)
+    }
+
+    @ViewBuilder private var presetControls: some View {
+        HStack {
+            Menu("Load Preset") {
+                Button("Sine Tone") { formula = "y*sin(2*pi*f*t)"; presetName = "" }
+                Button("White Noise") { formula = "y-rand(2*y)"; presetName = "" }
+                Button("Half Volume") { formula = "wave(n)*0.5"; presetName = "" }
+                if !presets.isEmpty { Divider() }
+                ForEach(presets.keys.sorted(), id: \.self) { name in
+                    Button(name) { if let saved = presets[name] { formula = saved; presetName = name } }
+                }
+            }.fixedSize().accessibilityIdentifier("Load Preset")
+            TextField("Preset name", text: $presetName, prompt: Text("Preset name"))
+                .labelsHidden().textFieldStyle(.roundedBorder).shortcutField("Preset name")
+        }
+        HStack {
+            Spacer()
+            Button("Save Preset") {
+                if presets[name] != nil { replacing = name }
+                else { changePreset(name, remove: false) }
+            }.disabled(name.isEmpty || (try? AudioExpression(formula)) == nil || presets[name] == formula)
+            .confirmationDialog("Replace the preset “\(name)”?", isPresented: Binding(
+                get: { replacing != nil }, set: { if !$0 { replacing = nil } }
+            ), titleVisibility: .visible, presenting: replacing) { item in
+                Button("Replace Preset", role: .destructive) { changePreset(item, remove: false) }
+                Button("Cancel", role: .cancel) {}
+            }
+            Button("Delete Preset") { removing = name }.disabled(presets[name] == nil)
+                .confirmationDialog("Delete the preset “\(name)”?", isPresented: Binding(
+                    get: { removing != nil }, set: { if !$0 { removing = nil } }
+                ), titleVisibility: .visible, presenting: removing) { item in
+                    Button("Delete Preset", role: .destructive) { changePreset(item, remove: true) }
+                    Button("Cancel", role: .cancel) {}
+                }
+        }
+    }
+
+    private func changePreset(_ name: String, remove: Bool) {
         var saved = presets
-        saved[presetName.trimmingCharacters(in: .whitespacesAndNewlines)] = remove ? nil : formula
-        if let data = try? JSONEncoder().encode(saved) { presetData = data }
+        saved[name] = remove ? nil : formula
+        if let data = try? JSONEncoder().encode(saved) {
+            presetData = data
+            presetName = remove ? "" : name
+        }
     }
 
     private func stopPreview() {

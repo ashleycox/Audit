@@ -4,6 +4,8 @@ import SwiftUI
 struct SpeechScriptEditor: NSViewRepresentable {
     @Binding var text: String
     var focusRequest: Int
+    var label = "Text to speak"
+    var identifier = "generator.speech.text"
     @Environment(\.isEnabled) private var isEnabled
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text, focusRequest: focusRequest) }
@@ -22,8 +24,8 @@ struct SpeechScriptEditor: NSViewRepresentable {
         editor.allowsUndo = true
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
-        editor.setAccessibilityLabel("Text to speak")
-        editor.setAccessibilityIdentifier("generator.speech.text")
+        editor.setAccessibilityLabel(label)
+        editor.setAccessibilityIdentifier(identifier)
         return scroll
     }
 
@@ -32,6 +34,10 @@ struct SpeechScriptEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? NSTextView else { return }
         context.coordinator.text = $text
+        // Speech Converter keeps the same text and insertion point while
+        // switching between a script and the transcript it produces.
+        editor.setAccessibilityLabel(label)
+        editor.setAccessibilityIdentifier(identifier)
         editor.isEditable = isEnabled
         editor.isSelectable = isEnabled
         editor.setAccessibilityEnabled(isEnabled)
