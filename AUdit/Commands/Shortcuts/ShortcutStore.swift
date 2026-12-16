@@ -80,6 +80,10 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         var keys = Dictionary(uniqueKeysWithValues: staging.map {
             (ShortcutTarget($0.key), [ShortcutChord($0.value, .shift)])
         })
+        for action in EditingSheetShortcuts.actions {
+            if let key = action.key { keys[action.target] = [ShortcutChord(key)] }
+        }
+        keys[ShortcutTarget(.audioClipboards)] = [ShortcutChord("v", [.command, .shift])]
         let review = [
             "previous": "p", "next": "n", "accept": "a", "skip": "b", "include": "i",
             "joins": "j", "scope": "s", "cycle": "c", "original": "o", "proposed": "e",
@@ -446,6 +450,8 @@ final class ShortcutStore {
             if target.applies(toScope: StagedEditsView.scope),
                let index = StagedEditsView.shortcutTargets.firstIndex(of: target) {
                 displayTarget = StagedEditsView.shortcutTargets[index]
+            } else if let index = EditingSheetShortcuts.targets.firstIndex(of: target) {
+                displayTarget = EditingSheetShortcuts.targets[index]
             } else {
                 displayTarget = target
             }

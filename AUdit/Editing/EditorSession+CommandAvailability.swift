@@ -26,6 +26,7 @@ extension EditorSession {
             default: return false
             }
         }
+        if command == .audioClipboards { return projectTarget == nil }
         let hasAudio = clip.frameCount > 0
         let hasRange = !selection.isEmpty
         if command.timeSeek != nil { return hasAudio }

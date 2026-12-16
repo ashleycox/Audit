@@ -314,6 +314,7 @@ final class EditorSession {
             SelectionEndsTarget.waveform(self).toggleWindowControl(command)
             return
         }
+        if command == .audioClipboards { ClipboardSlots.show(.waveform(self)); return }
         if command == .compareEdit {
             guard canPerform(command) else { return }
             showsEditComparison.toggle()

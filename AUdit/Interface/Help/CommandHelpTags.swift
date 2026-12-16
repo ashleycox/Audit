@@ -80,6 +80,7 @@ extension EditorCommand {
         case .moveClipToTrack: "Move the current clip to another track."
         case .importAudioIntoTrack: "Choose audio files to place on this track at the playhead."
         case .record: "Set up or finish audio capture in this editor."
+        case .audioClipboards: "Store, audition, recall or paste audio from nine named slots."
         case .showShortcuts: "Find commands and change their key bindings."
         case .showSettings: "Open AUdit’s preferences."
         case .playbackOutput: "Adjust listening volume, balance and playback channel mode."

@@ -63,6 +63,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         InterfaceShortcuts.shared.register(SelectionEndsView.shortcutTargets)
         InterfaceShortcuts.shared.register(EditComparisonView.shortcutTargets)
         InterfaceShortcuts.shared.register(StagedEditsView.shortcutTargets)
+        InterfaceShortcuts.shared.register(EditingSheetShortcuts.targets)
         InterfaceShortcuts.shared.register(AnalysisFindingsView.shortcutTargets)
         InterfaceShortcuts.shared.register(AnalysisBrowser.measurementShortcutTargets)
         InterfaceShortcuts.shared.register(AnalysisClippingRepairView.shortcutTargets)
@@ -95,7 +96,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         command(.cut, in: edit)
         let alternateCut = command(.cutAllTracks, in: edit)
         alternateCut.isAlternate = true; alternateCut.keyEquivalentModifierMask = [.option, .command]
-        add([.copy, .paste], to: edit)
+        add([.copy, .paste, .audioClipboards], to: edit)
         command(.deleteSelection, in: edit)
         let alternateDelete = command(.deleteAllTracks, in: edit)
         alternateDelete.isAlternate = true; alternateDelete.keyEquivalentModifierMask = [.option]

@@ -258,6 +258,11 @@ extension TimelineSession {
             SelectionEndsTarget.project(self).toggleWindowControl(command)
             return true
         }
+        if command == .audioClipboards {
+            guard canPerform(command) else { return false }
+            ClipboardSlots.show(.project(self))
+            return true
+        }
         if command == .compareEdit {
             guard canPerform(command) else { return false }
             showsEditComparison.toggle()
