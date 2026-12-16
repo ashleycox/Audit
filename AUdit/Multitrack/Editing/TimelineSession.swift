@@ -314,6 +314,15 @@ final class TimelineSession {
         analysisDocument?.updateChangeCount(.changeDone)
     }
 
+    /// Opt in per project. A checkpoint can keep unused takes on disk.
+    /// Changing this setting does not change the mix or playback revision.
+    func setEditHistory(_ enabled: Bool) {
+        guard editingAvailable, !captureStarting, enabled != project.keepsEditHistory else { return }
+        project.keepsEditHistory = enabled
+        onChange?()
+        analysisDocument?.updateChangeCount(.changeDone)
+    }
+
     /// This is an explicitly chosen snapshot, independent of the current
     /// scope. Opening it verifies the sample digest again after any edit.
     func storeAnalysis(_ attachment: ProjectAnalysis?) {
@@ -340,6 +349,22 @@ final class TimelineSession {
         if cursor == nil, let active = old.review, next.review?.id == active.id {
             next.reviewVersions.append(.init("Before " + action, project: old))
             next.review = nil
+        }
+        // Ordinary edits share the version list with explicit checkpoints.
+        // Never evict a named version or the source of an applied review.
+        // Reaching a previous undo position must not create another checkpoint.
+        if cursor != nil {
+            next.keepsEditHistory = old.keepsEditHistory
+            next.preserveNamedVersions(from: old)
+        }
+        if cursor == nil, old.keepsEditHistory, next.reviewVersions.count == old.reviewVersions.count {
+            next.reviewVersions.append(.init("Before " + action, project: old, automatic: true))
+            let automatic = next.reviewVersions.filter { $0.automatic == true }
+            if automatic.count > 50 {
+                let expired = Set(automatic.dropLast(50).map(\.id))
+                next.reviewVersions.removeAll { expired.contains($0.id) }
+            }
+            next.assets.merge(old.assets) { active, _ in active }
         }
         // Capture the view and keyboard state with the old project. Undo restores the associated
         // timeline coordinates as well as the audio arrangement.
@@ -513,5 +538,12 @@ extension TimelineClipboard {
         let converted = try audio.converted(toSampleRate: rate, channels: audio.channelCount)
         guard converted.frameCount > 0 else { throw AudioEditError.invalidRange }
         return Self(audio: converted)
+    }
+}
+
+extension TimelineSession {
+    /// An empty arrangement may still have a complete previous take.
+    var canManageVersions: Bool {
+        editingAvailable && !captureStarting && (duration > 0 || !project.reviewVersions.isEmpty || project.review != nil)
     }
 }

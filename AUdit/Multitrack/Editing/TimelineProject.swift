@@ -177,6 +177,7 @@ struct TimelineProject: Sendable {
     // A chain is valid only while the arrangement has been changed by
     // reviewed batches. Unrelated edits end it without deleting checkpoints.
     var attachedAnalysis: ProjectAnalysis?
+    var keepsEditHistory = false
     var appliedReview: UUID?
     var review: ProjectEditReview?
     var reviewVersions: [ProjectEditReview.Version] = []

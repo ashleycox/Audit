@@ -39,7 +39,7 @@ import Testing
             #expect(item.keyEquivalent == native.factoryChord.menuKey)
             store.remove(native.factoryChord, from: native.target)
             store.remove(alternate, from: native.target)
-            try store.assign(.init("g"), to: native.target)
+            try store.assign(.init("v"), to: native.target)
             #expect(item.keyEquivalent.isEmpty)
             store.select("Default")
             #expect(item.keyEquivalent == native.factoryChord.menuKey)
@@ -70,7 +70,7 @@ import Testing
         #expect(window.firstResponder is NSTextView)
         let function = try #require((13...20).map { ShortcutChord("f" + String($0)) }.first { !ShortcutStore.isReserved($0) })
         try store.assign(function, to: .showShortcuts)
-        try store.assign(.init("g"), to: .showShortcuts)
+        try store.assign(.init("v"), to: .showShortcuts)
         var calls: [EditorCommand] = []
         func send(_ chord: ShortcutChord, code: UInt16) throws -> Bool {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: chord.modifierFlags, timestamp: 0,
@@ -80,11 +80,11 @@ import Testing
         }
         let code = try #require(ShortcutChord.specialKeys.first { $0.name == function.key }?.code)
         #expect(try send(function, code: code))
-        #expect(try !send(.init("g"), code: 5))
+        #expect(try !send(.init("v"), code: 9))
         #expect(try !send(.init("a", .command), code: 0))
         #expect(try !send(.init("f5"), code: 96))
         _ = window.makeFirstResponder(nil)
-        #expect(try send(.init("g"), code: 5))
+        #expect(try send(.init("v"), code: 9))
         #expect(calls == [.showShortcuts, .showShortcuts])
     }
 
@@ -156,7 +156,7 @@ import Testing
         NSApp.mainMenu = bar
         defer { NSApp.mainMenu = previous }
         let target = try #require(router.menuActions(in: bar, path: []).first { $0.target.title.hasSuffix("Check — Choose") }?.target)
-        try store.assign(.init("g"), to: .newSound)
+        try store.assign(.init("v"), to: .newSound)
         try store.assign(.init("d"), to: target)
         var calls: [EditorCommand] = []
         func send(_ key: String, code: UInt16) throws -> Bool {
@@ -164,7 +164,7 @@ import Testing
                 windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
             return router.handle(event, store: store, keyWindow: nil) { command in calls.append(command); return true }
         }
-        #expect(try send("g", code: 5))
+        #expect(try send("v", code: 9))
         #expect(try send("d", code: 2))
         #expect(try !send("j", code: 38))
         #expect(calls == [.newSound])

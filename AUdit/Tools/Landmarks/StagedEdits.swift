@@ -42,7 +42,7 @@ struct StagedEdit: Identifiable, Sendable {
         case .cut: "Cut and close gap"
         case .gain(let level): "Gain " + level.formatted() + " dB"
         case .roomTone: "Replace with room tone"
-        case .repair: "Repair clipping"
+        case .repair(let repair): repair.impulse ? "Repair click" : "Repair clipping"
         }
     }
 
@@ -58,6 +58,8 @@ struct StagedEdit: Identifiable, Sendable {
                 if first.track == nil && edit.track == nil {
                     return first.channels.isEmpty || edit.channels.isEmpty || !Set(first.channels).isDisjoint(with: edit.channels)
                 }
+                if case .repair = first.action, case .repair = edit.action,
+                   Set(first.channels).isDisjoint(with: edit.channels) { return false }
                 return !first.tracks.isDisjoint(with: edit.tracks)
             }) {
                 return (first, other)
@@ -93,6 +95,7 @@ struct StagedEdit: Identifiable, Sendable {
     var receipts: [Receipt] = []
     var roomTone: RoomTone?
     var isReviewing = false
+    var repairCentre = false
     var loadedRevision: UUID?
     var failedRevision: UUID?
     var selectedID: UUID?
@@ -129,7 +132,7 @@ enum StagedEditRender {
                     let replacement = try fittedTone(tone, replacing: clip, range: edit.range, channels: edit.channels)
                     clip = try keepTiming(in: clip, range: edit.range, with: replacement)
                 case .repair(let target):
-                    let audio = try ClippingReconstruction.replacement(in: target.clip, channel: target.channel, range: target.range, extent: target.extent)
+                    let audio = try target.applying(to: clip, in: edit.range)
                     clip = try keepTiming(in: clip, range: edit.range, with: audio)
                 }
             }
@@ -172,7 +175,7 @@ enum StagedEditRender {
                 switch edit.action {
                 case .roomTone(let tone): audio = try fittedTone(tone, replacing: clip, range: range, channels: edit.channels)
                 case .repair(let repair):
-                    audio = try ClippingReconstruction.replacement(in: repair.clip, channel: repair.channel, range: repair.range, extent: repair.extent)
+                    audio = try repair.applying(to: clip, in: range)
                 case .cut, .gain: throw AudioEditError.invalidRange
                 }
                 // Write updated audio under a new asset ID before redirecting this clip. Other occurrences can still
@@ -254,8 +257,8 @@ enum StagedEditRender {
 extension AnalysisWorkspace {
     func canStage(_ command: EditorCommand) -> Bool {
         if command == .reviewStagedEdits {
-            return source.ready && !busy && (!stagedEdits.entries.isEmpty || !stagedEdits.receipts.isEmpty ||
-                source.timeline?.project.reviewVersions.isEmpty == false)
+            if let timeline = source.timeline { return !busy && timeline.canManageVersions }
+            return source.ready && !busy && (!stagedEdits.entries.isEmpty || !stagedEdits.receipts.isEmpty)
         }
         guard current, !busy, let selected, let revision = source.revision, !selected.range.isEmpty else { return false }
         if command == .chooseStagedRoomTone { return selected.kind == .roomTone }

@@ -52,7 +52,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case configureTimelineTrackHeaders
     case toggleTimelineRulerScrub, moveClipToTrack, importAudioIntoTrack
     case stageMarkedCut, stageMarkedGain, stageNamedCuts, stageNamedGain
-    case chooseStagedRoomTone, stageFindingCut, stageFindingRoomTone, stageFindingRepair, reviewStagedEdits
+    case chooseStagedRoomTone, stageFindingCut, stageFindingRoomTone, stageFindingRepair, repairCentre, reviewStagedEdits
     case newSound, newProject, openDocument, saveDocument, saveAs, closeDocument, showSettings
     case playPause, play, pause, stop, stopAndReturn, rewind, fastForward, seekBackward, seekForward
     case playSlowForward, playSlowBackward, playBeforePlayhead, playAfterPlayhead, playAroundPlayhead
@@ -242,6 +242,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .stageFindingCut: "Stage Cut"
         case .stageFindingRoomTone: "Stage Room Tone Replacement"
         case .stageFindingRepair: "Stage Clipping Repair"
+        case .repairCentre: "Repair Centre…"
         case .reviewStagedEdits: "Review Staged Edits…"
         case .toggleFindingsLane: "Show Findings Lanes"
         case .markFindingToReview: "Mark Finding for Review"

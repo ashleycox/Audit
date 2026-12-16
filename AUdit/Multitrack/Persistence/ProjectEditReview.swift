@@ -5,7 +5,7 @@ import Foundation
 struct ProjectEditReview: Codable, Sendable {
     struct Decision: Codable, Sendable {
         enum Treatment: Codable, Sendable {
-            case cut, gain(Double), roomTone(Range<Int>), repair
+            case cut, gain(Double), roomTone(Range<Int>), repair, click
         }
 
         let id: UUID
@@ -40,7 +40,7 @@ struct ProjectEditReview: Codable, Sendable {
             case .roomTone:
                 guard let donor = edit.donor else { throw AudioEditError.invalidRange }
                 treatment = .roomTone(donor)
-            case .repair: treatment = .repair
+            case .repair(let target): treatment = target.impulse ? .click : .repair
             }
         }
 
@@ -75,12 +75,14 @@ struct ProjectEditReview: Codable, Sendable {
                 destination = .init(region: region.id, offset: region.start - region.source.lowerBound)
                 donor = span
                 action = .roomTone(try clip.sliced(frames).selectingChannels(channels))
-            case .repair:
+            case .repair, .click:
+                let isImpulse: Bool
+                if case .click = treatment { isImpulse = true } else { isImpulse = false }
                 let (region, clip, frames) = try locate(range)
                 let offset = region.start - region.source.lowerBound
                 destination = .init(region: region.id, offset: offset)
                 action = .repair(.init(clip: clip, region: .init(track: track, region: region.id, asset: region.asset),
-                                       range: frames, extent: region.source, channel: channels[0], projectOffset: offset, label: target))
+                                       range: frames, extent: region.source, channel: channels[0], projectOffset: offset, label: target, impulse: isImpulse))
             }
             return StagedEdit(id: id, findingID: finding, title: title, revision: revision, range: range,
                               track: track, target: target, channels: channels, clip: destination, action: action,
@@ -113,10 +115,15 @@ struct ProjectEditReview: Codable, Sendable {
         let folders: [TrackFolder]
         let master: Double
         let inserts: [PluginInsert]
+        // A version owns a snapshot of the timecode settings. Do not copy
+        // private analysis attachments into a second hidden archive.
+        let programmeClock: ProgrammeTimecode?
+        let automatic: Bool?
+        let named: Bool?
         let previousBatch: UUID?
         let review: ProjectEditReview?
 
-        init(_ name: String, project: TimelineProject) {
+        init(_ name: String, project: TimelineProject, automatic: Bool = false, named: Bool = false) {
             self.name = name
             tracks = project.tracks
             cues = project.projectCues
@@ -124,6 +131,9 @@ struct ProjectEditReview: Codable, Sendable {
             folders = project.folders
             master = project.masterGainDB
             inserts = project.masterInserts
+            programmeClock = project.programmeClock
+            self.automatic = automatic
+            self.named = named
             previousBatch = project.appliedReview
             review = project.review
         }
@@ -136,6 +146,9 @@ struct ProjectEditReview: Codable, Sendable {
             copy.masterInserts = inserts
             copy.projectCues = cues
             copy.namedRanges = ranges
+            // Older project versions contain neither field. Keep the active
+            // clock when the older writer did not capture a clock at all.
+            if automatic != nil { copy.programmeClock = programmeClock }
             copy.appliedReview = previousBatch
             copy.review = review
             try copy.validate()
@@ -143,5 +156,26 @@ struct ProjectEditReview: Codable, Sendable {
             _ = try review?.resolved(in: copy, revision: UUID())
             return copy
         }
+    }
+}
+
+extension TimelineProject {
+    /// Saving a named take does not consume an Undo step. If we jump back
+    /// across the edit that created the audio, retain its explicitly saved
+    /// take and the chain of source arrangements needed to reopen its joins.
+    mutating func preserveNamedVersions(from current: Self) {
+        let existing = Set(reviewVersions.map(\.id))
+        let saved = current.reviewVersions.filter { $0.named == true && !existing.contains($0.id) }
+        guard !saved.isEmpty else { return }
+        var required = Set(saved.map(\.id))
+        var pending = saved.compactMap(\.previousBatch)
+        let versions = Dictionary(current.reviewVersions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        while let id = pending.popLast() {
+            guard !existing.contains(id), required.insert(id).inserted else { continue }
+            if let previous = versions[id]?.previousBatch { pending.append(previous) }
+        }
+        reviewVersions += current.reviewVersions.filter { required.contains($0.id) }
+        // install() prunes sources outside the final arrangement and versions.
+        assets.merge(current.assets) { original, _ in original }
     }
 }

@@ -6,7 +6,7 @@ import SwiftUI
     private var editors: [ObjectIdentifier: AnalysisWorkspace] = [:]
     private var windows: [ObjectIdentifier: NSWindow] = [:]
 
-    nonisolated static let commands: Set<EditorCommand> = [.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain, .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .reviewStagedEdits, .toggleFindingsLane, .markFindingToReview, .keepFinding, .markFindingRepaired, .repairClipping, .analyseTranscript, .analyseSpeechActivity, .analyseSounds, .analyseQuality, .analysePlaybackReview, .analyseMusic, .analyseLoudness, .toggleAnalysisPane, .focusAnalysisPane, .focusAudioEditor, .openAnalysisCaptions, .findSimilarSelection, .browseAnalysis, .nextFinding, .previousFinding, .auditionFinding, .auditionNextFinding, .stopFindingAudition, .moveToFinding, .setStartAtFinding, .setFinishAtFinding, .selectFinding, .addFindingCue, .addCueAtPosition, .nextDownbeat, .nextMusicSection, .nextVocalEntry, .selectFourBars, .loopMusicalPhrase, .cueSectionBoundaries, .nextSignificantChange, .describeAnalysisSelection, .compareAnalysisChannels, .spatialAudioMix, .readPluginDisplay]
+    nonisolated static let commands: Set<EditorCommand> = [.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain, .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .repairCentre, .reviewStagedEdits, .toggleFindingsLane, .markFindingToReview, .keepFinding, .markFindingRepaired, .repairClipping, .analyseTranscript, .analyseSpeechActivity, .analyseSounds, .analyseQuality, .analysePlaybackReview, .analyseMusic, .analyseLoudness, .toggleAnalysisPane, .focusAnalysisPane, .focusAudioEditor, .openAnalysisCaptions, .findSimilarSelection, .browseAnalysis, .nextFinding, .previousFinding, .auditionFinding, .auditionNextFinding, .stopFindingAudition, .moveToFinding, .setStartAtFinding, .setFinishAtFinding, .selectFinding, .addFindingCue, .addCueAtPosition, .nextDownbeat, .nextMusicSection, .nextVocalEntry, .selectFourBars, .loopMusicalPhrase, .cueSectionBoundaries, .nextSignificantChange, .describeAnalysisSelection, .compareAnalysisChannels, .spatialAudioMix, .readPluginDisplay]
 
     static func target(_ document: NSDocument?, in frontWindow: NSWindow? = NSApp.keyWindow) -> NSDocument? {
         var window = frontWindow
@@ -77,9 +77,9 @@ import SwiftUI
             return doc.analysisPresentation != nil && (findingsLaneModel(doc) != nil || (model?.source ?? AnalysisSource(document: doc)).ready)
         }
         if command == .reviewStagedEdits {
-            let timeline = doc.activeTimeline
-            return model?.canStage(command) == true || (timeline?.editingAvailable == true &&
-                (timeline?.project.review != nil || timeline?.project.reviewVersions.isEmpty == false))
+            if let model { return model.canStage(command) }
+            guard let session = doc.activeTimeline else { return false }
+            return session.canManageVersions
         }
         if command == .stopFindingAudition { return model?.previewing == true }
         if command == .focusAudioEditor {
@@ -89,6 +89,7 @@ import SwiftUI
         if (command == .toggleAnalysisPane || command == .focusAnalysisPane) && paneIsOpen(doc) { return true }
         let source = model?.source ?? AnalysisSource(document: doc)
         guard source.ready else { return false }
+        if command == .repairCentre { return model?.busy != true && source.canScanRepairs }
         if command.stagesMarkedAudio {
             return model?.busy != true && !source.manualEdits(command, gain: -5).isEmpty
         }
@@ -198,8 +199,9 @@ import SwiftUI
         case .browseAnalysis: show(doc)
         case .stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain:
             state.collectMarkedAudio(command)
-        case .reviewStagedEdits:
+        case .repairCentre, .reviewStagedEdits:
             state.restoreReview()
+            state.stagedEdits.repairCentre = command == .repairCentre
             show(doc)
             state.stagedEdits.isReviewing = true
         case .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair:

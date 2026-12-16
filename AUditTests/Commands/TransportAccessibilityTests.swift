@@ -42,7 +42,7 @@ import Testing
             let preset = ShortcutPreset(name: "Transport", bindings: [play.id: [.init("a")], pause.id: [.init("b")]])
             try store.applyImported(preset)
             #expect(store.shortcuts(for: play) == [.init("a"), .init("b")])
-            #expect(store.targets(for: .init("b")) == [play])
+            #expect(store.targets(for: .init("b")).filter { $0.routesInScope(scope) } == [play])
         }
     }
 
@@ -56,7 +56,7 @@ import Testing
         let preset = ShortcutPreset(name: "Project transport", bindings: [record.id: [.init("a")], finish.id: [.init("b")]])
         try store.applyImported(preset)
         #expect(store.shortcuts(for: record) == [.init("a"), .init("b")])
-        #expect(store.targets(for: .init("b")) == [record])
+        #expect(store.targets(for: .init("b")).filter { $0.routesInScope("Multitrack") } == [record])
     }
 
 }

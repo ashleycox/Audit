@@ -196,3 +196,67 @@ import Testing
         #expect(peaks.channels[0].map(\.high) == [0.5, 0.2])
     }
 }
+
+extension ShortcutStoreTests {
+    @Test func conflictingGlobalShortcutNamesTheReviewAction() throws {
+        let store = try store()
+        let chord = ShortcutChord("b")
+        let conflicts = store.conflicts(chord, with: ShortcutTarget(.newSound))
+        #expect(conflicts.map(\.title) == ["Review Staged Edits › Bypass and Next — Activate"])
+        #expect(throws: ShortcutIssue.self) { try store.assign(chord, to: .newSound) }
+        #expect(store.active == .factory)
+    }
+
+    @Test func savedLayoutsGainFreeKeysWithoutReplacingAssignmentsOrRemovals() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Model a saved layout from before staged edits had defaults. One
+        // staging key and one sheet key already belong to other commands.
+        var earlier = ShortcutPreset.factory
+        earlier.name = "Studio"
+        for target in ShortcutPreset.additions.keys { earlier.bindings.removeValue(forKey: target.id) }
+        earlier.bindings[EditorCommand.generateTone.rawValue] = [.init("x", .shift)]
+        earlier.bindings[EditorCommand.stageMarkedGain.rawValue] = [.init("g", .option)]
+        earlier.bindings[ReviewNudge.endEarlier.target.id] = [.init("2")]
+        earlier.bindings[ReviewNudge.startEarlier.target.id] = []
+        struct Library: Encodable {
+            let selected: String
+            let presets: [ShortcutPreset]
+        }
+        defaults.set(try JSONEncoder().encode(Library(selected: earlier.name, presets: [earlier])), forKey: "shortcutLibrary.v1")
+
+        for _ in 0..<2 {
+            let store = ShortcutStore(defaults: defaults)
+            #expect(store.activeName == earlier.name)
+            #expect(store.command(for: .init("x", .shift)) == .generateTone)
+            #expect(store.shortcuts(for: .stageMarkedCut).isEmpty)
+            #expect(store.shortcuts(for: .stageMarkedGain) == [.init("g", .option)])
+            #expect(store.availableShortcuts(for: .reviewStagedEdits) == [.init("b", .shift)])
+            #expect(store.shortcuts(for: ReviewNudge.startEarlier.target).isEmpty)
+            #expect(store.shortcuts(for: ReviewNudge.startLater.target).isEmpty)
+            #expect(store.shortcuts(for: ReviewNudge.endEarlier.target) == [.init("2")])
+            #expect(store.shortcuts(for: ReviewNudge.endLater.target) == [.init("4")])
+            #expect(store.command(for: .init("j")) == .rewind)
+            #expect(store.targets(for: .init("j")).count == 2)
+            #expect(try store.imported(store.exportData()) == store.active)
+        }
+    }
+
+    @Test func importedLayoutKeepsReviewKeysRemovedAfterUpgrade() throws {
+        let store = try store()
+        let original = ShortcutPreset(name: "Location", bindings: [EditorCommand.stageNamedGain.rawValue: []])
+        let preview = try store.imported(JSONEncoder().encode(original))
+        #expect(preview.bindings[EditorCommand.stageNamedCuts.rawValue] == [.init("d", .shift)])
+        #expect(preview.bindings[EditorCommand.stageNamedGain.rawValue] == [])
+        try store.applyImported(preview)
+        #expect(store.active == preview)
+        store.remove(.init("2"), from: ReviewNudge.startLater.target)
+        let updated = try store.imported(store.exportData())
+        #expect(updated.bindings[ReviewNudge.startLater.target.id] == [])
+        #expect(updated.bindings[EditorCommand.stageNamedGain.rawValue] == [])
+        store.select(ShortcutPreset.factory.name)
+        #expect(store.shortcuts(for: ReviewNudge.startLater.target) == [.init("2")])
+    }
+}

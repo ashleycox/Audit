@@ -14,8 +14,11 @@ struct StagedEditsView: View {
         let entries: [StagedEdit]
     }
 
-    static let scope = "Review Staged Edits"
+    nonisolated static let scope = "Review Staged Edits"
     static let shortcutTargets = Set([
+        ("clicks", "Clicks", "Activate"), ("clipping", "Clipped peaks", "Activate"),
+        ("threshold", "Impulse threshold in dBFS", "Focus"), ("tolerance", "Tolerance percent", "Focus"),
+        ("scan", "Find Repairs", "Activate"),
         ("scope", "Audition Scope", "Activate"), ("list", "Staged Edits", "Focus"),
         ("include", "Include Selected Edit", "Activate"), ("remove", "Remove Selected Edit", "Activate"),
         ("original", "Play Original", "Activate"), ("proposed", "Play Proposed", "Activate"),
@@ -24,6 +27,7 @@ struct StagedEditsView: View {
         ("accept", "Accept and Next", "Activate"), ("skip", "Bypass and Next", "Activate"),
         ("reset", "Reset Bounds", "Activate"), ("gain", "Gain in decibels", "Focus"),
         ("setGain", "Set Gain", "Activate"), ("version", "Saved Version", "Activate"),
+        ("history", "Keep the last 50 project edits", "Activate"),
         ("versionName", "Version name", "Focus"), ("saveVersion", "Save Version", "Activate"),
         ("reopen", "Reopen Applied Edits", "Activate"), ("editable", "Keep Editable", "Activate"),
         ("fade", "Crossfade frames", "Focus"),
@@ -32,6 +36,8 @@ struct StagedEditsView: View {
     ].map { ShortcutTarget(kind: "control", context: scope, name: "stagedEdits." + $0.0, action: $0.2, label: $0.1) }).union(ReviewNudge.allCases.map(\.target))
 
     let model: AnalysisWorkspace
+    @State private var repair = RepairCentre()
+    @State private var scanID: UUID?
     @State private var scope: Scope = .included
     @State private var selectedID: UUID?
     @State private var versionName = ""
@@ -63,7 +69,8 @@ struct StagedEditsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(Self.scope).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(state.repairCentre ? "Repair Centre" : Self.scope).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if state.repairCentre { repairControls }
             List(selection: $selectedID) {
                 ForEach(state.entries) { edit in
                     VStack(alignment: .leading, spacing: 3) {
@@ -171,6 +178,7 @@ struct StagedEditsView: View {
         .background(ReviewNudgeSurface(step: step, replay: replay))
         .shortcutScope(Self.scope)
         .onAppear {
+            if state.repairCentre { scope = .selected }
             selectedID = state.selectedID ?? state.entries.first?.id
             versionID = model.source.timeline?.project.reviewVersions.last?.id
         }
@@ -201,7 +209,17 @@ struct StagedEditsView: View {
                 (model.source.waveform?.speech ?? model.source.timeline?.speech)?.speak(completed)
             }
         }
-        .onDisappear { stop() }
+        .onDisappear { stop(); state.repairCentre = false }
+        .task(id: scanID) {
+            guard let scanID else { return }
+            defer { if self.scanID == scanID { working = false } }
+            do {
+                let message = try await model.scanRepairs(repair)
+                selectedID = state.selectedID
+                status = message
+                (model.source.waveform?.speech ?? model.source.timeline?.speech)?.speak(message)
+            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+        }
         .task(id: request?.id) {
             guard let request else { return }
             await run(request)
@@ -364,7 +382,31 @@ struct StagedEditsView: View {
         model.status = message
     }
 
+    private var repairControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(model.source.selection.isEmpty ? "Whole source · selected channels or tracks" : "Marked audio · selected channels or tracks")
+                .foregroundStyle(.secondary)
+            HStack {
+                Toggle("Clicks", isOn: $repair.clicks).accessibilityIdentifier("stagedEdits.clicks")
+                Toggle("Clipped peaks", isOn: $repair.clipping).accessibilityIdentifier("stagedEdits.clipping")
+                Text("dBFS")
+                TextField("Impulse threshold in dBFS", value: $repair.threshold, format: .number)
+                    .frame(width: 58).accessibilityIdentifier("stagedEdits.threshold")
+                Text("Tolerance %")
+                TextField("Tolerance percent", value: $repair.tolerance, format: .number)
+                    .frame(width: 58).accessibilityIdentifier("stagedEdits.tolerance")
+                Button("Find Repairs") {
+                    stop()
+                    working = true
+                    scanID = UUID()
+                }.disabled(!model.source.canScanRepairs || (!repair.clicks && !repair.clipping))
+                    .accessibilityIdentifier("stagedEdits.scan")
+            }.toggleStyle(.checkbox)
+        }.disabled(working || model.busy)
+    }
+
     private func stop() {
+        scanID = nil
         announcement = ""
         request = nil
         working = false
@@ -378,7 +420,7 @@ private extension StagedEditsView {
 
     var navigation: some View {
         HStack {
-            Text("Edit " + String((index ?? -1) + 1) + " of " + String(state.entries.count))
+            Text(state.entries.isEmpty ? "No pending edits" : "Edit " + String((index ?? -1) + 1) + " of " + String(state.entries.count))
                 .monospacedDigit()
             Button("Previous") { move(-1) }
                 .disabled((index ?? 0) < 1)
@@ -521,8 +563,14 @@ private extension StagedEditsView {
                     } catch { status = error.localizedDescription }
                 }.accessibilityIdentifier("stagedEdits.reopen")
             }
+            if let timeline = model.source.timeline {
+                Toggle("Keep the last 50 project edits", isOn: Binding(
+                    get: { timeline.project.keepsEditHistory }, set: timeline.setEditHistory
+                )).accessibilityIdentifier("stagedEdits.history")
+                .helpTag("Save automatic versions with this project. Turning this off keeps existing versions.")
+            }
             Text("Project versions retain source recordings. Audio exports contain the applied mix only.")
                 .font(.callout).foregroundStyle(.secondary)
-        }.disabled(working || !model.source.ready || model.busy)
+        }.disabled(working || model.source.timeline?.canManageVersions != true || model.busy)
     }
 }

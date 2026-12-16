@@ -113,6 +113,34 @@ extension StagedEditRender {
         return max(0, edit.range.lowerBound - removed)
     }
 
+    /// Listen to the edited inputs through their complete output routes.
+    /// The bus itself may have its own clips or receive unrelated tracks.
+    /// Use the same isolated returns as a stem, keeping silent handles when
+    /// a marked passage extends beyond one of the microphone recordings.
+    private static func isolatedPassage(_ source: EditComparison.Candidate, edit: StagedEdit,
+                                        unavailable: Set<PluginDescriptor>) async throws -> AudioClip {
+        switch source {
+        case .waveform(let clip):
+            let selected = Set(edit.channels)
+            let width = clip.channelCount
+            let interval = clip.sliced(edit.range)
+            if selected.count == width { return interval }
+            return try interval.processing { values, _ in
+                for index in values.indices where !selected.contains(index % width) { values[index] = 0 }
+            }
+        case .project(var project):
+            let targets = edit.tracks
+            project.tracks = project.routedTracks(targets, honourAudibility: false)
+            guard !project.tracks.isEmpty else { throw AudioEditError.invalidRange }
+            for i in project.tracks.indices where targets.contains(project.tracks[i].id) {
+                project.tracks[i].muted = false
+                project.tracks[i].solo = false
+            }
+            project.tracks[0].retainedEnd = max(project.tracks[0].retainedEnd, edit.range.upperBound)
+            return try await audition(.project(project), range: edit.range, unavailable: unavailable)
+        }
+    }
+
     /// Render only the short windows around the joins. Long silences between
     /// decisions never enter the playback queue or a temporary mix file.
     @concurrent static func sequence(original: EditComparison.Candidate, proposed: EditComparison.Candidate,
@@ -124,25 +152,16 @@ extension StagedEditRender {
             try Task.checkCancellation()
             let join = min(proposed.duration, joinFrame(edit, among: edits))
             if removed {
-                let before = try await audition(original, range: edit.range, unavailable: unavailable)
+                let before = try await isolatedPassage(original, edit: edit, unavailable: unavailable)
                 if edit.shiftsAudio {
-                    // Suppress unedited channels and independent tracks.
-                    switch original {
-                    case .waveform:
-                        let selected = Set(edit.channels)
-                        let width = before.channelCount
-                        clips.append(try before.processing { values, _ in
-                            for index in values.indices where !selected.contains(index % width) { values[index] = 0 }
-                        })
-                    case .project(var project):
-                        for index in project.tracks.indices where !edit.tracks.contains(project.tracks[index].id) {
-                            project.tracks[index].muted = true
-                        }
-                        clips.append(try await audition(.project(project), range: edit.range, unavailable: unavailable))
-                    }
+                    clips.append(before)
                 } else {
-                    guard edit.range.count <= proposed.duration - join else { throw AudioEditError.invalidRange }
-                    let after = try await audition(proposed, range: join..<(join + edit.range.count), unavailable: unavailable)
+                    // Compare on the original clock. A previous cut may
+                    // shift one microphone without moving another. Mixing
+                    // the full programme at shifted times leaks independent
+                    // tracks into the difference and can hide the repair.
+                    let single = edits.count == 1 ? proposed : try await build(original, applying: [edit])
+                    let after = try await isolatedPassage(single, edit: edit, unavailable: unavailable)
                     clips.append(try SpatialAudioMix.difference(original: before, mixed: after))
                 }
             } else {
@@ -197,14 +216,14 @@ extension AnalysisWorkspace {
     }
 
     func checkpoint(_ title: String) {
-        guard let timeline = source.timeline, source.ready, !busy else { return }
+        guard let timeline = source.timeline, timeline.canManageVersions, !busy else { return }
         let project = timeline.project
-        let version = ProjectEditReview.Version(title, project: project)
+        let version = ProjectEditReview.Version(title, project: project, named: true)
         timeline.storeReview(project.review, versions: project.reviewVersions + [version])
     }
 
     func restoreVersion(_ id: UUID) throws {
-        guard let timeline = source.timeline, source.ready, !busy,
+        guard let timeline = source.timeline, timeline.canManageVersions, !busy,
               let version = timeline.project.reviewVersions.first(where: { $0.id == id }) else {
             throw AudioEditError.invalidRange
         }

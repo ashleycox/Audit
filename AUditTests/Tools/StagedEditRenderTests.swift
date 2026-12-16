@@ -137,3 +137,72 @@ extension StagedEditRenderTests {
         }
     }
 }
+
+extension StagedEditRenderTests {
+    @Test func impulseScanSpansBlocksAndRepairsBothChannelsWithoutLosingTheFirstChange() async throws {
+        var left = [Float](repeating: 0.05, count: 33000)
+        left[16386] = 0.9
+        var right = [Float](repeating: -0.1, count: left.count)
+        right[16386] = -0.6
+        let original = try AudioClip(samples: [left, right], sampleRate: 48000)
+        let scan = RepairCentre()
+        let input = RepairCentre.Source(clip: original, track: nil, target: nil, offset: 0, extent: 0..<33000,
+                                        channels: [0, 1], exclusions: [])
+        var proposals = try await scan.scan([input], range: input.extent, revision: UUID())
+        try #require(proposals.count == 2)
+        #expect(proposals.allSatisfy { !$0.included && $0.range == 16386..<16387 })
+        for i in proposals.indices { proposals[i].included = true }
+        guard case .waveform(let repaired) = try await StagedEditRender.build(.waveform(original), applying: proposals) else {
+            throw AudioEditError.invalidRange
+        }
+        #expect(repaired.samples(channel: 0, in: 16386..<16387) == [0.05])
+        #expect(repaired.samples(channel: 1, in: 16386..<16387) == [-0.1])
+        #expect(original.samples(channel: 0, in: 16386..<16387) == [0.9])
+    }
+
+    @Test func clippedPeakSurvivesAProjectRepairRoundTripWithTheCorrectOffset() async throws {
+        let clip = try AudioClip(samples: [[0, 0, 0.3, 0.85, 1, 1, 0.85, 0.3, 0, 0]], sampleRate: 48000)
+        let asset = UUID()
+        let region = TimelineRegion(asset: asset, name: "Voice", start: 10, source: 1..<10)
+        let track = TimelineTrack(name: "Speaker", regions: [region], format: .mono)
+        let project = TimelineProject(sampleRate: 48000, tracks: [track], assets: [asset: clip])
+        let input = RepairCentre.Source(clip: clip, track: track.name,
+                                        target: .init(track: track.id, region: region.id, asset: asset),
+                                        offset: 9, extent: region.source, channels: [0], exclusions: [])
+        let options = RepairCentre(clicks: false)
+        let rows = try await options.scan([input], range: 10..<19, revision: UUID())
+        let saved = try ProjectEditReview(rows, selected: rows.first?.id)
+        let restored = try saved.resolved(in: project, revision: UUID())
+        #expect(restored.map(\.range) == [13..<15])
+        #expect(restored.first?.operation == "Repair clipping")
+    }
+}
+
+extension StagedEditRenderTests {
+    @Test func removedAudioKeepsTheBusWithoutItsClipsOrTheIndependentBed() async throws {
+        let mic = UUID(), background = UUID()
+        let voice = try AudioClip(samples: [Array(repeating: 0.25, count: 100)], sampleRate: 8000)
+        let bed = try AudioClip(samples: [(0..<100).map { Float($0) / 256 }], sampleRate: 8000)
+        var speaker = TimelineTrack(name: "Voice", regions: [.init(asset: mic, name: "Voice", start: 0, source: 0..<100)])
+        let bus = TimelineTrack(name: "Dialogue", regions: [.init(asset: background, name: "Intro", start: 0, source: 0..<100)], gainDB: -6)
+        speaker.automation = .init(output: bus.id)
+        let music = TimelineTrack(name: "Music", regions: [.init(asset: background, name: "Music", start: 0, source: 0..<100)])
+        let source = EditComparison.Candidate.project(.init(sampleRate: 8000, tracks: [speaker, music, bus],
+                                                           assets: [mic: voice, background: bed]))
+        var gain = cut(55..<70, track: speaker.id)
+        gain.action = .gain(-12)
+        let edits = [cut(4..<14, track: speaker.id), gain]
+        let proposed = try await StagedEditRender.build(source, applying: edits)
+        let removed = try await StagedEditRender.sequence(original: source, proposed: proposed, edits: edits,
+                                                          removed: true, padding: 5, unavailable: [])
+        try #require(removed.frameCount == 25)
+        let routed = Float(0.25 * pow(10.0, -6.0 / 20.0))
+        let difference = routed * (1 - Float(pow(10.0, -12.0 / 20.0)))
+        for channel in 0..<2 {
+            let cutAudio = removed.samples(channel: channel, in: 0..<10)
+            let differenceAudio = removed.samples(channel: channel, in: 10..<25)
+            #expect(cutAudio.allSatisfy { abs($0 - routed) < 0.000001 })
+            #expect(differenceAudio.allSatisfy { abs($0 - difference) < 0.000001 })
+        }
+    }
+}

@@ -225,6 +225,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add([.nextFinding, .previousFinding, .auditionFinding, .auditionNextFinding, .stopFindingAudition], to: findings)
         findings.addItem(.separator())
         add([.moveToFinding, .setStartAtFinding, .setFinishAtFinding, .selectFinding, .addFindingCue, .addCueAtPosition], to: findings)
+        command(.repairCentre, in: findings)
         command(.repairClipping, in: findings)
         let music = submenu("Music", in: analysis, previousPath: oldAnalysis + ["Music"])
         add([.nextDownbeat, .nextMusicSection, .nextVocalEntry, .selectFourBars, .loopMusicalPhrase, .cueSectionBoundaries], to: music)
@@ -657,6 +658,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             }
         } else { return "Open a sound or project and focus its editor." }
         switch command {
+        case .repairCentre: return "Select a waveform channel or unlock the selected audio tracks."
         case .reviewStagedEdits: return "Stage an edit from a selection, named range or finding first."
         case .stageNamedCuts, .stageNamedGain: return "Name a range shorter than the document first."
         case .stageFindingCut, .stageFindingRepair, .stageFindingRoomTone: return "Choose a compatible finding in Analysis."

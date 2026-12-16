@@ -12,6 +12,7 @@ struct ProjectSharingOptions: Equatable, Sendable {
         var project = original
         if !includeAnalysis { project.attachedAnalysis = nil }
         if !includeReview {
+            project.keepsEditHistory = false
             project.review = nil
             project.appliedReview = nil
             project.reviewVersions = []

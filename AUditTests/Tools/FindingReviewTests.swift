@@ -560,3 +560,294 @@ extension FindingReviewTests {
         #expect(model.results.captions.first?.range == 600..<700, "\(model.status)")
     }
 }
+
+extension FindingReviewTests {
+    @Test func repairCentreScansTheMarkedRangeAndNeverAutoAcceptsAClick() async throws {
+        let fixture = try source()
+        defer { fixture.document.close() }
+        var samples = [Float](repeating: 0.01, count: 1000)
+        samples[111] = 0.8
+        samples[200] = 0.8
+        samples[700] = -0.5
+        let clip = try AudioClip(samples: [samples], sampleRate: 8000)
+        fixture.editor.change(to: clip, playhead: 0, selected: 50..<300, name: "Fixture")
+        fixture.model.synchronize()
+        let state = fixture.model.stagedEdits
+        state.repairCentre = true
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(
+            StagedEditsView(model: fixture.model, player: AuditionPlayback(SilentPlayback()))
+                .background(Color(nsColor: .windowBackgroundColor))))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(.init(width: 650, height: 644))
+        defer { window.close() }
+        await Task.yield()
+        let router = InterfaceShortcuts()
+        func press(_ command: String) throws {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let key = ShortcutTarget(kind: "control", context: StagedEditsView.scope, name: "stagedEdits." + command, action: "Activate")
+            let action = try #require(router.controls(in: window).first { $0.target == key })
+            try #require(action.perform())
+        }
+        try press("scan")
+        let deadline = ContinuousClock.now + .seconds(10)
+        while state.entries.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(state.entries.map(\.range) == [111..<112, 200..<201])
+        #expect(state.entries.allSatisfy { !$0.included })
+        await Task.yield()
+        try captureQualityWindow(window, name: "repair-centre", appearance: .aqua)
+        try press("accept")
+        await Task.yield()
+        #expect(state.entries.map(\.included) == [true, false])
+        #expect(state.selectedID == state.entries[1].id)
+        try captureQualityWindow(window, name: "repair-centre-dark", appearance: .darkAqua)
+        #expect(fixture.editor.clip.sampleIdentity == clip.sampleIdentity)
+    }
+}
+
+extension FindingReviewTests {
+    @Test func undoingAnImportKeepsItsNamedTakeAndOriginalSamples() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let asset = UUID()
+        let clip = try fixtureClip()
+        let region = TimelineRegion(asset: asset, name: "Take", start: 0, source: 0..<clip.frameCount)
+        let session = TimelineSession(speech: silent(defaults), defaults: defaults, transport: SilentTimelinePlayback())
+        session.load(.init(sampleRate: clip.sampleRate, tracks: [], assets: [:]))
+        let document = TimelineDocument()
+        document.attach(session)
+        defer { document.close() }
+        let undo = try #require(session.undoManager)
+        var next = session.project
+        next.assets[asset] = clip
+        next.tracks = [.init(name: "Voice", regions: [region])]
+        undo.beginUndoGrouping()
+        let imported = session.commit(next, action: "Import")
+        undo.endUndoGrouping()
+        try #require(imported)
+        let model = AnalysisWindows.model(document)
+        model.checkpoint("Alternate")
+        undo.undo()
+        #expect(session.project.tracks.isEmpty)
+        let version = try #require(session.project.reviewVersions.first)
+        #expect(version.name == "Alternate")
+        undo.redo()
+        #expect(session.project.reviewVersions.count == 1)
+        undo.undo()
+        try model.restoreVersion(version.id)
+        let restored = try #require(session.project.assets[asset])
+        #expect(restored.samples(channel: 0, in: 0..<clip.frameCount) == clip.samples(channel: 0, in: 0..<clip.frameCount))
+    }
+
+    @Test func automaticVersionsSurviveEmptyArrangementsAndLeaveNamedVersionsAlone() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let asset = UUID()
+        let clip = try fixtureClip()
+        let region = TimelineRegion(asset: asset, name: "First take", start: 0, source: 0..<clip.frameCount)
+        var original = TimelineProject(sampleRate: clip.sampleRate, tracks: [.init(name: "Voice", regions: [region])], assets: [asset: clip])
+        original.programmeClock = .init(rate: .ntscDrop, origin: 17982, videoOrigin: 23)
+        let session = TimelineSession(speech: silent(defaults), defaults: defaults, transport: SilentTimelinePlayback())
+        session.load(original)
+        let document = TimelineDocument()
+        document.attach(session)
+        defer { document.close() }
+        try #require(AnalysisWindows.can(.reviewStagedEdits, document: document))
+        let model = AnalysisWindows.model(document)
+        let panel = StagedEditsView(model: model).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(panel))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 650, height: 680))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        let history = ShortcutTarget(kind: "control", context: StagedEditsView.scope, name: "stagedEdits.history", action: "Activate")
+        let control = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == history })
+        #expect(!session.project.keepsEditHistory)
+        try #require(control.perform())
+        try #require(session.project.keepsEditHistory)
+        model.checkpoint("First take")
+        for i in 1...52 {
+            var next = session.project
+            next.masterGainDB = -Double(i) / 10
+            try #require(session.commit(next, action: "Set level"))
+        }
+        var empty = session.project
+        empty.tracks = []
+        empty.programmeClock = nil
+        try #require(session.commit(empty, action: "Remove last track"))
+        model.synchronize()
+        try #require(model.canStage(.reviewStagedEdits))
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try TimelineArchive.write(session.project, to: url)
+        let saved = try TimelineArchive.read(from: url)
+        #expect(saved.keepsEditHistory)
+        #expect(saved.assets.count == 1)
+        #expect(saved.reviewVersions.count == 51)
+        #expect(saved.reviewVersions.first?.name == "First take")
+        let restorable = try #require(saved.reviewVersions.last)
+        let restored = try restorable.restored(in: saved)
+        #expect(restored.duration == clip.frameCount)
+        #expect(restored.programmeClock == original.programmeClock)
+        #expect(restored.masterGainDB == -5.2)
+        #expect(!ProjectSharingOptions(includeReview: false).copy(of: saved).keepsEditHistory)
+        try model.restoreVersion(restorable.id)
+        #expect(session.duration == clip.frameCount)
+    }
+
+    /// Ninety minutes of timeline using separate source spans at each edit.
+    /// The gaps exercise sparse long recordings without allocating an
+    /// hour and a half of interleaved PCM in a background unit test.
+    @Test func ninetyMinuteInterviewReopensWithTwentyDecisionsAndFifteenSynchronousJoins() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let rate = 8_000
+        let end = 90 * 60 * rate
+        let step = 240 * rate
+        let samples: [Float] = (0..<84000).map { frame in
+            let time = Double(frame)
+            let modulation = sin(time / 29.0)
+            return Float(sin(time / 7.0 + modulation) * 0.1)
+        }
+        let clip = try AudioClip(samples: [samples], sampleRate: Double(rate))
+        let ids = [UUID(), UUID(), UUID()]
+        let tracks = ["Host", "Guest", "Music"].enumerated().map { index, name in
+            TimelineTrack(name: name, regions: (0...20).map { i in
+                let first = i * 4000
+                return TimelineRegion(asset: ids[index], name: name, start: i == 20 ? end - 4000 : (i + 1) * step,
+                                      source: first..<(first + 4000))
+            })
+        }
+        let files = Dictionary(uniqueKeysWithValues: ids.map { ($0, clip) })
+        var project = TimelineProject(sampleRate: Double(rate), tracks: tracks, assets: files)
+        let final = (end - 3000)..<(end - 1000)
+        project.projectCues = [.init(frame: final.lowerBound, name: "Credits")]
+        project.namedRanges = [try #require(TimelineNamedRange(name: "Credits", frames: final))]
+        let micIDs = Set(tracks.prefix(2).map(\.id))
+        let session = TimelineSession(speech: silent(defaults), defaults: defaults, transport: SilentTimelinePlayback())
+        let document = TimelineDocument()
+        session.load(project)
+        document.attach(session)
+        defer { document.close() }
+        session.selectedTracks = micIDs
+        let workspace = AnalysisWindows.model(document)
+        for i in 1...20 {
+            let start = i * step + 1000
+            session.selection = start..<(start + 800)
+            workspace.collectMarkedAudio(.stageMarkedCut)
+            if i.isMultiple(of: 4) { workspace.stagedEdits.entries[i - 1].included = false }
+        }
+        workspace.saveReview()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try TimelineArchive.write(session.project, to: file)
+        let loaded = try TimelineArchive.read(from: file)
+        let review = try #require(loaded.review)
+        let rows = try review.resolved(in: loaded, revision: UUID())
+        #expect(rows.count == 20)
+        #expect(review.selected == rows.last?.id)
+        let included = rows.filter(\.included)
+        try #require(included.count == 15)
+        let result = try await StagedEditRender.build(.project(loaded), applying: included)
+        let joins = try await StagedEditRender.sequence(original: .project(loaded), proposed: result, edits: included,
+                                                        removed: false, padding: 240, unavailable: [])
+        #expect(joins.frameCount == 15 * 480)
+        guard case .project(var edited) = result else { throw AudioEditError.invalidRange }
+        #expect(edited.tracks.map(\.duration) == [end - 12000, end - 12000, end])
+        #expect(edited.tracks[0].regions.map(\.start) == edited.tracks[1].regions.map(\.start))
+        #expect(edited.namedRanges.first?.frames == final)
+        #expect(edited.projectCues.first?.frame == final.lowerBound)
+        for track in tracks.prefix(2) {
+            let mapping = TimelineAnalysisSpanMap(from: loaded, to: edited, track: track.id)
+            #expect(mapping.relocated(final) == (end - 15000)..<(end - 13000))
+        }
+        try edited.recordApplication(from: loaded, entries: rows, selected: review.selected)
+        let undo = try #require(session.undoManager)
+        undo.beginUndoGrouping()
+        let committed = session.commit(edited, action: "Apply Staged Edits")
+        undo.endUndoGrouping()
+        try #require(committed)
+        undo.undo()
+        #expect(session.project.tracks.map(\.duration) == [end, end, end])
+        #expect(session.project.review?.decisions.count == 20)
+        for id in ids {
+            let restored = try #require(session.project.assets[id])
+            #expect(restored.samples(channel: 0, in: 0..<samples.count) == samples)
+        }
+    }
+}
+
+extension FindingReviewTests {
+    @Test func factoryKeysStageReviewAndAdjustEditsWithoutTouchingTheSource() async throws {
+        let fixture = try source()
+        defer { fixture.document.close() }
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ShortcutStore(defaults: defaults)
+        #expect(store.presets == [.factory])
+        let controls = StagedEditsView.shortcutTargets.filter { !store.shortcuts(for: $0).isEmpty }
+        #expect(controls.count == 21)
+        for (key, command) in [("x", EditorCommand.stageMarkedCut), ("g", .stageMarkedGain),
+                               ("d", .stageNamedCuts), ("f", .stageNamedGain), ("b", .reviewStagedEdits)] {
+            #expect(store.command(for: .init(key, .shift)) == command)
+        }
+        #expect(store.command(for: .init("j")) == .rewind)
+        // Deliver real local key events directly to the offscreen responder.
+        // Exercise the document's validation and action routes for each cut.
+        let waveform = WaveformInput(frame: NSRect(x: 0, y: 0, width: 480, height: 180))
+        waveform.session = fixture.editor
+        waveform.shortcuts = store
+        let editor = NSWindow(contentRect: waveform.frame, styleMask: [], backing: .buffered, defer: true)
+        editor.isReleasedWhenClosed = false
+        defer { editor.close() }
+        editor.contentView = waveform
+        try #require(editor.makeFirstResponder(waveform))
+        for range in [100..<200, 500..<600] {
+            fixture.editor.select(range)
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
+                timestamp: 0, windowNumber: editor.windowNumber, context: nil, characters: "X",
+                charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7))
+            waveform.keyDown(with: event)
+        }
+        let state = fixture.model.stagedEdits
+        try #require(state.entries.count == 2)
+        #expect(state.selectedID == state.entries.last?.id)
+        let player = SilentPlayback()
+        let view = StagedEditsView(model: fixture.model, player: AuditionPlayback(player))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 650, height: 680))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        let router = InterfaceShortcuts()
+        func press(_ key: String, _ code: UInt16, phase: NSEvent.EventType = .keyDown) async throws {
+            let event = try #require(NSEvent.keyEvent(with: phase, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+            try #require(router.handle(event, store: store, keyWindow: window))
+            await Task.yield()
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        try await press("p", 35)
+        try await press("b", 11)
+        #expect(state.entries.map(\.included) == [false, true])
+        #expect(state.selectedID == state.entries.last?.id)
+        try await press("p", 35)
+        #expect(state.selectedID == state.entries.first?.id)
+        try await press("a", 0)
+        #expect(state.entries.map(\.included) == [true, true])
+        try await press("2", 19)
+        #expect(state.entries.last?.range == 501..<600)
+        #expect(!player.isRunning)
+        try await press("2", 19, phase: .keyUp)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !player.isRunning && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(player.clip.frameCount == 901)
+        #expect(fixture.editor.clip.frameCount == 1000)
+    }
+}

@@ -79,7 +79,7 @@ import Testing
         let owner = "Multitrack", path = [owner, "Track Actions"]
         let previousTarget = ShortcutTarget(kind: ShortcutTarget.contextMenuKind(rootPath: path),
             context: path.joined(separator: " › "), name: "Add to Track Selection", action: "Choose")
-        let chord = ShortcutChord("g")
+        let chord = ShortcutChord("v")
         try store.assign(chord, to: previousTarget)
 
         var invoked = false
@@ -97,8 +97,8 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: "g", charactersIgnoringModifiers: "g",
-            isARepeat: false, keyCode: 5))
+            windowNumber: window.windowNumber, context: nil, characters: "v", charactersIgnoringModifiers: "v",
+            isARepeat: false, keyCode: 9))
         #expect(router.handle(event, store: store, keyWindow: window))
         #expect(invoked)
     }

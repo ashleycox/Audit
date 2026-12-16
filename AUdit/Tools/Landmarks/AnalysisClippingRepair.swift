@@ -15,6 +15,7 @@ struct AnalysisClippingRepair: Identifiable, Sendable {
         let channel: Int
         let projectOffset: Int
         let label: String
+        var impulse = false
     }
 
     let id = UUID()

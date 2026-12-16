@@ -79,7 +79,7 @@ import Testing
         let path = ["AUdit Settings", menu.title]
         let expected = ShortcutTarget(kind: ShortcutTarget.contextMenuKind(rootPath: path), context: path.joined(separator: " › "),
                                       name: original.label, action: "Choose")
-        let chord = ShortcutChord("b")
+        let chord = ShortcutChord("v")
         try store.assign(chord, to: expected)
         let collector = InterfaceShortcuts()
         collector.beginTracking(menu, owner: path[0], store: store)
@@ -140,5 +140,36 @@ import Testing
         }
         let reopened = ShortcutStore(defaults: defaults)
         #expect(try reopened.imported(JSONEncoder().encode(old)) == reopened.active)
+    }
+}
+
+extension ShortcutCatalogueTests {
+    @Test func factoryShortcutsShowScopedReviewControlsAndBindings() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ShortcutStore(defaults: defaults)
+        #expect(store.active == .factory)
+        InterfaceShortcuts.shared.register(StagedEditsView.shortcutTargets)
+        let content = ShortcutPreferences(store: store).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(content))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 620, height: 460))
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        func search(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(search(in:)).first
+        }
+        let host = try #require(window.contentView)
+        let field = try #require(search(in: host))
+        try #require(window.makeFirstResponder(field))
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.insertText(StagedEditsView.scope, replacementRange: .init(location: 0, length: 0))
+        await Task.yield()
+        try captureQualityWindow(window, name: "review-keys", appearance: .aqua)
+        window.setContentSize(.init(width: 830, height: 640))
+        try captureQualityWindow(window, name: "review-keys-dark", appearance: .darkAqua)
     }
 }

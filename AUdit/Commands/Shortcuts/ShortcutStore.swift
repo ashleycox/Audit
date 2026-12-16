@@ -8,7 +8,9 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
     var bindings: [String: [ShortcutChord]]
     var id: String { name }
 
-    static let factory = Self(name: "Default", bindings: {
+    // Keep the original layout separate. An older, sparse preset may have
+    // deliberately omitted any of these bindings, including held shortcuts.
+    private static let originalBindings: [String: [ShortcutChord]] = {
         typealias C = ShortcutChord
         let map: [EditorCommand: [C]] = [
             .previousTrack: [C("up", .option)], .nextTrack: [C("down", .option)],
@@ -65,10 +67,42 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         var bindings = Dictionary(uniqueKeysWithValues: map.map { ($0.key.rawValue, $0.value) })
         for native in NativeMenuShortcut.allCases { bindings[native.target.id] = [native.factoryChord] }
         return bindings
+    }()
+
+    // Define new factory shortcuts here so existing layouts can inherit them
+    // too. Plain keys belong to the review sheet. For example, J still
+    // rewinds in the editor. Applying the edits remains an explicit action.
+    static let additions: [ShortcutTarget: [ShortcutChord]] = {
+        let staging: [EditorCommand: String] = [
+            .stageMarkedCut: "x", .stageMarkedGain: "g", .reviewStagedEdits: "b",
+            .stageNamedCuts: "d", .stageNamedGain: "f"
+        ]
+        var keys = Dictionary(uniqueKeysWithValues: staging.map {
+            (ShortcutTarget($0.key), [ShortcutChord($0.value, .shift)])
+        })
+        let review = [
+            "previous": "p", "next": "n", "accept": "a", "skip": "b", "include": "i",
+            "joins": "j", "scope": "s", "cycle": "c", "original": "o", "proposed": "e",
+            "removed": "r", "programme": "g", "stop": "t", "reset": "0",
+            "startEarlier": "1", "startLater": "2", "endEarlier": "3", "endLater": "4",
+            "rollEarlier": "5", "rollLater": "6", "reopen": "u"
+        ]
+        for (control, key) in review {
+            let target = ShortcutTarget(kind: "control", context: StagedEditsView.scope,
+                                        name: "stagedEdits." + control, action: "Activate")
+            keys[target] = [ShortcutChord(key)]
+        }
+        return keys
+    }()
+
+    static let factory = Self(name: "Default", bindings: {
+        var result = originalBindings
+        for (target, chords) in additions { result[target.id, default: []] += chords }
+        return result
     }())
 
     /// Version 1 predates the editable AppKit defaults. An explicit empty array represents a removal.
-    func updatingLegacyBindings(_ migration: PresetNameMigration) -> Self {
+    @MainActor func updatingLegacyBindings(_ migration: PresetNameMigration) -> Self {
         var preset = self
         if preset.version == 1 {
             preset.version = 2
@@ -118,7 +152,31 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         }
         // Frequency is read directly as text. Free any chord assigned to the former button.
         preset.bindings.removeValue(forKey: SpeedMeasurementShortcuts.retiredReadTarget.id)
+        preset.inheritNewShortcuts()
         return preset
+    }
+
+    /// Resolve conflicts after converting old identifiers. Only a missing
+    /// entry inherits keys. A different key or even an empty array records
+    /// the user's choice and must survive both import and relaunch.
+    @MainActor private mutating func inheritNewShortcuts() {
+        let missing = Self.additions.filter { bindings[$0.key.id] == nil }
+        guard !missing.isEmpty else { return }
+
+        // Scope matters. A key already used by an editor can still be free
+        // in a sheet. Use the same overlap rule as manual assignment.
+        var owners: [ShortcutChord: [ShortcutTarget]] = [:]
+        for (id, chords) in bindings {
+            guard let target = ShortcutTarget(id: id) else { continue }
+            for chord in chords { owners[chord, default: []].append(target) }
+        }
+        for (target, chords) in missing {
+            let available = chords.filter { chord in
+                !ShortcutStore.isReserved(chord, for: target)
+                    && !(owners[chord]?.contains(where: { $0.overlaps(target) }) ?? false)
+            }
+            if !available.isEmpty { bindings[target.id] = available }
+        }
     }
 }
 
@@ -382,7 +440,16 @@ final class ShortcutStore {
         var result: [ShortcutChord: [ShortcutTarget]] = [:]
         for (key, bindings) in preset.bindings {
             guard let target = ShortcutTarget(id: key) else { continue }
-            for chord in bindings { result[chord, default: []].append(target) }
+            // A stored control ID is stable across label changes. Use its
+            // current caption in Shortcut Help and in conflict messages.
+            let displayTarget: ShortcutTarget
+            if target.applies(toScope: StagedEditsView.scope),
+               let index = StagedEditsView.shortcutTargets.firstIndex(of: target) {
+                displayTarget = StagedEditsView.shortcutTargets[index]
+            } else {
+                displayTarget = target
+            }
+            for chord in bindings { result[chord, default: []].append(displayTarget) }
         }
         commandsByChord = result
         heldKeys = Set(result.keys.compactMap(\.heldKey))
