@@ -1,3 +1,4 @@
+import AppKit
 import AVFAudio
 import AudioToolbox
 import Darwin
@@ -6,12 +7,16 @@ import XCTest
 @testable import AUdit
 
 /// Run explicitly in an optimised background test host. The entire hour contains real samples.
-/// The standard workload reuses media. The independent-source workload writes fixtures to a RAM disk.
+/// The standard workload reuses media. The independent-source workload uses local storage or an optional RAM disk.
 final class AudioPerformanceBenchmarks: XCTestCase {
-    func testDenseOneHourEditingSession() async throws {
-        // Gate the dense one-hour session on the performance plan so the ordinary test run avoids its large
-        // disk and processing workload.
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        // A direct test invocation outside the performance plan must not
+        // unexpectedly allocate several hours of temporary audio.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["AUDIT_RUN_AUDIO_BENCHMARK"] == "1", "Run the AUdit Performance test plan.")
+    }
+
+    func testDenseOneHourEditingSession() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -41,7 +46,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
             let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2))
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
             let before = try usage()
-            let ioBefore = try ioUsage()
+            let ioBefore = try Self.ioUsage()
             start = .now
             let playback = try await TimelinePlaybackSource.prepare(project)
             buffer.frameLength = buffer.frameCapacity
@@ -71,7 +76,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
             XCTAssertTrue(peaks.channels[0].count == 1440)
             print("Build one-hour overview", start.duration(to: .now))
             let after = try usage()
-            let ioAfter = try ioUsage()
+            let ioAfter = try Self.ioUsage()
             print("Workload filesystem logical writes", ioAfter.ri_logical_writes - ioBefore.ri_logical_writes,
                   "bytes charged to disk I/O", ioAfter.ri_diskio_byteswritten - ioBefore.ri_diskio_byteswritten,
                   "process peak footprint", ioAfter.ri_lifetime_max_phys_footprint)
@@ -91,25 +96,27 @@ final class AudioPerformanceBenchmarks: XCTestCase {
         }
     }
 
-    /// Opt in with the mount point of an APFS RAM disk holding at least 2.8 GB.
+    /// Use local temporary storage by default. A RAM disk can isolate I/O costs.
     /// The four hour-long PCM16 files use separate counter ranges and no repeated source regions.
     func testFourDistinctHourLongStereoSources() async throws {
         let environment = ProcessInfo.processInfo.environment
-        try XCTSkipUnless(environment["AUDIT_RUN_AUDIO_BENCHMARK"] == "1", "Run the AUdit Performance test plan.")
-        guard let path = environment["AUDIT_BENCHMARK_RAM_VOLUME"], !path.isEmpty else {
-            throw XCTSkip("Set AUDIT_BENCHMARK_RAM_VOLUME to run the independent-source workload.")
-        }
-        let volume = URL(filePath: path).resolvingSymlinksInPath().standardizedFileURL
-        // Confirm the configured mount is a RAM disk before generating four independent hour-long files. The
-        // benchmark's storage assumptions depend on this volume.
-        let images = try mountedRAMVolumes()
-        guard images.contains(volume.path) else {
-            XCTFail("AUDIT_BENCHMARK_RAM_VOLUME must name the mount point of a RAM disk.")
-            return
+        let volume: URL
+        if let path = environment["AUDIT_BENCHMARK_RAM_VOLUME"], !path.isEmpty {
+            // A requested RAM disk is an explicit measurement condition.
+            // Never silently substitute the system volume for an invalid path.
+            volume = URL(filePath: path).resolvingSymlinksInPath().standardizedFileURL
+            guard try mountedRAMVolumes().contains(volume.path) else {
+                XCTFail("AUDIT_BENCHMARK_RAM_VOLUME must name the mount point of a RAM disk.")
+                return
+            }
+            print("Independent sources on RAM disk")
+        } else {
+            volume = .temporaryDirectory
+            print("Independent sources in temporary storage")
         }
         let capabilities = try volume.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeSupportsFileCloningKey])
         guard capabilities.volumeSupportsFileCloning == true else {
-            XCTFail("Format the benchmark RAM disk as APFS to allow immutable file clones.")
+            XCTFail("Use an APFS test volume that supports immutable file clones.")
             return
         }
         let free = capabilities.volumeAvailableCapacity ?? 0
@@ -120,7 +127,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let files = (0..<4).map { directory.appending(path: "Track-\($0).wav") }
         let generation = ContinuousClock.now
-        for (track, url) in files.enumerated() { try writeHour(url, track: track, frames: frames, rate: rate) }
+        for (track, url) in files.enumerated() { try writeFixture(url, track: track, frames: frames, rate: rate) }
         let generated = generation.duration(to: .now)
         let metrics = AudioWorkMetrics()
         try await AudioWorkMetrics.$current.withValue(metrics) {
@@ -140,7 +147,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
             XCTAssertEqual(metrics.counts.sourceClones, 4)
             let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2))
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
-            let cpuBefore = try usage(), ioBefore = try ioUsage()
+            let cpuBefore = try usage(), ioBefore = try Self.ioUsage()
             let start = ContinuousClock.now
             let playback = try await TimelinePlaybackSource.prepare(project)
             let cursor = minute * 30
@@ -171,7 +178,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
                 blocks += 1
             }
             let elapsed = feedStart.duration(to: .now)
-            let cpuAfter = try usage(), ioAfter = try ioUsage()
+            let cpuAfter = try usage(), ioAfter = try Self.ioUsage()
             XCTAssertEqual(metrics.counts.scratchPCMBytes, 0)
             print("Four independent hours: 48 kHz PCM16 stereo, four 691200000-byte payloads. Fixture generation", generated, "opening four packed snapshots", opened)
             print("First block at minute 30", ready, "full feed", elapsed, "blocks", blocks, "over audio duration", overBudget, "slowest", slowest)
@@ -205,7 +212,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
         return mounts
     }
 
-    private static func fixtureSample(track: Int, index: Int) -> Int16 {
+    static func fixtureSample(track: Int, index: Int) -> Int16 {
         // SplitMix64's permutation; each track takes a distinct 2^40-sample range.
         var x = ((UInt64(track) << 40) + UInt64(index) + 1) &* 0x9e3779b97f4a7c15
         x = (x ^ (x >> 30)) &* 0xbf58476d1ce4e5b9
@@ -213,7 +220,133 @@ final class AudioPerformanceBenchmarks: XCTestCase {
         return Int16(bitPattern: UInt16(truncatingIfNeeded: (x ^ (x >> 31)) >> 48)) / 8
     }
 
-    private func writeHour(_ url: URL, track: Int, frames: Int, rate: Int) throws {
+    /// Exercise real random-access PCM beyond the 32-bit byte boundary.
+    /// Targets include media verification and a project reopen, and deliberately
+    /// exclude fixture creation. Run on local APFS with the performance plan.
+    func testSevenHourPortableProject() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        try XCTSkipUnless((storage.volumeAvailableCapacityForImportantUsage ?? 0) > 24_000_000_000, "Needs 24 GB of temporary space")
+        let file = directory.appending(path: "audit-demo.caf")
+        let rate = 48_000, frames = 7 * 3600 * rate
+        try writeFixture(file, track: 5, frames: frames, rate: rate, type: kAudioFileCAFType)
+        let base = try Self.ioUsage().ri_phys_footprint
+        var peak = base
+        func measureFootprint() throws { peak = max(peak, try Self.ioUsage().ri_phys_footprint) }
+        let id = UUID()
+        var start = ContinuousClock.now
+        let sound = try AudioFiles.read(file)
+        let opened = start.duration(to: .now)
+        XCTAssertEqual(sound.frameCount, frames)
+        try measureFootprint()
+        var seeks = [Duration]()
+        for index in 0..<1000 {
+            let offset = index == 0 ? frames - 512 : (index * 19_989_983) % (frames - 512)
+            let clock = ContinuousClock.now
+            let values = sound.interleaved(offset..<(offset + 512))
+            seeks.append(clock.duration(to: .now))
+            for word in [0, 1, 1022, 1023] {
+                XCTAssertEqual(values[word], Double(Self.fixtureSample(track: 5, index: offset * 2 + word)) / 32_768)
+            }
+            if index.isMultiple(of: 25) { try measureFootprint() }
+        }
+        seeks.sort()
+        let region = TimelineRegion(asset: id, name: "Recording", start: 0, source: 0..<frames)
+        let track = TimelineTrack(name: "Stereo", regions: [region], format: .stereo)
+        var project = TimelineProject(sampleRate: Double(rate), tracks: [track], assets: [id: sound])
+        // Keep all versions alive, as in an actual undo stack.
+        var history = [AudioClip]()
+        var edit = sound
+        var times = [Duration]()
+        let empty = try AudioClip.silence(frames: 0, sampleRate: Double(rate), channels: 2)
+        for index in 1...100 {
+            let at = frames - index * 8_000_000
+            let clock = ContinuousClock.now
+            edit = try edit.replacing(at..<(at + rate), with: empty)
+            history.append(edit)
+            times.append(clock.duration(to: .now))
+        }
+        try measureFootprint()
+        XCTAssertEqual(history.last?.frameCount, frames - rate * 100)
+        let package = directory.appending(path: "Interview.auditproject")
+        start = .now
+        let initial = try TimelineArchive.write(project, to: package)
+        let saved = start.duration(to: .now)
+        XCTAssertEqual(initial.encodedBytes, Int64(frames * 4))
+        try measureFootprint()
+        project.tracks[0].regions[0].source = rate..<frames
+        start = .now
+        let second = try TimelineArchive.write(project, to: package)
+        let updated = start.duration(to: .now)
+        XCTAssertEqual(second.encodedBytes, 0)
+        start = .now
+        let reopened = try TimelineArchive.read(from: package)
+        let loaded = start.duration(to: .now)
+        let commands = try await Self.editorLatency(sound)
+        try measureFootprint()
+        XCTAssertEqual(reopened.duration, frames - rate)
+        XCTAssertEqual(reopened.assets[id]?.interleaved((frames - 2)..<frames), sound.interleaved((frames - 2)..<frames))
+        times.sort()
+        let memory = peak - base
+        // The kernel high-water mark also catches short-lived allocations
+        // inside the encoder that the phase samples below can miss.
+        let highWater = try Self.ioUsage().ri_lifetime_max_phys_footprint
+        print("Editor seek p95", commands.seek, "delete p95", commands.cut, "peak footprint bytes", highWater)
+        XCTAssertLessThan(commands.seek, .milliseconds(16))
+        XCTAssertLessThan(commands.cut, .milliseconds(16))
+        print("Seven hours, PCM16 stereo, 48 kHz. Open", opened, "seek p95", seeks[949], "p99", seeks[989],
+              "edit p95", times[94], "save", saved, "resave", updated, "reopen", loaded,
+              "sampled footprint growth", memory, "peak resident bytes", try usage().ru_maxrss)
+        XCTAssertLessThan(opened, .seconds(5))
+        XCTAssertLessThan(seeks[949], .milliseconds(10))
+        XCTAssertLessThan(times[94], .milliseconds(5))
+        XCTAssertLessThan(saved, .seconds(90))
+        XCTAssertLessThan(updated, .seconds(5))
+        XCTAssertLessThan(loaded, .seconds(5))
+        XCTAssertLessThan(memory, 512 * 1024 * 1024)
+    }
+
+    /// Exercise the same synchronous command dispatch as the waveform editor.
+    /// Keep all native undo groups alive through the edits. Background work,
+    /// drawing and output latency are intentionally outside these intervals.
+    @MainActor private static func editorLatency(_ sound: AudioClip) throws -> (seek: Duration, cut: Duration) {
+        let domain = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(true, forKey: "closeGapAfterDelete")
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: sound, displayName: "audit-demo.caf", speech: speech,
+                                   defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        editor.undoManager = undo
+        var seeks = [Duration](), cuts = [Duration]()
+        let rate = Int(sound.sampleRate)
+        editor.setVisibleRange(0..<(rate * 10))
+        for pass in 1...100 {
+            let frame = sound.frameCount - pass * 8_000_000
+            let seek = ContinuousClock.now
+            editor.seek(to: frame)
+            seeks.append(seek.duration(to: .now))
+            XCTAssertEqual(editor.position, frame)
+            editor.select(frame..<(frame + rate))
+            let cut = ContinuousClock.now
+            undo.beginUndoGrouping()
+            editor.perform(.deleteSelection)
+            undo.endUndoGrouping()
+            cuts.append(cut.duration(to: .now))
+            XCTAssertEqual(editor.clip.frameCount, sound.frameCount - pass * rate)
+            XCTAssertEqual(editor.selection, frame..<frame)
+        }
+        for _ in 1...100 { undo.undo() }
+        XCTAssertEqual(editor.clip.sampleIdentity, sound.sampleIdentity)
+        return (seeks.sorted()[94], cuts.sorted()[94])
+    }
+
+    func writeFixture(_ url: URL, track: Int, frames: Int, rate: Int, type: AudioFileTypeID = kAudioFileWAVEType) throws {
         func check(_ status: OSStatus) throws {
             guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         }
@@ -222,7 +355,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
                                                  mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
                                                  mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
         var opened: AudioFileID?
-        try check(AudioFileCreateWithURL(url as CFURL, kAudioFileWAVEType, &format, [], &opened))
+        try check(AudioFileCreateWithURL(url as CFURL, type, &format, [], &opened))
         let file = try XCTUnwrap(opened)
         defer { if opened != nil { AudioFileClose(file) } }
         let block = 65_536
@@ -242,7 +375,7 @@ final class AudioPerformanceBenchmarks: XCTestCase {
         try check(status)
     }
 
-    private func ioUsage() throws -> rusage_info_v4 {
+    static func ioUsage() throws -> rusage_info_v4 {
         var info = rusage_info_v4()
         let status = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
@@ -260,5 +393,84 @@ final class AudioPerformanceBenchmarks: XCTestCase {
     private func cpuSeconds(_ info: rusage) -> Double {
         Double(info.ru_utime.tv_sec + info.ru_stime.tv_sec)
             + Double(info.ru_utime.tv_usec + info.ru_stime.tv_usec) / 1_000_000
+    }
+}
+
+extension AudioPerformanceBenchmarks {
+    /// Exercise the first block after each seek. Four independent PCM streams
+    /// are cut into half-second clips, permuted without repetition, and one
+    /// passes through a real worker with a known 317-frame processing delay.
+    /// This measures time to correct samples in memory, before device I/O.
+    func testRepeatedSeeksAcrossDistinctEditedSources() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let insert = try await TestVST.latency.insert()
+        let rate = 48_000, segment = rate / 2, pieces = 240, block = 512
+        let frames = pieces * segment
+        // 37 is coprime to 240. Each lane uses a different offset.
+        @Sendable func sourceFrame(_ frame: Int, track: Int) -> Int {
+            let piece = (frame / segment * 37 + 13 * track) % pieces
+            return piece * segment + frame % segment
+        }
+        var project = TimelineProject(sampleRate: Double(rate))
+        for lane in 0..<4 {
+            let url = directory.appending(path: "Take-\(lane).wav")
+            try writeFixture(url, track: lane, frames: frames, rate: rate)
+            let id = UUID()
+            project.assets[id] = try LinearPCM.read(url, scratch: { directory })
+            let regions = (0..<pieces).map { index in
+                let start = index * segment
+                let input = sourceFrame(start, track: lane)
+                return TimelineRegion(asset: id, name: "Part \(index)", start: start, source: input..<(input + segment))
+            }
+            var track = TimelineTrack(name: "Take \(lane)", regions: regions, format: .stereo)
+            if lane == 0 { track.inserts = [insert] }
+            project.tracks.append(track)
+        }
+        let metrics = AudioWorkMetrics()
+        try await AudioWorkMetrics.$current.withValue(metrics) {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(block)))
+            buffer.frameLength = buffer.frameCapacity
+            let before = try Self.ioUsage()
+            let start = ContinuousClock.now
+            let source = try await TimelinePlaybackSource.prepare(project)
+            guard try source.fill(buffer, within: 0..<block) else { throw AudioEditError.unreadableAudio }
+            let first = start.duration(to: .now)
+            var seeks = [Duration]()
+            let deadline = Duration.seconds(Double(block) / Double(rate))
+            for i in 0..<1000 {
+                // Alternate between crossing joins and sample-accurate random seeks.
+                let join = (1 + (i * 47) % (pieces - 1)) * segment
+                let offset = i.isMultiple(of: 2) ? join - block / 2 : (i * 730_387) % (frames - block)
+                let began = ContinuousClock.now
+                guard try source.fill(buffer, within: offset..<(offset + block)) else { throw AudioEditError.unreadableAudio }
+                seeks.append(began.duration(to: .now))
+                // Verification lies outside the timed section. Include the
+                // last frame on either side of a cut and both output channels.
+                for sample in [0, block / 2 - 1, block / 2, block - 1] {
+                    for channel in 0..<2 {
+                        var reference: Float = 0
+                        for lane in 0..<4 {
+                            let index = sourceFrame(offset + sample, track: lane) * 2 + channel
+                            reference += Float(Self.fixtureSample(track: lane, index: index)) / 32_768
+                        }
+                        let value = buffer.floatChannelData![channel][sample]
+                        guard abs(value - reference) < 0.000001 else {
+                            XCTFail("Wrong sample at frame \(offset + sample), channel \(channel)")
+                            return
+                        }
+                    }
+                }
+            }
+            let after = try Self.ioUsage()
+            seeks.sort()
+            print("960 clips, 1000 seeks. Cold preparation and first PCM", first,
+                  "512-frame seek p95", seeks[949], "p99", seeks[989], "maximum", seeks[999],
+                  "over audio duration", seeks.filter { $0 > deadline }.count)
+            print("Footprint before", before.ri_phys_footprint, "after", after.ri_phys_footprint,
+                  "scratch PCM bytes", metrics.counts.scratchPCMBytes)
+        }
     }
 }
