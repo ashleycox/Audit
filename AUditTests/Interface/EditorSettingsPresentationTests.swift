@@ -302,3 +302,50 @@ extension EditorSettingsPresentationTests {
         #expect(FramePosition(0, rate: .nan).parse("1") == nil)
     }
 }
+
+extension EditorSettingsPresentationTests {
+    @Test func independentProjectToolbarsRoundTripWithoutSynchronisingWindows() throws {
+        let windows = [NSWindow(), NSWindow()]
+        for window in windows { window.isReleasedWhenClosed = false }
+        defer { for window in windows { window.close() } }
+        let bars = windows.map { DocumentToolbar(window: $0, waveform: false) }
+        let first = try #require(windows[0].toolbar)
+        let second = try #require(windows[1].toolbar)
+        #expect(!first.autosavesConfiguration && first.identifier != second.identifier)
+        let before = second.itemIdentifiers
+        let items = [EditorCommand.copy.rawValue, "unsupported", EditorCommand.copy.rawValue, EditorCommand.paste.rawValue]
+        bars[0].restore(try JSONEncoder().encode(items))
+        #expect(first.itemIdentifiers.map(\.rawValue) == [EditorCommand.copy.rawValue, EditorCommand.paste.rawValue])
+        #expect(second.itemIdentifiers == before)
+        bars[0].restore(nil)
+        #expect(first.itemIdentifiers == before)
+    }
+
+    @Test func waveformExampleUsesTheOwningColourAndBracketDefaults() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("amber", forKey: "finishMarkerColour")
+        defaults.set(3, forKey: "markerWidth")
+        let form = Form { WaveformAppearanceSettings(showing: true) }
+            .formStyle(.grouped).defaultAppStorage(defaults)
+        try inspectEditSheet(form, "waveform-colours", 526, 420)
+        defaults.set(true, forKey: EditorDisplay.Key.strongGuides)
+        try inspectEditSheet(form, "bracket-contrast", 540, 420)
+        #expect(defaults.string(forKey: "finishMarkerColour") == "amber")
+        #expect(defaults.integer(forKey: "markerWidth") == 3)
+        let controller = SettingsWindowController(defaults: defaults)
+        let window = try #require(controller.window)
+        defer { window.close() }
+        controller.navigation.show(.display)
+        window.setContentSize(.init(width: 900, height: 552))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let root = try #require(window.contentView)
+        let scroll = try #require(settingsFormScrollView(in: root))
+        let content = try #require(scroll.documentView)
+        scroll.contentView.scroll(to: .init(x: 0, y: content.isFlipped ? max(0, content.frame.height - scroll.contentView.bounds.height) : 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try captureQualityWindow(window, name: "saved-layouts", appearance: .aqua)
+        try captureQualityWindow(window, name: "saved-layouts-dark", appearance: .darkAqua)
+    }
+}

@@ -14,9 +14,12 @@ enum AlbumExchange {
         }.joined()
     }
 
-    static func cue(_ side: AlbumSequence.Side) -> String? {
+    static func cue(_ side: AlbumSequence.Side, album: String = "", artist: String = "") -> String? {
         guard side.titles.count <= 99 else { return nil }
-        var output = "FILE \"Master.wav\" WAVE\n"
+        func quoted(_ name: String) -> String { "\"" + name.replacingOccurrences(of: "\"", with: "’") + "\"\n" }
+        var output = album.isEmpty ? "" : "TITLE " + quoted(album)
+        if !artist.isEmpty { output += "PERFORMER " + quoted(artist) }
+        output += "FILE \"Master.wav\" WAVE\n"
         var previous = -1
         func tick(_ frame: Int) -> Int? { Int(exactly: (Double(frame) * 75 / side.audio.sampleRate).rounded()) }
         func time(_ tick: Int) -> String {
@@ -25,7 +28,10 @@ enum AlbumExchange {
         for (i, item) in side.titles.enumerated() {
             guard let start = tick(item.frames.lowerBound), start > previous, start < 450000 else { return nil }
             output += String(format: "  TRACK %02d AUDIO\n", i + 1)
-            output += "    TITLE \"" + item.name.replacingOccurrences(of: "\"", with: "’") + "\"\n"
+            output += "    TITLE " + quoted(item.name)
+            if side.codes.indices.contains(i), !side.codes[i].isEmpty {
+                output += "    ISRC " + side.codes[i] + "\n"
+            }
             if i > 0, let gap = tick(side.titles[i - 1].frames.upperBound), gap > previous, gap < start {
                 output += "    INDEX 00 " + time(gap) + "\n"
             }
@@ -49,6 +55,8 @@ enum AlbumExchange {
         guard rate.isFinite, rate > 0, frames > 0 else { throw invalid }
         var marks: [(name: String, start: Int, end: Int?, pregap: Int?)] = []
         var title: String?, pregap: Int?, files = 0, awaitingIndex = false
+        var codes = [Int: String]()
+        var numbers = Set<Int>()
         func frame(_ seconds: Double) throws -> Int {
             guard seconds >= 0, let value = Int(exactly: (seconds * rate).rounded()), value <= frames else { throw invalid }
             return value
@@ -68,10 +76,14 @@ enum AlbumExchange {
                 files += 1
                 guard files == 1 else { throw invalid }
             case "TRACK":
-                guard !awaitingIndex, tokens.count == 3, tokens[2].uppercased() == "AUDIO" else { throw invalid }
+                guard !awaitingIndex, tokens.count == 3, tokens[2].uppercased() == "AUDIO",
+                      let number = Int(tokens[1]), (1...99).contains(number), numbers.insert(number).inserted else { throw invalid }
                 awaitingIndex = true
                 title = nil
                 pregap = nil
+            case "ISRC" where awaitingIndex:
+                guard tokens.count == 2, codes[marks.count] == nil else { throw invalid }
+                codes[marks.count] = String(tokens[1])
             case "TITLE" where awaitingIndex:
                 let value = row.drop(while: \.isWhitespace).dropFirst(head.count).trimmingCharacters(in: .whitespaces)
                 title = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
@@ -94,7 +106,7 @@ enum AlbumExchange {
             let next = i + 1 == marks.count ? frames : marks[i + 1].start
             let stop = mark.end ?? (i + 1 == marks.count ? frames : marks[i + 1].pregap ?? next)
             guard mark.start < stop, stop <= next, !mark.name.trimmingCharacters(in: .whitespaces).isEmpty else { throw invalid }
-            return AlbumSequence.Track(title: mark.name, range: mark.start..<stop, gap: next - stop)
+            return AlbumSequence.Track(title: mark.name, range: mark.start..<stop, gap: next - stop, isrc: codes[i] ?? "")
         }
     }
 }

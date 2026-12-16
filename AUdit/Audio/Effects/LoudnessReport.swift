@@ -1,13 +1,13 @@
 import Foundation
 
-struct LoudnessReport: Identifiable, Sendable {
-    struct Window: Identifiable, Sendable {
+struct LoudnessReport: Identifiable, Sendable, Codable {
+    struct Window: Identifiable, Sendable, Codable {
         let range: Range<Int>
         let level: Double?
         var id: Int { range.lowerBound }
     }
 
-    let id = UUID()
+    var id = UUID()
     let range: Range<Int>
     let rate: Double
     let integrated: Double?

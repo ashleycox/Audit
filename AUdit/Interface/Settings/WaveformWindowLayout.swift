@@ -114,14 +114,8 @@ struct WaveformWindowLayout: Codable {
             if shown { document.analysisPresentation?.pane = AnalysisWindows.model(document) }
             else { AnalysisWindows.perform(.toggleAnalysisPane, document: document) }
         }
-        if let data = defaults.data(forKey: toolbar), let items = try? JSONDecoder().decode([String].self, from: data),
-           let bar = window.toolbar, let allowed = bar.delegate?.toolbarAllowedItemIdentifiers?(bar) {
-            var seen = Set<NSToolbarItem.Identifier>()
-            let identifiers = items.map { NSToolbarItem.Identifier($0) }.filter {
-                allowed.contains($0) && ($0 == .space || $0 == .flexibleSpace || seen.insert($0).inserted)
-            }
-            if document?.activeTimeline != nil { bar.autosavesConfiguration = false }
-            if !identifiers.isEmpty || items.isEmpty { bar.itemIdentifiers = identifiers }
+        if let data = defaults.data(forKey: toolbar) {
+            (window.toolbar?.delegate as? DocumentToolbar)?.restore(data)
         }
     }
 

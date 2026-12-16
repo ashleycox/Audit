@@ -6,6 +6,7 @@ struct TimelineView: View {
     @Bindable var session: TimelineSession
     @AppStorage("showMeter") private var showMeter = true
     @AppStorage("layout.projectControls") private var showProjectControls = true
+    @AppStorage(WaveformWindowLayout.toolbar) private var toolbarItems: Data?
     @AppStorage(WaveformWindowLayout.overview) private var overview = false
     @AppStorage(WaveformWindowLayout.inspector) private var inspector = false
     @AppStorage(WaveformWindowLayout.analysis) private var analysis = false
@@ -19,6 +20,10 @@ struct TimelineView: View {
             }
         }
         .editComparison(target: .project(session))
+        .onChange(of: toolbarItems, initial: true) {
+            let window = session.analysisDocument?.windowControllers.first?.window
+            (window?.toolbar?.delegate as? DocumentToolbar)?.restore(toolbarItems)
+        }
         .onChange(of: overview) { session.panels.overview = overview }
         .onChange(of: inspector) { session.panels.present(inspector ? .beside : .closed, in: session) }
         .onChange(of: analysis) {

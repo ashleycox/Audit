@@ -2,7 +2,7 @@ import Accelerate
 import Foundation
 
 enum TruePeakAnalysis {
-    struct Peak: Sendable {
+    struct Peak: Sendable, Codable {
         let amplitude: Double
         let frame: Int
         var decibels: Double? { amplitude > 0 ? 20 * log10(amplitude) : nil }

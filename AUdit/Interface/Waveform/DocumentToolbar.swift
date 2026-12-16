@@ -5,6 +5,9 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
     private final class PresetMenu: NSMenu { var command: EditorCommand? }
     private weak var window: NSWindow?
     private let waveform: Bool
+    private var inheritedItems: [NSToolbarItem.Identifier] = []
+    private var installing = true
+    private var capturePending = false
 
     init(window: NSWindow, waveform: Bool) {
         self.window = window
@@ -27,6 +30,56 @@ final class DocumentToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidatio
         if !UserDefaults.standard.bool(forKey: migration) {
             if toolbar.itemIdentifiers == editingDefaults { toolbar.itemIdentifiers = toolbarDefaultItemIdentifiers(toolbar) }
             UserDefaults.standard.set(true, forKey: migration)
+        }
+        inheritedItems = toolbar.itemIdentifiers
+        if !waveform {
+            // AppKit synchronises toolbars by identifier. Read the user's
+            // pre-project configuration above, then use an independent bar.
+            let independent = NSToolbar(identifier: "ProjectToolbar." + UUID().uuidString)
+            independent.delegate = self
+            independent.allowsUserCustomization = true
+            independent.autosavesConfiguration = false
+            independent.displayMode = toolbar.displayMode
+            window.toolbar = independent
+            independent.itemIdentifiers = inheritedItems
+        }
+        installing = false
+    }
+
+    func restore(_ data: Data?) {
+        guard let bar = window?.toolbar else { return }
+        let allowed = Set(toolbarAllowedItemIdentifiers(bar))
+        var resolved = inheritedItems
+        if let data {
+            guard let raw = try? JSONDecoder().decode([String].self, from: data) else { return }
+            var seen = Set<NSToolbarItem.Identifier>()
+            let items = raw.map { NSToolbarItem.Identifier($0) }.filter {
+                allowed.contains($0) && ($0 == .space || $0 == .flexibleSpace || seen.insert($0).inserted)
+            }
+            guard !items.isEmpty || raw.isEmpty else { return }
+            resolved = items
+        }
+        guard bar.itemIdentifiers != resolved else { return }
+        installing = true
+        defer { installing = false }
+        bar.itemIdentifiers = resolved
+    }
+
+    func toolbarWillAddItem(_ notification: Notification) { rememberCustomisation() }
+    func toolbarDidRemoveItem(_ notification: Notification) { rememberCustomisation() }
+
+    private func rememberCustomisation() {
+        guard !installing, !capturePending, !waveform, let timeline, let bar = window?.toolbar else { return }
+        capturePending = true
+        // Will-add precedes insertion. Read once after the entire move, and
+        // only if the same session still owns this particular toolbar.
+        Task { @MainActor [weak self, weak timeline, weak bar] in
+            guard let self else { return }
+            capturePending = false
+            guard let bar, bar === window?.toolbar, let timeline, timeline === self.timeline,
+                  let preferences = timeline.preferences,
+                  let data = try? JSONEncoder().encode(bar.itemIdentifiers.map(\.rawValue)) else { return }
+            preferences.defaults.set(data, forKey: WaveformWindowLayout.toolbar)
         }
     }
 

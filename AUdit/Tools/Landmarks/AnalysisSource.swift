@@ -24,10 +24,17 @@ import AppKit
 
     // Capture the audio for this document and source scope before a tool starts analysis. Callers
     // use the source revision to guard eventual results.
-    func snapshot(track id: UUID?, channel: Int?) async throws -> AudioClip {
+    func snapshot(track id: UUID?, channel: Int?, stage: AnalysisRecipe.Stage = .rendered) async throws -> AudioClip {
         let clip: AudioClip
         if let timeline {
             var mix = timeline.project
+            // This copy retains clip edits, automation, pan and gain. It
+            // bypasses the effect chains without modifying the project or
+            // asking for plug-ins that will not participate in this render.
+            if stage == .bypass {
+                mix.masterInserts.removeAll()
+                for i in mix.tracks.indices { mix.tracks[i].inserts.removeAll() }
+            }
             if let id {
                 guard var track = mix.tracks.first(where: { $0.id == id }), track.duration > 0 else {
                     throw ToolFailure.problem("The selected track contains no audio.")
@@ -45,7 +52,16 @@ import AppKit
                 try mix.requireExportPlugins(timeline.unavailablePlugins)
                 clip = try await TimelineMixer.render(mix, within: 0..<mix.duration)
             }
-        } else if let waveform { clip = waveform.clip }
+        } else if let waveform {
+            let current = waveform.clip
+            if stage == .bypass, let dry = current.rack?.dry {
+                guard dry.sampleRate == current.sampleRate, dry.channelCount == current.channelCount,
+                      dry.frameCount == current.frameCount else {
+                    throw ToolFailure.problem("The rack changes the recording’s length or format. Analyse with effects to keep the frame positions aligned.")
+                }
+                clip = dry
+            } else { clip = current }
+        }
         else { throw ToolFailure.problem("The source document has closed.") }
         try Task.checkCancellation()
         // Select the requested channel after rendering. For a project, the channel selection describes the

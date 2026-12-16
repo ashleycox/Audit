@@ -152,3 +152,40 @@ extension AlbumSequenceTests {
         }
     }
 }
+
+extension AlbumSequenceTests {
+    @Test func sequenceChecksPredictTheWrittenTrackNamesMetadataAndExactJoins() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var draft = AlbumSequence(source: try recording(), ranges: [])
+        draft.tracks.swapAt(0, 1)
+        draft.tracks[0].gap = 800
+        draft.tracks[0].filename = "Movement"
+        draft.tracks[1].filename = "movement"
+        draft.tracks[0].isrc = "GB-ABC-26-00001"
+        draft.tracks[1].isrc = "GBABC2600001"
+        let destination = SequenceReview.Destination.album(separate: true, listening: .aac)
+        let issues = SequenceReview(tracks: draft.tracks, rate: 8_000, destination: destination)
+        #expect(!issues.valid && issues.errors.contains("Duplicate ISRC.") && issues.errors.contains("Output name already in use."))
+        draft.tracks[1].filename = "Opening"
+        draft.tracks[1].isrc = "GBABC2600002"
+        let review = SequenceReview(tracks: draft.tracks, rate: 8_000, destination: destination)
+        #expect(review.valid && review.entries[1].frames == 20_800..<40_800)
+        let excerpt = try review.transition(after: 0, seconds: 0.1)
+        #expect(excerpt == 19_200..<21_600)
+        let delivery = AlbumSequence.Delivery(title: "Study", archive: nil, listening: .aac, separateTracks: true,
+                                              specifications: [:], artist: "Quartet")
+        let result = try await delivery.write(draft, to: folder)
+        let master = try AudioFiles.read(result.url.appending(path: "Master.wav"))
+        #expect(master.frameCount == review.frames)
+        #expect(master.interleaved(20_000..<20_800).allSatisfy { $0 == 0 })
+        let track = try AudioFiles.read(result.url.appending(path: "Movement.wav"))
+        #expect(track.sourceFormat?.fileInformation?.values.text["TITLE"] == ["Second movement"])
+        #expect(track.sourceFormat?.fileInformation?.values.text["ARTIST"] == ["Quartet"])
+        let chapters = try AudioFiles.read(result.url.appending(path: "Listening Copy.m4a"))
+        #expect(chapters.cueFrames == [0, 20_800])
+        let cue = try await AlbumExchange.load(result.url.appending(path: "Master.cue"), source: master)
+        #expect(cue.map(\.isrc) == ["GBABC2600001", "GBABC2600002"])
+    }
+}

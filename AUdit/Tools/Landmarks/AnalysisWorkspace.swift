@@ -10,7 +10,7 @@ enum AnalysisMeasurement: String, CaseIterable {
     case loudness = "Loudness and True Peak"
 }
 
-enum AnalysisMethod: String, CaseIterable, Identifiable {
+enum AnalysisMethod: String, CaseIterable, Identifiable, Codable, Sendable {
     case transcript = "Transcribe Speech", tracks = "Transcribe Selected Tracks", speech = "Speech and Room Tone", sounds = "Recognise Sounds"
     case review = "Prepare Playback Review", quality = "Recording Quality", strongest = "Find Loudest Passage", music = "Musical Structure", similar = "Find Similar Sounds"
     case recording = "Match a Reference Recording", topic = "Find a Topic", takes = "Find Repeated Takes", chapters = "Suggest Chapters"
@@ -35,6 +35,8 @@ struct AnalysisResults {
     var captions: [AudioLandmark] = []
     var quality: RecordingQualityReport?
     var reviews: [UUID: FindingReviewRecord] = [:]
+    var runs: [AnalysisRun] = []
+    var loudness: LoudnessReport?
 
     // Keep findings, captions, and review records only when their source audio has a known destination.
     // The recording quality report describes the old measured span as a whole and is dropped on
@@ -93,7 +95,7 @@ struct AnalysisResults {
             kept.range = bounds
             return kept
         }
-        return .init(rows: rows, captions: captions, reviews: movedReviews)
+        return .init(rows: rows, captions: captions, reviews: movedReviews, runs: runs.map { $0.relocated(move) })
     }
 }
 
@@ -102,8 +104,12 @@ struct AnalysisResults {
         let revision: UUID?
         let track: UUID?
         let channel: Int?
+        var stage: AnalysisRecipe.Stage = .rendered
     }
     let source: AnalysisSource
+    var stage = AnalysisRecipe.Stage.rendered
+    var captionSelection: UUID?
+    private var retainHistory: Bool { defaults.object(forKey: "privacy.keepAnalysis") as? Bool ?? true }
     let defaults: UserDefaults
     var track: UUID?
     var channel: Int?
@@ -141,7 +147,7 @@ struct AnalysisResults {
     var measurement = AnalysisMeasurement.recordingQuality
     var clippingRepair: AnalysisClippingRepair?
     let stagedEdits = StagedEdits()
-    private(set) var loudnessReport: LoudnessReport?
+    var loudnessReport: LoudnessReport? { results.loudness }
     var pendingCues: [AnalysisFinding] = []
     private struct Change {
         let action: String
@@ -170,7 +176,7 @@ struct AnalysisResults {
     @ObservationIgnored private var projectSnapshots: [UUID: TimelineProject] = [:]
     @ObservationIgnored private var history: [(SourceKey, AnalysisResults)] = []
     private(set) var loadedKey: SourceKey?
-    var key: SourceKey { .init(revision: source.revision, track: track, channel: channel) }
+    var key: SourceKey { .init(revision: source.revision, track: track, channel: channel, stage: stage) }
     var current: Bool { loadedKey == key && source.ready }
     var selectedIndex: Int? { selectedID.flatMap { visibleIndices[$0] } }
     var selected: AnalysisFinding? { selectedIndex.map { visible[$0] } }
@@ -236,6 +242,7 @@ struct AnalysisResults {
         source = AnalysisSource(document: document)
         self.defaults = defaults
         self.transport = transport
+        stage = AnalysisRecipe(defaults).stage
         dialogueFocus = defaults.bool(forKey: "analysis.dialogueFocus")
         synchronize()
     }
@@ -254,8 +261,13 @@ struct AnalysisResults {
         cancel()
         stopPreview()
         clippingRepair = nil
-        loudnessReport = nil
-        if let loadedKey {
+        if !retainHistory {
+            // This setting concerns automatic in-memory recall. Explicitly
+            // saved analyses and the open editor's undo stack are separate.
+            history.removeAll()
+            waveSnapshots.removeAll()
+            projectSnapshots.removeAll()
+        } else if let loadedKey {
             history.removeAll { $0.0 == loadedKey }
             history.append((loadedKey, results))
             // Keep every source in the current revision, plus the last six earlier revisions.
@@ -276,7 +288,7 @@ struct AnalysisResults {
         // the most recent stored results for the same track and channel using the old and new source
         // snapshots.
         if let saved = history.last(where: { $0.0 == latest }) { results = saved.1 }
-        else if let (older, stored) = history.last(where: { $0.0.channel == channel && $0.0.track == track }), let revision = older.revision {
+        else if let (older, stored) = history.last(where: { $0.0.channel == channel && $0.0.track == track && $0.0.stage == stage }), let revision = older.revision {
             if let before = waveSnapshots[revision], let after = source.waveform?.clip, before.sampleRate == after.sampleRate {
                 let map = AnalysisSpanMap(from: before, to: after)
                 results = stored.relocated { range, _ in map.relocated(range) }
@@ -294,8 +306,8 @@ struct AnalysisResults {
         lastAnalysisMessage = nil
         operationError = nil
         if oldKey != nil { status = "Source changed. Run analysis to update changed passages." }
-        previousWaveform = source.waveform?.clip
-        previousProject = source.timeline?.project
+        previousWaveform = retainHistory ? source.waveform?.clip : nil
+        previousProject = retainHistory ? source.timeline?.project : nil
         loadedKey = latest
         clip = nil
         proposal = nil
@@ -333,7 +345,15 @@ struct AnalysisResults {
             }
         }
         if let reviewFilter { rows = rows.filter { reviewStatus(of: $0.id) == reviewFilter } }
-        visible = rows.sorted { ($0.range.lowerBound, $0.kind == .word ? 0 : 1, $0.title) < ($1.range.lowerBound, $1.kind == .word ? 0 : 1, $1.title) }
+        let order = results.runs.last?.recipe.order ?? .time
+        visible = rows.sorted { left, right in
+            switch order {
+            case .category where left.kind != right.kind: return left.kind.label < right.kind.label
+            case .confidence where left.confidence != right.confidence: return (left.confidence ?? -1) > (right.confidence ?? -1)
+            default: return (left.range.lowerBound, left.kind == .word ? 0 : 1, left.title) <
+                (right.range.lowerBound, right.kind == .word ? 0 : 1, right.title)
+            }
+        }
         visibleIndices = Dictionary(visible.indices.map { (visible[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
         visibleByTrack = Dictionary(grouping: visible) { $0.trackID ?? track }
         if selectedIndex == nil { selectedID = visible.first?.id }
@@ -510,8 +530,10 @@ struct AnalysisResults {
                 results = merged
                 if !added.isEmpty { status = "Added recorded captions and sounds." }
                 rebuildList()
-            } else if let index { history[index].1 = merged }
-            else { history.append((target, merged)) }
+            } else if retainHistory {
+                if let index { history[index].1 = merged }
+                else { history.append((target, merged)) }
+            }
         }
     }
 
@@ -522,17 +544,29 @@ struct AnalysisResults {
         }
     }
 
-    func run(_ method: AnalysisMethod, reference: URL? = nil, find queryAfter: String? = nil, topic: String? = nil) {
+    func run(_ method: AnalysisMethod, reference: URL? = nil, find queryAfter: String? = nil, topic: String? = nil,
+             bounds: Range<Int>? = nil, tracks requestedTracks: Set<UUID>? = nil) {
+        guard !busy else { return }
+        let recipe = AnalysisRecipe(defaults)
+        let recipeName = SavedAnalysisRecipe.label(recipe, in: defaults)
+        let changed = results.runs.last(where: { $0.method == method }).map { $0.recipe != recipe } ?? false
+        if method == .tracks { track = nil; channel = nil }
+        let resolved = recipe.channels.resolve(channel)
+        if let resolved, resolved >= source.channelCount(track: track) {
+            status = "The recipe requests a channel that this source does not have."
+            return
+        }
+        stage = recipe.stage
+        channel = resolved
         synchronize()
-        if method == .tracks { track = nil; channel = nil; synchronize() }
-        let requested = source.selection
+        let requested = bounds ?? source.selection
         // Capture the requested range and filter before work begins. Similar-sound search always uses the
         // mark as its example and searches the full source extent.
-        let restricted = markedOnly
+        let restricted = markedOnly || bounds != nil
         let query = topic ?? self.query
-        let preferences = SpeechAnalysisPreferences(defaults: defaults)
-        let qualitySettings = QualityAnalysisSettings(defaults: defaults)
-        let limit = self.limit
+        let limit = recipe.limit
+        let chosenTracks = requestedTracks ?? source.timeline?.selectedTracks ?? []
+        let sourceName = source.document?.displayName ?? (source.timeline == nil ? "Waveform" : "Project")
         if method == .similar && requested.isEmpty { status = "Mark an example in the editor first."; return }
         work("Running " + method.rawValue, announceResult: true) { [self] in
             let trackDuration = source.timeline?.project.tracks.first(where: { $0.id == track })?.duration
@@ -549,19 +583,42 @@ struct AnalysisResults {
             var report: RecordingQualityReport?
             var notices: [String] = []
             let replaced: Set<AnalysisKind>
+            @MainActor func record(_ found: [AnalysisFinding], summary: String = "", count: Int? = nil) {
+                guard let revision = source.revision else { return }
+                let labels = source.timeline?.project.tracks.filter { $0.id == track || analysedTracks.contains($0.id) }.map(\.name) ?? []
+                let scope = labels.isEmpty ? (source.timeline == nil ? "Waveform" : "Mix") : labels.joined(separator: ", ")
+                let run = AnalysisRun(method: method, source: sourceName, labels: scope, track: track,
+                                      tracks: analysedTracks, channel: channel, rate: source.rate, revision: revision,
+                                      range: range, mapped: range, recipe: recipe, recipeName: recipeName,
+                                      count: count ?? found.count, rows: Set(found.map(\.id)),
+                                      query: method == .topic ? query : nil, example: method == .similar ? requested : nil,
+                                      summary: summary, changedRecipe: changed)
+                results.runs.append(run)
+                // Retain all runs referenced by findings and the latest runs
+                // even if they produced no results or have been superseded.
+                if results.runs.count > 64 {
+                    let live = Set(results.rows.map(\.id))
+                    let recent = Set(results.runs.suffix(64).map(\.id))
+                    let latest = Set(Dictionary(grouping: results.runs, by: \.method).values.compactMap { $0.last?.id })
+                    results.runs.removeAll { !recent.contains($0.id) && !latest.contains($0.id) && $0.rows.isDisjoint(with: live) }
+                }
+            }
             switch method {
             case .tracks:
                 guard let timeline = source.timeline else { throw ToolFailure.problem("Choose microphone tracks in a project first.") }
-                let tracks = timeline.project.tracks.filter { timeline.selectedTracks.contains($0.id) && $0.duration > range.lowerBound }
+                let tracks = timeline.project.tracks.filter { chosenTracks.contains($0.id) && $0.duration > range.lowerBound }
                 guard !tracks.isEmpty else { throw ToolFailure.problem("Select one or more tracks that contain audio in this range.") }
                 analysedTracks = Set(tracks.map(\.id))
                 for track in tracks {
                     try validateOperation()
                     status = "Transcribing " + track.name + "…"
-                    let recording = try await source.snapshot(track: track.id, channel: nil)
+                    if let channel, channel >= source.channelCount(track: track.id) {
+                        throw ToolFailure.problem("The selected channel is missing from " + track.name + ".")
+                    }
+                    let recording = try await source.snapshot(track: track.id, channel: channel, stage: stage)
                     let interval = range.clamped(to: 0..<recording.frameCount)
                     guard !interval.isEmpty else { continue }
-                    let recognised = try await SpeechLandmarks.transcribe(recording, range: interval, locale: preferences.locale)
+                    let recognised = try await SpeechLandmarks.transcribe(recording, range: interval, locale: recipe.locale)
                     landmarks += recognised.map { entry in
                         var row = entry; row.sourceLabel = track.name; row.sourceTrack = track.id
                         return row
@@ -570,51 +627,67 @@ struct AnalysisResults {
                 replaced = [.transcript]; findings = Self.rows(landmarks)
             case .transcript:
                 let audio = try await audio()
-                landmarks = try await SpeechLandmarks.transcribe(audio, range: range, locale: preferences.locale)
+                landmarks = try await SpeechLandmarks.transcribe(audio, range: range, locale: recipe.locale)
                 replaced = [.transcript]; findings = Self.rows(landmarks)
             case .speech:
                 let audio = try await audio()
-                landmarks = try await SpeechLandmarks.detectSpeech(audio, range: range, sensitivity: preferences.sensitivity, locale: preferences.locale, roomToneCeilingDB: preferences.roomToneCeilingDB)
+                landmarks = try await SpeechLandmarks.detectSpeech(audio, range: range, sensitivity: recipe.sensitivity, locale: recipe.locale, roomToneCeilingDB: recipe.quality.roomToneCeilingDB)
                 replaced = [.speech, .roomTone]; findings = Self.rows(landmarks)
             case .sounds:
                 let audio = try await audio()
-                landmarks = try await SoundLandmarks.classify(audio, range: range, minimumConfidence: preferences.minimumConfidence)
+                landmarks = try await SoundLandmarks.classify(audio, range: range, minimumConfidence: recipe.minimumConfidence)
                 replaced = [.sound]; findings = Self.rows(landmarks)
             case .strongest:
                 let recording = try await audio()
-                let finding = try await PassageLoudness.strongest(recording, range: range, seconds: preference("analysis.loudnessWindow", default: 0.4, range: 0.05...10))
+                let finding = try await PassageLoudness.strongest(recording, range: range, seconds: recipe.window)
                 try validateOperation()
+                saveUndo(method.rawValue)
                 showMeasured(finding)
+                record([finding], summary: finding.detail)
                 return
             case .loudness:
                 let audio = try await audio()
                 let report = try await LoudnessReport.measure(audio, range: range)
                 try validateOperation()
-                loudnessReport = report
+                saveUndo(method.rawValue)
+                results.loudness = report
+                let reading = report.integrated.map { $0.formatted(.number.precision(.fractionLength(1))) + " LUFS" } ?? "Unavailable"
+                record([], summary: "Integrated " + reading + " · " + recipe.targetReading(report.integrated),
+                       count: report.windows.count + report.truePeaks.count)
                 measurement = .loudness
                 tab = .measurements
                 status = "Measured loudness and true peak."
                 return
             case .quality, .review:
                 let audio = try await audio()
-                var categories: Set<AnalysisKind> = [.overload, .dropout, .imbalance, .pause, .measurement, .levelChange, .roomTone]
-                if method == .review {
+                var categories = recipe.quality.checks
+                if method == .review, recipe.enabled.contains(.transcript) {
                     status = "Transcribing playback captions…"
                     do {
-                        landmarks += try await SpeechLandmarks.transcribe(audio, range: range, locale: preferences.locale)
+                        landmarks += try await SpeechLandmarks.transcribe(audio, range: range, locale: recipe.locale)
                         categories.insert(.transcript)
                     } catch {
                         try validateOperation()
                         notices.append("Speech: " + error.localizedDescription)
                     }
+                }
+                if method == .review, recipe.enabled.contains(.sound) {
                     status = "Finding playback sound events…"
                     do {
-                        landmarks += try await SoundLandmarks.classify(audio, range: range, minimumConfidence: preferences.minimumConfidence)
+                        landmarks += try await SoundLandmarks.classify(audio, range: range, minimumConfidence: recipe.minimumConfidence)
                         categories.insert(.sound)
                     } catch {
                         try validateOperation()
                         notices.append("Sound recognition: " + error.localizedDescription)
                     }
+                }
+                guard !categories.isEmpty else {
+                    throw ToolFailure.problem(notices.isEmpty ? "Enable at least one check in Analysis settings." : notices.joined(separator: " "))
+                }
+                if recipe.quality.checks.isEmpty {
+                    replaced = categories
+                    findings = Self.rows(landmarks)
+                    break
                 }
                 status = "Measuring recording quality…"
                 // Use the newly recognized captions when recognition succeeds. If that stage fails, existing captions
@@ -624,7 +697,7 @@ struct AnalysisResults {
                     AnalysisFinding(kind: .word, range: word.range, title: word.text, trackID: row.sourceTrack)
                 } }
                 let speech = Self.rows(evidence) + timedWords
-                let measured = try await RecordingQualityAnalysis.analyse(audio, range: range, channels: Array(0..<audio.channelCount), settings: qualitySettings, channelLabels: channel.map { [$0] })
+                let measured = try await RecordingQualityAnalysis.analyse(audio, range: range, channels: Array(0..<audio.channelCount), settings: recipe.quality, channelLabels: channel.map { [$0] })
                 report = measured.correlatingSpeech(with: speech)
                 replaced = categories; findings = (report?.findings ?? []) + Self.rows(landmarks)
             case .music:
@@ -635,8 +708,8 @@ struct AnalysisResults {
                 replaced = [.beat, .bar, .phrase, .segment, .section, .instrument, .key, .pace, .loudness]
             case .similar:
                 let audio = try await audio()
-                findings = try await MediaAnalysis.similar(audio, example: requested.clamped(to: extent), limit: limit, minimumSimilarity: preference("analysis.soundSimilarity", default: 0.65, range: 0...1),
-                                                          processor: SoundFeatureProcessor(rawValue: defaults.string(forKey: "analysis.soundProcessor") ?? "") ?? .automatic)
+                findings = try await MediaAnalysis.similar(audio, example: requested.clamped(to: extent), limit: limit, minimumSimilarity: recipe.soundSimilarity,
+                                                          processor: SoundFeatureProcessor(rawValue: recipe.processor) ?? .automatic)
                 replaced = [.similar]
             case .recording:
                 let audio = try await audio()
@@ -645,11 +718,11 @@ struct AnalysisResults {
                 findings = try await MediaAnalysis.matches(audio.sliced(range), reference: other, name: reference.lastPathComponent).map { $0.shifted(by: range.lowerBound) }
                 replaced = [.recording]
             case .takes:
-                findings = try await RepeatedTakes.find(in: results.captions, range: range, minimumWords: Int(preference("analysis.takeWords", default: 3, range: 2...8))); replaced = [.retake]
+                findings = try await RepeatedTakes.find(in: results.captions, range: range, minimumWords: recipe.words); replaced = [.retake]
             case .topic, .chapters:
                 let excerpts = results.rows.filter { $0.kind == .transcript && $0.range.overlaps(range) }.sorted { $0.range.lowerBound < $1.range.lowerBound }
                 if method == .topic {
-                    findings = try await MediaAnalysis.topics(query, transcript: excerpts, language: preferences.locale.language.languageCode?.identifier ?? "en", limit: limit, minimumSimilarity: preference("analysis.topicSimilarity", default: 0.45, range: 0...1))
+                    findings = try await MediaAnalysis.topics(query, transcript: excerpts, language: recipe.locale.language.languageCode?.identifier ?? "en", limit: limit, minimumSimilarity: recipe.topicSimilarity)
                     replaced = [.topic]
                 } else { findings = try await AnalysisLanguage.chapters(in: excerpts); replaced = [.chapter] }
             }
@@ -658,7 +731,7 @@ struct AnalysisResults {
                 for i in findings.indices { findings[i].range = findings[i].range.clamped(to: range) }
                 findings.removeAll { $0.range.isEmpty }
             }
-            if !results.rows.isEmpty { saveUndo() }
+            if !results.rows.isEmpty || !results.runs.isEmpty { saveUndo(method.rawValue) }
             // Limit result replacement to the categories and frames covered by this run. Multi-track
             // transcription leaves findings belonging to unprocessed tracks in place.
             func replacing(_ kind: AnalysisKind, _ interval: Range<Int>, _ track: UUID?) -> Bool {
@@ -689,6 +762,8 @@ struct AnalysisResults {
             results.captions.removeAll { replacing(AnalysisKind(rawValue: $0.kind.rawValue) ?? .word, $0.range, $0.sourceTrack) }
             results.captions += landmarks
             results.captions.sort { $0.range.lowerBound < $1.range.lowerBound }
+            record(findings, summary: report?.summary ?? notices.joined(separator: " "))
+            if changed { notices.append("Recipe changed since the previous run.") }
             self.query = queryAfter ?? ""
             self.kind = replaced.count == 1 ? replaced.first : nil
             rebuildList()
@@ -703,7 +778,7 @@ struct AnalysisResults {
     func audio() async throws -> AudioClip {
         if let clip, key == loadedKey { return clip }
         let originalKey = key
-        let rendered = try await source.snapshot(track: track, channel: channel)
+        let rendered = try await source.snapshot(track: track, channel: channel, stage: stage)
         try Task.checkCancellation()
         // Rendering can suspend. Check that the result still belongs to the same source key before
         // using its samples.
@@ -746,6 +821,12 @@ struct AnalysisResults {
         }
     }
 
+    private func verifyScope(_ restored: AnalysisResults) throws {
+        guard restored.runs.allSatisfy({ $0.track == track && $0.channel == channel && $0.recipe.stage == stage }) else {
+            throw ToolFailure.problem("Choose the original source, channels and processing stage before opening this analysis.")
+        }
+    }
+
     func archive(to url: URL, saving: Bool) {
         work(saving ? "Saving analysis" : "Opening analysis") { [self] in
             let audio = try await audio()
@@ -756,7 +837,8 @@ struct AnalysisResults {
             } else {
                 let restored = try await AnalysisArchive.load(url, for: audio)
                 try validateOperation()
-                saveUndo()
+                try verifyScope(restored)
+                saveUndo("Open Analysis")
                 results = restored
                 clearFindingFilters(); rebuildList()
                 status = "Opened analysis."
@@ -773,6 +855,7 @@ struct AnalysisResults {
             }
             track = saved.track
             channel = saved.channel
+            stage = saved.archive.runs?.last?.recipe.stage ?? .rendered
             synchronize()
         }
         work(saving ? "Storing analysis" : "Checking project analysis") { [self] in
@@ -785,7 +868,8 @@ struct AnalysisResults {
             } else if let saved = timeline.project.attachedAnalysis {
                 let restored = try await saved.archive.checked(for: audio)
                 try validateOperation()
-                saveUndo()
+                try verifyScope(restored)
+                saveUndo("Open Analysis")
                 results = restored
                 clearFindingFilters()
                 rebuildList()
@@ -818,7 +902,7 @@ struct AnalysisResults {
             if targetTrack == track && channel == nil, let targetChannel {
                 audio = try await ChannelEditing.selected(self.audio(), channels: [targetChannel])
             } else if targetTrack != track || targetChannel != channel {
-                audio = try await source.snapshot(track: targetTrack, channel: targetChannel)
+                audio = try await source.snapshot(track: targetTrack, channel: targetChannel, stage: stage)
             } else { audio = try await self.audio() }
             let range = range.clamped(to: 0..<audio.frameCount)
             guard !range.isEmpty else { throw AudioEditError.invalidRange }

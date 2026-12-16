@@ -22,7 +22,7 @@ struct AnalysisBrowser: View {
     // Register even the controls which only appear once captions, tracks
     // or findings exist. Runtime dispatch still checks the actual control.
     static let editingTargets = Set([
-        ("analysis.source", "Source"), ("analysis.channel", "Channels"), ("analysis.file", "Analysis File"),
+        ("analysis.details", "Run Details…"), ("analysis.source", "Source"), ("analysis.channel", "Channels"), ("analysis.file", "Analysis File"),
         ("analysis.method", "Analysis"), ("analysis.markedOnly", "Marked range"),
         ("analysis.run", "Run"), ("analysis.cancel", "Cancel"), ("analysis.stop", "Stop Audition"),
         ("analysis.measureQuality", "Measure Recording Quality"), ("analysis.filter", "Show"),
@@ -60,6 +60,8 @@ struct AnalysisBrowser: View {
             Picker("Analysis view", selection: $model.tab) {
                 ForEach(AnalysisTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented).accessibilityIdentifier("analysis.tab")
+            if let run = model.displayedRun { AnalysisRunHeader(model: model, run: run) }
+            else if let scope = model.unattributedScope { Text(scope).font(.caption).foregroundStyle(.secondary).lineLimit(2).helpTag(scope) }
             switch model.tab {
             case .findings:
                 analysisControls
@@ -180,12 +182,13 @@ struct AnalysisBrowser: View {
 
     private var analysisFile: some View {
         Menu("Analysis File") {
-            Button("Save Analysis…") { archive(saving: true) }.disabled(model.results.rows.isEmpty)
+            Button("Save Analysis…") { archive(saving: true) }
+                .disabled(model.results.rows.isEmpty && model.results.runs.isEmpty && model.results.quality == nil && model.results.captions.isEmpty)
             Button("Open Analysis…") { archive(saving: false) }
             if let timeline = model.source.timeline {
                 Divider()
                 Button("Store Analysis in Project") { model.projectAnalysis(saving: true) }
-                    .disabled(model.results.rows.isEmpty && model.results.captions.isEmpty && model.results.quality == nil)
+                    .disabled(model.results.rows.isEmpty && model.results.captions.isEmpty && model.results.quality == nil && model.results.runs.isEmpty)
                 Button("Open Project Analysis") { model.projectAnalysis(saving: false) }
                     .disabled(timeline.project.attachedAnalysis == nil)
                 Button("Remove Project Analysis") {
@@ -333,7 +336,7 @@ struct AnalysisBrowser: View {
                               position: model.captionPosition, audition: { model.audition($0) },
                               auditionLandmark: { row in model.audition(row.range, trackID: row.sourceTrack) },
                               defaults: model.defaults, marked: model.source.selection,
-                              typing: { model.captionTyping = $0 },
+                              typing: { model.captionTyping = $0 }, selecting: { model.captionSelection = $0 },
                               selectAudio: { row, range in
                                   guard model.current, !model.busy, range.upperBound <= model.captionFrameCount(for: row) else { return }
                                   model.source.setSelection(range, track: row.sourceTrack ?? model.track, channel: model.channel)
@@ -365,7 +368,7 @@ struct AnalysisBrowser: View {
             Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         if let report = model.loudnessReport {
-            AnalysisLoudnessView(report: report, channel: model.channel) { frame in
+            AnalysisLoudnessView(report: report, channel: model.channel, recipe: model.displayedRun?.recipe) { frame in
                 model.source.seek(frame, track: model.track, channel: model.channel)
             } export: {
                 exportLoudness(report)

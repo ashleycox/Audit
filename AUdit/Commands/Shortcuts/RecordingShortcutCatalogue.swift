@@ -4,6 +4,12 @@ import Foundation
 /// title changes (for example while a loopback test is running).
 @MainActor enum RecordingShortcutCatalogue {
     private static let fields: [(String, String, String)] = [
+        ("analysisRecipe.name", "Recipe name", "Focus"),
+        ("analysisRecipe.save", "Save New", "Activate"),
+        ("analysisRecipe.update", "Update…", "Activate"),
+        ("analysisRecipe.reload", "Reload", "Activate"),
+        ("analysisRecipe.rename", "Rename", "Activate"),
+        ("analysisRecipe.remove", "Delete…", "Activate"),
         ("generator.speech.example", "Sample text", "Focus"),
         ("generator.speech.listen", "Preview or stop voice", "Activate"),
         ("meter.example", "Meter example", "Activate"),
@@ -31,7 +37,7 @@ import Foundation
     ]
 
     static func isStable(_ id: String) -> Bool {
-        id.hasPrefix("captionCheck.") || ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
+        id.hasPrefix("analysisRun.") || id.hasPrefix("analysisRecipe.") || id.hasPrefix("captionCheck.") || ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
          "generator.length", "generator.toneChannels", "generator.relativePhase"].contains(id) ||
             id == "meter.example" || id.hasPrefix("storage.") || ["history.restore", "history.archive", "history.reveal", "recording.reviewTake"].contains(id) ||
             id.hasPrefix("recordPath.") || id == "recording.warningType" || id.hasPrefix("equipment.") || id.hasPrefix("calibration.") ||
@@ -76,6 +82,6 @@ import Foundation
             result.insert(.init(kind: "control", context: scope, name: "generator.toneChannels", action: "Activate", label: "Channel signals"))
             result.insert(.init(kind: "control", context: scope, name: "generator.relativePhase", action: "Focus", label: "Phase per channel (degrees)"))
         }
-        return result.union(CaptionCheckView.targets)
+        return result.union(CaptionCheckView.targets).union(AnalysisRunView.targets)
     }
 }

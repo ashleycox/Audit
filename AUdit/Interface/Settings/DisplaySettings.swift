@@ -6,8 +6,6 @@ struct DisplaySettings: View {
     @AppStorage("showOverview") private var overview = true
     @AppStorage("showMeter") private var showMeter = true
     @AppStorage("transportLayout") private var layout = "bottom"
-    @AppStorage("waveformColour") private var waveColour = WaveColour.jade
-    @AppStorage("selectionColour") private var selectionColour = WaveColour.blue
     // These keys feed EditorDisplay, so changing Settings immediately updates the same
     // label, guide and meter policy across editor surfaces.
     @AppStorage(EditorDisplay.Key.textSize) private var editorTextSize = EditorDisplay.TextSize.standard
@@ -29,8 +27,7 @@ struct DisplaySettings: View {
             }
             Toggle("Show full-file overview", isOn: $overview)
             Toggle("Show level meter", isOn: $showMeter)
-            colourPicker("Waveform", selection: $waveColour)
-            colourPicker("Selection", selection: $selectionColour)
+            WaveformAppearanceSettings()
             Section("Editor legibility") {
                 Picker("Editor text size", selection: $editorTextSize) {
                     ForEach(EditorDisplay.TextSize.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -59,11 +56,5 @@ struct DisplaySettings: View {
             WaveformLayoutSettings(defaults: defaults)
         }
         .formStyle(.grouped)
-    }
-
-    private func colourPicker(_ title: String, selection: Binding<WaveColour>) -> some View {
-        Picker(title, selection: selection) {
-            ForEach(WaveColour.allCases, id: \.self) { Text($0.title).tag($0) }
-        }
     }
 }

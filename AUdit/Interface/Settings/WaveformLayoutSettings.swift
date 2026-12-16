@@ -2,8 +2,6 @@ import SwiftUI
 
 struct WaveformLayoutSettings: View {
     var defaults = UserDefaults.standard
-    @AppStorage("finishMarkerColour") private var finishColour = "same"
-    @AppStorage("markerWidth") private var markerWidth = 1
     @AppStorage("overviewHeight") private var overviewHeight = 0
     @AppStorage("openingZoomCustom") private var openingCustom = false
     @AppStorage("openingZoomSeconds") private var openingSeconds = 10.0
@@ -11,7 +9,6 @@ struct WaveformLayoutSettings: View {
     @AppStorage("channelArrangement") private var arrangement = "stacked"
     @AppStorage("rulerUnits") private var units = "time"
     @AppStorage("amplitudeRuler") private var amplitude = "hidden"
-    @AppStorage("markerColour") private var marker = WaveColour.blue
     @AppStorage("showSelectionControls") private var selection = true
     @AppStorage("showEditorTransport") private var transport = true
     @AppStorage("layout.projectControls") private var projectControls = true
@@ -19,10 +16,12 @@ struct WaveformLayoutSettings: View {
     @AppStorage(WaveformWindowLayout.inspector) private var inspector = false
     @AppStorage(WaveformWindowLayout.analysis) private var analysis = false
     @State private var name = ""
+    @State private var libraryRevision = 0
 
     private var libraryStore: UserDefaults { navigation?.project?.local ?? defaults }
     private var library: [String: WaveformWindowLayout] {
         _ = navigation?.revision
+        _ = libraryRevision
         return libraryStore.data(forKey: "documentLayouts").flatMap {
             try? JSONDecoder().decode([String: WaveformWindowLayout].self, from: $0)
         } ?? [:]
@@ -72,16 +71,6 @@ struct WaveformLayoutSettings: View {
             Text("Automatic").tag(0)
             ForEach([22, 36, 48, 64, 96], id: \.self) { Text("\($0) points").tag($0) }
         }.accessibilityIdentifier("overviewHeight")
-        Picker("Selection bracket thickness", selection: $markerWidth) {
-            ForEach([1, 2, 3, 4], id: \.self) { Text($0 == 1 ? "1 point" : "\($0) points").tag($0) }
-        }.accessibilityIdentifier("markerWidth")
-        Picker("Start bracket colour", selection: $marker) {
-            ForEach(WaveColour.allCases, id: \.self) { Text($0.title).tag($0) }
-        }.accessibilityIdentifier("Selection markers")
-        Picker("Finish bracket colour", selection: $finishColour) {
-            Text("Match start bracket").tag("same")
-            ForEach(WaveColour.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
-        }.accessibilityIdentifier("finishMarkerColour")
         MeterProfileSettings()
         Section("Window layout") {
             Toggle("Show Transport Controls", isOn: $transport).accessibilityIdentifier("showEditorTransport")
@@ -93,6 +82,7 @@ struct WaveformLayoutSettings: View {
             Button("Restore Visible Controls") {
                 WaveformWindowLayout.restoreControls(in: defaults)
                 navigation?.owner?.trackHeadersVisible = true
+                navigation?.owner?.panels.overview = true
             }.accessibilityIdentifier("layout.restore")
         }
         Section("Saved layouts on this Mac") {
@@ -118,7 +108,10 @@ struct WaveformLayoutSettings: View {
     }
 
     private func store(_ updated: [String: WaveformWindowLayout]) {
-        if let data = try? JSONEncoder().encode(updated) { libraryStore.set(data, forKey: "documentLayouts") }
+        guard let data = try? JSONEncoder().encode(updated) else { return }
+        libraryStore.set(data, forKey: "documentLayouts")
+        // The library and project use distinct observation domains.
+        libraryRevision += 1
     }
     // Capture the current named layout from live preferences. Recalling it uses the same
     // keys that the document views already observe.

@@ -12,6 +12,7 @@ struct CaptionEditorView: View {
     var defaults: UserDefaults = .standard
     var marked: Range<Int>?
     var typing: ((UUID?) -> Void)?
+    var selecting: ((UUID?) -> Void)?
     @FocusState private var field: String?
     var selectAudio: ((AudioLandmark, Range<Int>) -> Void)?
     @State private var review: CaptionCheck?
@@ -82,7 +83,10 @@ struct CaptionEditorView: View {
         }
         .translationTask(translation, action: translate)
         .onChange(of: field) { _, name in typing?(name == nil ? nil : UUID()) }
-        .onChange(of: selection) { _, _ in typing?(field == nil ? nil : UUID()) }
+        .onChange(of: selection, initial: true) { _, id in
+            typing?(field == nil ? nil : UUID())
+            selecting?(id)
+        }
         .onDisappear { checkTask?.cancel(); checkTask = nil; typing?(nil) }
         .sheet(item: $review, onDismiss: {
             if let pendingSave { save(pendingSave); self.pendingSave = nil }

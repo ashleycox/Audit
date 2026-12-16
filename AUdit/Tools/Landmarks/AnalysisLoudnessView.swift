@@ -18,6 +18,7 @@ struct AnalysisLoudnessView: View {
 
     let report: LoudnessReport
     let channel: Int?
+    var recipe: AnalysisRecipe?
     let movePlayhead: (Int) -> Void
     let export: () -> Void
     @State private var order = Order.time
@@ -30,6 +31,7 @@ struct AnalysisLoudnessView: View {
                 LabeledContent("Integrated loudness", value: display(report.integrated, unit: "LUFS"))
                 LabeledContent("Loudness range", value: display(report.loudnessRange, unit: "LU"))
             }
+            if let recipe { LabeledContent("Target", value: recipe.targetReading(report.integrated)) }
             Picker("Sort by", selection: $order) {
                 ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.menu).accessibilityIdentifier("analysis.loudnessOrder")

@@ -324,3 +324,127 @@ import Testing
         }
     }
 }
+
+extension AnalysisWorkflowTests {
+    @Test func namedRecipeRestoresThresholdsAndKeepsPreviousMeasurementsInterpretable() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let defaults = f.defaults
+        defaults.set(-18.0, forKey: "analysis.target")
+        defaults.set(0.6, forKey: "analysis.tolerance")
+        defaults.set(2.5, forKey: "analysis.loudnessWindow")
+        defaults.set(10, forKey: "analysis.overloadMinimumFrames")
+        defaults.set(false, forKey: AnalysisRecipe.key(.measurement))
+        defaults.set(AnalysisRecipe.Order.category.rawValue, forKey: "analysis.order")
+        let dialogue = SavedAnalysisRecipe(name: "Dialogue", value: AnalysisRecipe(defaults))
+        let data = try JSONEncoder().encode([dialogue])
+        defaults.set(data, forKey: SavedAnalysisRecipe.key)
+        defaults.set(dialogue.name, forKey: SavedAnalysisRecipe.selectedKey)
+        let recipe = try #require(SavedAnalysisRecipe.decode(data).first)
+        #expect(recipe == dialogue)
+        f.editor.select(1_000..<6_000)
+        f.model.markedOnly = true
+        f.model.run(.quality)
+        await f.model.waitForOperation()
+        let first = try #require(f.model.results.runs.first)
+        #expect(first.recipeName == "Dialogue" && first.range == 1_000..<6_000 && first.recipe == recipe.value)
+        #expect(!f.model.results.rows.contains { $0.kind == .measurement })
+        defaults.set(-25.0, forKey: "analysis.target")
+        defaults.set(true, forKey: AnalysisRecipe.key(.measurement))
+        f.editor.select(0..<100)
+        f.model.repeatRun(first, marked: false)
+        await f.model.waitForOperation()
+        let run = try #require(f.model.results.runs.last)
+        #expect(run.changedRecipe && run.recipe.target == -25 && run.recipeName == "Dialogue (modified)")
+        #expect(run.range == first.range && run.id != first.id)
+        #expect(run.count > 0 && run.rows == Set(f.model.results.rows.map(\.id)))
+        #expect(f.model.results.runs.first?.recipe.target == -18)
+        #expect(run.recipe.targetReading(-25.5).contains("Within tolerance"))
+        #expect(run.recipe.targetReading(-26.5).contains("below target"))
+        recipe.value.apply(to: defaults)
+        #expect(AnalysisRecipe(defaults) == recipe.value)
+    }
+
+    @Test func measuredRangeCanBeSelectedOnlyWhenItsAudioSurvives() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let original = f.editor.clip
+        f.editor.select(3_000..<6_000)
+        f.model.markedOnly = true
+        f.model.run(.quality)
+        await f.model.waitForOperation()
+        let current = try #require(f.model.results.runs.last)
+        #expect(current.state(on: f.model.source.revision) == .current)
+        f.editor.change(to: original.sliced(2_000..<8_000), playhead: 0, selected: 0..<100, name: "Trim")
+        f.model.synchronize()
+        let moved = try #require(f.model.results.runs.last)
+        #expect(moved.state(on: f.model.source.revision) == .historical && moved.mapped == 1_000..<4_000)
+        f.model.selectRun(moved)
+        #expect(f.editor.selection == 1_000..<4_000)
+        f.editor.change(to: original.sliced(4_000..<8_000), playhead: 0, selected: 0..<100, name: "Trim")
+        f.model.synchronize()
+        let damaged = try #require(f.model.results.runs.last)
+        #expect(damaged.state(on: f.model.source.revision) == .changed)
+        #expect(!f.model.canReturn(to: damaged) && !f.model.canRepeat(damaged, marked: false))
+        #expect(f.model.canRepeat(damaged, marked: true))
+        f.editor.change(to: original, playhead: 0, selected: 0..<100, name: "Restore")
+        f.model.synchronize()
+        #expect(f.model.results.runs.last?.state(on: f.model.source.revision) == .current)
+    }
+
+    @Test func privacyDisablesAutomaticHistoryWhileExplicitArchivesStillRestoreLoudness() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.defaults.set(false, forKey: "privacy.keepAnalysis")
+        f.model.run(.loudness)
+        await f.model.waitForOperation()
+        let run = try #require(f.model.results.runs.first)
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        f.model.archive(to: url, saving: true)
+        await f.model.waitForOperation()
+        f.model.channel = 0
+        f.model.synchronize()
+        f.model.channel = nil
+        f.model.synchronize()
+        #expect(f.model.results.runs.isEmpty && f.model.loudnessReport == nil)
+        f.model.archive(to: url, saving: false)
+        await f.model.waitForOperation()
+        #expect(f.model.results.runs.first?.id == run.id)
+        #expect(f.model.loudnessReport?.range == 0..<8_000)
+    }
+
+    @Test func analysisRecipeAndRunDetailsAppearAtBothSizes() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.model.run(.quality)
+        await f.model.waitForOperation()
+        let run = try #require(f.model.results.runs.first)
+        f.model.run(.loudness)
+        await f.model.waitForOperation()
+        f.model.tab = .measurements
+        let settings = Form { AnalysisRecipeSettings() }.formStyle(.grouped).defaultAppStorage(f.defaults)
+        let windows = [
+            ("analysis-recipes", NSWindow(contentViewController: ShortcutSurface.hosting(settings))),
+            ("analysis-runs", NSWindow(contentViewController: ShortcutSurface.hosting(AnalysisRunView(model: f.model, initial: run.id)))),
+            ("analysis-measurements", NSWindow(contentViewController: ShortcutSurface.hosting(AnalysisBrowser(model: f.model))))
+        ]
+        for (name, window) in windows {
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.title = name == "analysis-runs" ? "Analysis Runs" : "Audio Analysis"
+            window.setContentSize(.init(width: 580, height: 490))
+            try captureQualityWindow(window, name: name + "-dark", appearance: .darkAqua)
+            window.setContentSize(.init(width: 730, height: name == "analysis-recipes" ? 900 : 620))
+            try captureQualityWindow(window, name: name, appearance: .aqua)
+            if name == "analysis-runs" {
+                window.contentView?.layoutSubtreeIfNeeded()
+                let button = try #require(InterfaceShortcuts().controls(in: window).first {
+                    AnalysisRunView.targets.contains($0.target) && $0.target.title.contains("Select Passage")
+                })
+                #expect(button.perform())
+                #expect(f.editor.selection == run.range)
+            }
+        }
+    }
+}

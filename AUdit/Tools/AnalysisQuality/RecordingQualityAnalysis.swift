@@ -1,6 +1,7 @@
 import Foundation
 
-struct QualityAnalysisSettings: Sendable {
+struct QualityAnalysisSettings: Sendable, Codable, Equatable {
+    let checks: Set<AnalysisKind>
     let pauses: DetectionOptions
     let pauseSeconds: Double
     let quietLevelDB: Double
@@ -16,6 +17,7 @@ struct QualityAnalysisSettings: Sendable {
                   limits.contains(value.doubleValue) else { return fallback }
             return value.doubleValue
         }
+        checks = Set(AnalysisRecipe.qualityChecks.filter { defaults.object(forKey: AnalysisRecipe.key($0)) as? Bool ?? true })
         pauses = DetectionTool.pauses.options(defaults)
         pauseSeconds = setting("pauseSeconds", 2, 0.1...60)
         quietLevelDB = setting("quietLevelDB", -50, -90 ... -12)
@@ -100,7 +102,7 @@ enum RecordingQualityAnalysis {
         // A labelled FFT window supplies a reproducible frequency reading without
         // claiming that a single window characterises a whole recording.
         var frequencyNotes: [String] = []
-        if range.count >= 32 {
+        if settings.checks.contains(.measurement), range.count >= 32 {
             let window = min(range.count, 2048)
             let start = range.lowerBound + (range.count - window) / 2
             let slice = source.sliced(start..<(start + window))
@@ -201,6 +203,7 @@ enum RecordingQualityAnalysis {
         }
 
         mutating func add(_ kind: AnalysisKind, _ interval: Range<Int>, _ title: String, _ detail: String, channel: Int? = nil) {
+            guard settings.checks.contains(kind) else { return }
             guard counts[kind, default: 0] < 500 else { omitted += 1; return }
             counts[kind, default: 0] += 1
             findings.append(.init(kind: kind, range: interval, title: title, detail: detail, channel: channel))
@@ -343,6 +346,7 @@ enum RecordingQualityAnalysis {
         }
 
         mutating func addPause(_ run: Range<Int>) {
+            guard settings.checks.contains(.pause) else { return }
             detectedPauses += 1
             let duration = (Double(run.count) / rate).formatted(.number.precision(.fractionLength(2)))
             let rule = settings.pauses.channels == .one ? "Channel \(settings.pauses.channel)" : settings.pauses.channels.rawValue
@@ -361,14 +365,14 @@ enum RecordingQualityAnalysis {
             var sections: [String] = []
             for (index, state) in channelState.enumerated() {
                 let stats = state.totals
-                if stats.valid > 0 {
+                if settings.checks.contains(.measurement), stats.valid > 0 {
                     let detail = "RMS \(level(stats.rms)), peak \(level(stats.peak)) at frame \(stats.peakFrame.formatted())."
                     sections.append("Channel \(channels[index] + 1), " + detail)
                     add(.measurement, stats.peakFrame..<(stats.peakFrame + 1), "Channel \(channels[index] + 1) peak", detail, channel: channels[index])
                 }
                 if stats.invalid > 0 { sections.append("Channel \(channels[index] + 1) contains \(stats.invalid.formatted()) nonfinite samples.") }
             }
-            if channels.count == 2 {
+            if settings.checks.contains(.imbalance), channels.count == 2 {
                 let a = channelState[0].totals, b = channelState[1].totals
                 if max(a.rms, b.rms) > 0 && a.valid > 0 && b.valid > 0 {
                     let louder = a.rms >= b.rms ? 0 : 1
@@ -387,10 +391,10 @@ enum RecordingQualityAnalysis {
                     }
                 }
             }
-            if envelope.count >= 2, let first = envelope.first, let last = envelope.last {
+            if settings.checks.contains(.measurement), envelope.count >= 2, let first = envelope.first, let last = envelope.last {
                 sections.append("The first plotted interval measures \(level(first.rms)) RMS and the last measures \(level(last.rms)) RMS.")
             }
-            sections += fadeNotes
+            if settings.checks.contains(.levelChange) { sections += fadeNotes }
             sections += frequencyNotes
             if omitted > 0 { sections.append("\(omitted.formatted()) additional events exceed the limit of 500 per category.") }
             findings.sort { ($0.range.lowerBound, $0.range.upperBound, $0.title) < ($1.range.lowerBound, $1.range.upperBound, $1.title) }

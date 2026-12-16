@@ -51,6 +51,7 @@ struct AnalysisSettings: View {
                 value("Lead-in (seconds)", "analysis.leadIn", $leadIn, 0...10, step: 0.1)
                 value("Lead-out (seconds)", "analysis.leadOut", $leadOut, 0...10, step: 0.1)
             }
+            AnalysisRecipeSettings()
             Section("Search and repeated takes") {
                 Picker("Sound similarity processing", selection: $processor) {
                     ForEach(SoundFeatureProcessor.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }

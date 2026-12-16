@@ -10,11 +10,14 @@ struct AlbumSequence: Sendable {
         var range: Range<Int>
         var gap = 0
         var gain = 0.0
+        var filename = ""
+        var isrc = ""
     }
 
     struct Side: Sendable {
         var audio: AudioClip
         var titles: [TimelineNamedRange]
+        var codes: [String] = []
     }
 
     let source: AudioClip
@@ -136,7 +139,7 @@ struct AlbumSequence: Sendable {
                                     floatingPoint: true, metadata: [:], channelLayout: source.sourceFormat?.channelLayout)
         master.cuePoints = names.map { .init(frame: $0.frames.lowerBound, name: $0.name) }
         master.namedRanges = names
-        return Side(audio: master, titles: names)
+        return Side(audio: master, titles: names, codes: tracks.map(\.normalizedISRC))
     }
 }
 

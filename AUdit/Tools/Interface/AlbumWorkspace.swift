@@ -11,6 +11,7 @@ import Observation
     var tracks = [AlbumSequence.Track]() { didSet { invalidateReference() } }
     var selected: UUID? { didSet { if selected != oldValue { invalidateReference() } } }
     var title = "Album"
+    var artist = ""
     var threshold = -45.0
     var quiet = 2.0
     var context = 2.0
@@ -41,6 +42,12 @@ import Observation
         sequence.speedRatio = compensate ? speed?.ratio ?? 1 : 1
         sequence.measurement = speed?.text
         return sequence
+    }
+
+    var review: SequenceReview? {
+        guard let draft else { return nil }
+        return SequenceReview(tracks: draft.tracks, rate: draft.source.sampleRate,
+                              destination: .album(separate: splitTracks, listening: listening), ratio: draft.speedRatio)
     }
 
     func refresh() {
@@ -130,16 +137,24 @@ import Observation
         selected = tracks[min(index, tracks.count - 1)].id
     }
 
-    func preview(joins: Bool) {
+    func preview(joins: Bool, selectedJoin: Bool = false) {
         guard let draft, let index else { return }
         let seconds = context
         job.run(count: 1) { [self] work in
             work.activity = "Preparing audition"
             let side = try await draft.assemble()
-            let audio = try joins ? await side.transitions(seconds: seconds) : side.audio.sliced(side.titles[index].frames)
+            let audio: AudioClip
+            if selectedJoin {
+                let check = SequenceReview(tracks: draft.tracks, rate: side.audio.sampleRate,
+                                           destination: .album(separate: false, listening: nil), actual: side.titles)
+                audio = try side.audio.sliced(check.transition(after: index, seconds: seconds))
+            } else {
+                audio = try joins ? await side.transitions(seconds: seconds) : side.audio.sliced(side.titles[index].frames)
+            }
             try Task.checkCancellation()
             try play(audio)
-            status = joins ? "Playing transitions in album order." : "Playing " + side.titles[index].name
+            status = selectedJoin ? "Playing the join after " + side.titles[index].name
+                : joins ? "Playing transitions in album order." : "Playing " + side.titles[index].name
         }
     }
 
@@ -200,7 +215,7 @@ import Observation
         let defaults = source.timeline?.defaults ?? source.waveform?.defaults ?? .standard
         let specs = Dictionary(uniqueKeysWithValues: AudioEncoding.allCases.map { ($0, DeliverySpecification.saved(for: $0, in: defaults)) })
         let delivery = AlbumSequence.Delivery(title: title, archive: includeArchive ? original : nil,
-                                              listening: listening, separateTracks: splitTracks, specifications: specs)
+                                              listening: listening, separateTracks: splitTracks, specifications: specs, artist: artist)
         job.run(count: 1) { [self] work in
             work.activity = "Writing and checking the album"
             let result = try await delivery.write(draft, to: folder)

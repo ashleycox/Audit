@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct AlbumView: View {
     @Bindable var model: AlbumWorkspace
-    enum Page: String, CaseIterable { case tracks = "Tracks", transfer = "Transfer", reference = "Reference", delivery = "Delivery" }
+    enum Page: String, CaseIterable { case tracks = "Tracks", checks = "Checks", transfer = "Transfer", reference = "Reference", delivery = "Delivery" }
     @State var page = Page.tracks
     @State private var replaceList = false
     nonisolated static let scope = "Album and Transfer"
@@ -21,20 +21,18 @@ struct AlbumView: View {
                 if !model.current {
                     Label("The source changed. Refresh to use the new audio.", systemImage: "exclamationmark.triangle")
                 }
-                List(model.tracks, selection: $model.selected) { item in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).fontWeight(.medium)
-                        Text("Frames \(item.range.lowerBound)–\(item.range.upperBound) · gap \(item.gap) frames · \(item.gain.formatted()) dB")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }.accessibilityElement(children: .combine).tag(item.id)
-                }.frame(minHeight: 105).accessibilityLabel("Album order").accessibilityIdentifier("album.order")
-                    .disabled(model.job.running)
+                if let review = model.review {
+                    SequenceOrderList(review: review, selected: $model.selected)
+                        .frame(minHeight: 105).accessibilityLabel("Album order").accessibilityIdentifier("album.order")
+                        .disabled(model.job.running)
+                }
                 Picker("Section", selection: $page) {
                     ForEach(Page.allCases, id: \.self) { Text($0.rawValue).accessibilityIdentifier("album.page." + $0.rawValue) }
                 }.pickerStyle(.segmented).accessibilityIdentifier("album.page")
                 VStack(alignment: .leading, spacing: 8) {
                     switch page {
                     case .tracks: tracks
+                    case .checks: checks
                     case .transfer: transfer
                     case .reference: reference
                     case .delivery: delivery
@@ -110,6 +108,36 @@ struct AlbumView: View {
             .font(.callout).foregroundStyle(.secondary)
     }
 
+    @ViewBuilder private var checks: some View {
+        if let index = model.index, let review = model.review {
+            let track = model.tracks[index]
+            HStack {
+                Text("ISRC")
+                TextField("ISRC", text: field(track, \.isrc)).accessibilityIdentifier("album.isrc")
+                Button("Play Next Join") { model.preview(joins: false, selectedJoin: true) }
+                    .disabled(index + 1 >= model.tracks.count).accessibilityIdentifier("album.join")
+            }
+            if model.splitTracks {
+                HStack {
+                    Text("Output name")
+                    TextField("Automatic", text: field(track, \.filename)).accessibilityIdentifier("album.filename")
+                        .accessibilityLabel("Output name")
+                        .helpTag("Leave empty for a numbered name. AUdit adds .wav.")
+                }
+            }
+            let row = review.entries[index]
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.output).fontWeight(.medium)
+                    Text("Source frames \(track.range.lowerBound)–\(track.range.upperBound), end excluded.")
+                    if track.normalizedISRC.isEmpty { Text("No ISRC assigned.") }
+                    if model.artist.isEmpty { Text("Set the artist under Delivery to include it in the tags.") }
+                    ForEach(Array((row.errors + row.notes).enumerated()), id: \.offset) { Text($0.element) }
+                }.font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(minHeight: 68, maxHeight: 106)
+        }
+    }
+
     @ViewBuilder private var transfer: some View {
         HStack {
             Text("Test tone (Hz)")
@@ -158,6 +186,10 @@ struct AlbumView: View {
     }
 
     @ViewBuilder private var delivery: some View {
+        HStack {
+            Text("Artist")
+            TextField("Artist", text: $model.artist).accessibilityIdentifier("album.artist")
+        }
         Toggle("Include original transfer as 64-bit float WAV", isOn: $model.includeArchive)
             .accessibilityIdentifier("album.archive")
         Toggle("Include numbered WAV tracks without added gaps", isOn: $model.splitTracks)
@@ -170,7 +202,7 @@ struct AlbumView: View {
                 Text("Apple Lossless").tag(Optional(AudioEncoding.alac))
             }.accessibilityIdentifier("album.listening")
             Button("Save Album…") { ToolPanels.folder { model.deliver($0) } }
-                .disabled(!model.current || model.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!model.current || model.review?.valid != true || model.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("album.save")
         }
         Text("Includes a continuous 64-bit float WAV, labels, compatible CUE and verification report. Check the original for private material.")
@@ -181,7 +213,7 @@ struct AlbumView: View {
 extension AlbumView {
     static var shortcutTargets: Set<ShortcutTarget> {
         let actions = [
-            "refresh": "Refresh Edited Audio", "play": "Play Track", "stop": "Stop", "transitions": "Play Transitions",
+            "join": "Play Next Join", "refresh": "Refresh Edited Audio", "play": "Play Track", "stop": "Stop", "transitions": "Play Transitions",
             "up": "Move Up", "down": "Move Down", "remove": "Remove", "add": "Add Selection", "replace": "Use Selection",
             "import": "Import CUE or Labels…", "measure": "Measure Selection", "compensate": "Correct steady speed in the master",
             "detect": "Detect Tracks…", "load": "Load Reference…", "master": "Hear Master", "reference": "Hear Reference",
@@ -189,6 +221,7 @@ extension AlbumView {
             "listening": "Listening copy", "save": "Save Album…"
         ]
         let fields = [
+            "artist": "Artist", "isrc": "ISRC", "filename": "Output name",
             "name": "Album name", "order": "Album order", "context": "Context seconds", "title": "Track title",
             "gap": "Gap after in frames", "gain": "Track gain in dB", "tone": "Test tone frequency", "channel": "Tone channel",
             "quiet": "Quiet threshold", "seconds": "Minimum quiet time", "offset": "Reference frame"

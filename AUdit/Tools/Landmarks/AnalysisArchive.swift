@@ -12,6 +12,9 @@ struct AnalysisArchive: Codable {
     let captions: [AudioLandmark]
     let quality: RecordingQualityReport?
     let reviews: [UUID: FindingReviewRecord]?
+    // Older archives have no recipe metadata or integrated report.
+    var runs: [AnalysisRun]?
+    var loudness: LoudnessReport?
 
     @concurrent static func save(_ results: AnalysisResults, for clip: AudioClip, to url: URL) async throws {
         let archive = try await snapshot(results, for: clip)
@@ -23,7 +26,8 @@ struct AnalysisArchive: Codable {
     @concurrent static func snapshot(_ results: AnalysisResults, for clip: AudioClip) async throws -> Self {
         let archive = try Self(version: 1, rate: clip.sampleRate, frames: clip.frameCount, channels: clip.channelCount,
                                samples: digest(clip), findings: results.rows, captions: results.captions, quality: results.quality,
-                               reviews: results.reviews.isEmpty ? nil : results.reviews)
+                               reviews: results.reviews.isEmpty ? nil : results.reviews,
+                               runs: results.runs.isEmpty ? nil : results.runs, loudness: results.loudness)
         try archive.validateRanges()
         return archive
     }
@@ -40,7 +44,8 @@ struct AnalysisArchive: Codable {
         guard archive.version == 1, archive.rate == clip.sampleRate, archive.frames == clip.frameCount, archive.channels == clip.channelCount,
               try archive.samples == Self.digest(clip) else { throw ToolFailure.problem("This analysis belongs to different audio. Choose its original source, track and channels.") }
         try archive.validateRanges()
-        return .init(rows: archive.findings, captions: archive.captions, quality: archive.quality, reviews: archive.reviews ?? [:])
+        return .init(rows: archive.findings, captions: archive.captions, quality: archive.quality, reviews: archive.reviews ?? [:],
+                     runs: archive.runs ?? [], loudness: archive.loudness)
     }
 
     private func validateRanges() throws {
@@ -51,6 +56,23 @@ struct AnalysisArchive: Codable {
               reviews?.values.allSatisfy({ valid($0.range) }) != false,
               captions.allSatisfy({ row in valid(row.range) && row.words.allSatisfy { valid($0.range) && $0.range.clamped(to: row.range) == $0.range } }) else {
             throw ToolFailure.problem("This analysis file contains invalid findings or caption times.")
+        }
+        if let runs {
+            guard Set(runs.map(\.id)).count == runs.count, runs.allSatisfy({ run in
+                run.rate == rate && !run.range.isEmpty && run.range.lowerBound >= 0 && run.count >= 0 &&
+                    run.mapped.map(valid) != false && run.example.map({ !$0.isEmpty && $0.lowerBound >= 0 }) != false &&
+                    run.channel.map({ (0..<32).contains($0) }) != false && run.recipe.valid
+            }) else { throw ToolFailure.problem("This analysis contains an invalid source range or recipe.") }
+        }
+        if let report = loudness {
+            guard valid(report.range), report.rate == rate, report.truePeaks.count == channels,
+                  report.truePeaks.allSatisfy({ report.range.contains($0.frame) && $0.amplitude >= 0 && $0.amplitude.isFinite }),
+                  report.windows.count == report.loudestFirst.count,
+                  [report.windows, report.loudestFirst].allSatisfy({ windows in
+                      Set(windows.map(\.id)).count == windows.count && windows.allSatisfy {
+                          valid($0.range) && $0.range.clamped(to: report.range) == $0.range
+                      }
+                  }) else { throw ToolFailure.problem("The stored loudness report contains invalid readings.") }
         }
         if let report = quality {
             guard report.sampleRate == rate, report.findings.allSatisfy({ valid($0.range) }),
