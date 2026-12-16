@@ -10,6 +10,8 @@ struct SpectralAttenuationSheet: View {
         ("spectralAttenuation.solo", "Harmonic to audition", "Activate"),
         ("spectralAttenuation.hear", "Hear Harmonic", "Activate"),
         ("spectralAttenuation.amount", "Attenuation (dB)", "Focus"),
+        ("spectralAttenuation.band", "Solo Selected", "Activate"),
+        ("spectralAttenuation.remainder", "Remainder", "Activate"),
         ("spectralAttenuation.original", "Original", "Activate"),
         ("spectralAttenuation.processed", "Processed", "Activate"),
         ("spectralAttenuation.removed", "Removed Signal", "Activate"),
@@ -72,6 +74,8 @@ struct SpectralAttenuationSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(Self.title).font(.headline).accessibilityAddTraits(.isHeader)
             Text(summary)
+            SpectralLimitsView(limits: SpectralLimits(selection: input.selection, rate: input.source.sampleRate,
+                channel: input.channel, options: SpectrogramOptions(session.defaults)))
             Form {
                 TextField("Attenuation (dB)", text: $amount)
                     .focused($focusAmount)
@@ -103,6 +107,10 @@ struct SpectralAttenuationSheet: View {
             }
             if request == nil {
                 Text(validation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                forAudition(.solo, identifier: "spectralAttenuation.band")
+                forAudition(.remainder, identifier: "spectralAttenuation.remainder")
             }
             HStack {
                 forAudition(.original, identifier: "spectralAttenuation.original")

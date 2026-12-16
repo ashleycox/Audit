@@ -15,6 +15,12 @@ enum NavigationDialog: Hashable, Identifiable {
     var storedSelection: Range<Int>?
     var previousSelection: Range<Int>?
     var previousZoom: Range<Int>?
+    var previousView: WaveformZoom?
+    var fitView: (selection: Range<Int>, revision: UInt64, view: WaveformZoom)?
+    var zoomAnchor: Int?
+    var waveformPixels = 800
+    var markGroup: WaveformMarkGroup?
+    var findingOffset: (revision: UInt64, original: Range<Int>, display: Range<Int>)?
     var pointerFrame: Int?
     var pointerRange: (frames: Range<Int>, revision: UInt64)?
     var isPreviewRangeToolActive = false
@@ -123,6 +129,7 @@ extension EditorSession {
             if let marker = adjacentMarker(to: position, forward: command == .nextMarker) { goToMarker(at: marker) }
         case .auditionAroundMarker:
             if let marker = nearestMarker(to: position, within: clip.frameCount) { auditionAroundMarker(at: marker) }
+        case .cycleWaveformMark: chooseMark(near: position)
         case .browseWaveformMarkers: navigation.dialog = .waveformMarkers
         case .selectBetweenMarkers: navigation.dialog = .markerSelection
         case .trimBeginning: trimMarkers(beginning: true, end: false, name: command.title)
@@ -158,18 +165,17 @@ extension EditorSession {
         case .cueAtStart, .cueAtFinish:
             let frame = command == .cueAtStart ? start : finish
             addMarker(at: frame)
-        case .zoomTenToOne: zoom(length: max(1, navigation.waveformWidth / 10))
-        case .zoomOneToOne: zoom(length: navigation.waveformWidth)
+        case .zoomTenToOne: zoom(length: max(1, navigation.waveformPixels / 10))
+        case .zoomOneToOne: zoom(length: navigation.waveformPixels)
         case .zoomOneSecond: zoom(seconds: 1)
         case .zoomTenSeconds: zoom(seconds: 10)
         case .zoomOneMinute: zoom(seconds: 60)
         case .zoomOneHour: zoom(seconds: 3_600)
-        case .userZoom: zoom(seconds: UserDefaults.standard.object(forKey: "customZoomSeconds") as? Double ?? 5)
-        case .previousZoom:
-            if let range = navigation.previousZoom { setVisibleRange(range.clamped(to: 0..<end)) }
-        case .verticalZoomAll: navigation.amplitudeScale = 1
-        case .verticalZoomIn: navigation.amplitudeScale = min(64, navigation.amplitudeScale * 2)
-        case .verticalZoomOut: navigation.amplitudeScale = max(1.0 / 64, navigation.amplitudeScale / 2)
+        case .userZoom: zoom(seconds: defaults.object(forKey: "customZoomSeconds") as? Double ?? 5)
+        case .previousZoom: restorePreviousZoom()
+        case .verticalZoomAll: changeAmplitude(to: 1)
+        case .verticalZoomIn: changeAmplitude(to: navigation.amplitudeScale * 2)
+        case .verticalZoomOut: changeAmplitude(to: navigation.amplitudeScale / 2)
         case .preserveSpeechPitch:
             navigation.preserveSpeechPitch.toggle()
             if navigation.preserveSpeechPitch {

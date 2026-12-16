@@ -66,7 +66,9 @@ import Foundation
 
     func accepts(_ key: String, value: Any) -> Bool {
         if key.hasPrefix("plugin.editor.") {
-            guard let choice = value as? String else { return false }
+            // Earlier settings included the VST bundle path. Only a class
+            // or Audio Unit identifier may travel with a project.
+            guard !key.contains("/"), let choice = value as? String else { return false }
             return ["vendor", "parameters", "default"].contains(choice)
         }
         return types[key]?.accepts(value) == true

@@ -63,16 +63,26 @@ struct WaveformMarkerLane {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: pointSize)]
         var labels: [Label] = []
         var labelEnd: CGFloat = 0
-        for index in markers.indices {
+        // Adjacent flags can form a continuous row at low zoom. Reserve
+        // one label for the run, retaining every cue in the target menu.
+        var nextIndex = markers.startIndex
+        while nextIndex < markers.endIndex {
+            let index = nextIndex
             let marker = markers[index]
-            guard let name = marker.displayName else { continue }
+            nextIndex += 1
+            while nextIndex < markers.endIndex,
+                  column(markers[nextIndex].frame) - column(markers[nextIndex - 1].frame) < 6 {
+                nextIndex += 1
+            }
+            let count = nextIndex - index
+            guard let name = count > 1 ? "×" + String(count) : marker.displayName else { continue }
             let x = column(marker.frame)
-            let next = index + 1 < markers.endIndex ? column(markers[index + 1].frame) - 6 : scale.width - 3
+            let next = nextIndex < markers.endIndex ? column(markers[nextIndex].frame) - 6 : scale.width - 3
             let rightOrigin = x + 8
             if let label = fit(name, width: next - rightOrigin, attributes: attributes) {
                 labelEnd = rightOrigin + label.width
                 labels.append(Label(frame: marker.frame, text: label.text, horizontalBounds: rightOrigin..<labelEnd))
-            } else if index == markers.endIndex - 1, x > scale.width - 48 {
+            } else if count > 1 || (nextIndex == markers.endIndex && x > scale.width - 48) {
                 let previous = index > markers.startIndex ? column(markers[index - 1].frame) + 8 : 3
                 let anchor = x - 8
                 if let label = fit(name, width: anchor - max(labelEnd + 5, previous), attributes: attributes) {
@@ -99,7 +109,7 @@ struct WaveformMarkerLane {
     private func column(_ frame: Int) -> CGFloat { min(scale.width - 1, max(1, scale.x(at: frame))) }
 
     private func fit(_ name: String, width: CGFloat, attributes: [NSAttributedString.Key: Any]) -> (text: String, width: CGFloat)? {
-        guard width >= (display.enlarged ? 40 : 28) else { return nil }
+        guard width >= (name.hasPrefix("×") ? 14 : (display.enlarged ? 40 : 28)) else { return nil }
         let singleLine = name.split(whereSeparator: \.isNewline).joined(separator: " ")
         func measuredWidth(_ text: String) -> CGFloat {
             (text as NSString).size(withAttributes: attributes).width.rounded(.up)

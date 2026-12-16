@@ -6,7 +6,7 @@ struct TimelineRuler: View {
     let compact: Bool
 
     var body: some View {
-        EditorTimeRuler(range: session.visibleRange, rate: session.rate, compact: compact)
+        EditorTimeRuler(range: session.visibleRange, rate: session.rate, compact: compact, reference: .project(session))
             .overlay(alignment: .bottom) {
                 GeometryReader { geometry in
                     let time = WaveformTimeScale(range: session.visibleRange, width: geometry.size.width)

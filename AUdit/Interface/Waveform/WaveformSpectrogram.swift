@@ -7,13 +7,15 @@ struct WaveformSpectrogram: View {
     @State private var failed: SpectrogramCache.Request?
     @State private var draft: SpectrogramDrag?
     private var display = EditorDisplay()
+    private var preferences = SpectrogramPreferences()
+    @AppStorage("guide.preview") private var previewPattern = GuidePattern.dashes
 
     var body: some View {
         GeometryReader { geometry in
             let clip = session.clip
             let range = session.visibleRange
-            let request = SpectrogramCache.Request(clip: clip, frames: range, channel: session.spectrogramChannel, width: geometry.size.width)
-            let axis = SpectrogramFrequencyAxis(rate: clip.sampleRate)
+            let request = SpectrogramCache.Request(clip: clip, frames: range, channel: session.spectrogramChannel, width: geometry.size.width, options: preferences.options)
+            let axis = SpectrogramFrequencyAxis(rate: clip.sampleRate, options: request.options)
             let probe = session.spectrogramProbe
             let selection = draft?.frames ?? session.selection
             let band = draft.map { $0.spectralSelection } ?? session.spectralSelection
@@ -23,7 +25,7 @@ struct WaveformSpectrogram: View {
                     let rect = CGRect(origin: .zero, size: size)
                     let scale = WaveformTimeScale(range: range, width: size.width)
                     context.fill(Path(rect), with: .color(Color(red: 0.067, green: 0.086, blue: 0.125)))
-                    if let (source, image) = completed, source.clip == request.clip, source.channel == request.channel,
+                    if let (source, image) = completed, source.clip == request.clip, source.channel == request.channel, source.options == request.options,
                        source.frames.overlaps(range) {
                         let left = scale.x(at: source.frames.lowerBound)
                         let right = scale.x(at: source.frames.upperBound)
@@ -32,19 +34,37 @@ struct WaveformSpectrogram: View {
                     }
                     drawSelection(context, size: size, scale: scale, selection: selection)
                     if let band { drawBand(context, size: size, scale: scale, axis: axis, band: band) }
-                    drawFrequencyAxis(context, size: size, axis: axis)
-                    if let probe, range.contains(probe.frame) {
+                    if let probe, range.contains(probe.frame), axis.contains(probe.frequency) {
                         let point = CGPoint(x: scale.x(at: probe.frame), y: axis.fraction(at: probe.frequency) * size.height)
                         drawProbe(context, at: point)
                     }
-                    let label = status ?? band.map { "Ch \(request.channel + 1) · " + frequencyBounds($0.frequencies) }
-                        ?? probe.map { "Ch \(request.channel + 1) · " + session.spectrogramPositionText($0) }
-                        ?? "Spectrogram · Ch \(request.channel + 1)"
-                    drawLabel(context, label, at: CGPoint(x: 6, y: 4), alignment: .leading)
                 }
                 .accessibilityHidden(true)
                 WaveformPlayhead(session: session, range: range, overview: true, rulerHeight: 0, width: display.guideWidth)
-                SpectrogramPointer(session: session, status: status, onDrag: { draft = $0 })
+                // Draw labels last, so the head cannot cut through a number.
+                Canvas { context, size in
+                    drawFrequencyAxis(context, size: size, axis: axis)
+                    let compact = "Ch " + String(request.channel + 1)
+                    let label: String
+                    if let status { label = status }
+                    else if let band { label = compact + " · " + frequencyBounds(band.frequencies) }
+                    else if let probe { label = compact + " · " + session.spectrogramPositionText(probe) }
+                    else { label = "Spectrogram · " + compact }
+                    drawLabel(context, size.width > (display.enlarged ? 500 : 375) ? label : compact,
+                              at: CGPoint(x: 6, y: 4), alignment: .leading)
+                    if size.height > 65 {
+                        let limit = axis.adjusted ? "Frequency limits adjusted" : nil
+                        let reading = limit ?? request.options.resolution(rate: clip.sampleRate, compact: true)
+                        let available = size.width - (display.enlarged ? 150 : 110)
+                        let measured = context.resolve(Text(reading).font(display.timeFont)).measure(in: .init(width: CGFloat.infinity, height: 44))
+                        if measured.width < available {
+                            drawLabel(context, reading, at: CGPoint(x: 6, y: size.height - measured.height - 4), alignment: .leading)
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+                SpectrogramPointer(session: session, status: status, options: request.options, onDrag: { draft = $0 })
             }
             // The request ties a rendered image to its clip, channel and viewport. Draw only
             // an image belonging to the current request.
@@ -84,16 +104,26 @@ struct WaveformSpectrogram: View {
     private func drawBand(_ context: GraphicsContext, size: CGSize, scale: WaveformTimeScale, axis: SpectrogramFrequencyAxis,
                           band: SpectralSelection) {
         let visible = band.frames.clamped(to: scale.range)
-        guard !visible.isEmpty else { return }
+        guard !visible.isEmpty, band.frequencies.overlaps(axis.minimum...axis.maximum) else { return }
         let leading = max(1, scale.x(at: visible.lowerBound))
         let trailing = min(size.width - 1, scale.x(at: visible.upperBound))
         let high = axis.fraction(at: band.frequencies.upperBound) * size.height
         let low = axis.fraction(at: band.frequencies.lowerBound) * size.height
         let top = max(1, min(size.height - 3, high))
         let bottom = max(top + 2, min(size.height - 1, low))
-        let path = Path(CGRect(x: leading, y: top, width: max(1, trailing - leading), height: bottom - top))
+        let box = CGRect(x: leading, y: top, width: max(1, trailing - leading), height: bottom - top)
+        let path = Path(box)
         context.fill(path, with: .color(.white.opacity(0.15)))
-        EditorGuide.previewOutline(in: context, path: path, width: display.guideWidth, ink: .white, backing: .black)
+        EditorGuide.previewOutline(in: context, path: path, width: display.guideWidth, ink: .white, backing: .black, pattern: previewPattern)
+        let grips = [(box.minX, box.midY, visible.lowerBound == band.frames.lowerBound),
+                     (box.maxX, box.midY, visible.upperBound == band.frames.upperBound),
+                     (box.midX, box.minY, axis.contains(band.frequencies.upperBound)),
+                     (box.midX, box.maxY, axis.contains(band.frequencies.lowerBound))]
+        for (x, y, active) in grips where active {
+            let handle = Path(ellipseIn: CGRect(x: x - 3, y: y - 3, width: 6, height: 6))
+            context.stroke(handle, with: .color(.black), lineWidth: 3)
+            context.fill(handle, with: .color(.white))
+        }
     }
 
     // Format the selected frequencies as a text readout so the vertical plot is optional for
@@ -129,7 +159,7 @@ struct WaveformSpectrogram: View {
 
     private func drawLabel(_ context: GraphicsContext, _ label: String, at point: CGPoint, alignment: HorizontalAlignment) {
         let text = context.resolve(Text(label).font(display.timeFont).foregroundStyle(.white))
-        let size = text.measure(in: CGSize(width: 480, height: 44))
+        let size = text.measure(in: CGSize(width: CGFloat.infinity, height: 44))
         let x = alignment == .leading ? point.x : point.x - size.width
         let backing = CGRect(x: x - 3, y: point.y - 1, width: size.width + 6, height: size.height + 2)
         context.fill(Path(roundedRect: backing, cornerRadius: 3), with: .color(.black.opacity(0.85)))
@@ -160,6 +190,7 @@ struct SpectrogramDrag {
 private struct SpectrogramPointer: NSViewRepresentable {
     let session: EditorSession
     let status: String?
+    let options: SpectrogramOptions
     let onDrag: (SpectrogramDrag?) -> Void
     @AppStorage(HelpTags.preference) private var helpTagsEnabled = true
 
@@ -177,6 +208,7 @@ private struct SpectrogramPointer: NSViewRepresentable {
     func updateNSView(_ view: SpectrogramInput, context: Context) {
         view.session = session
         view.onDrag = onDrag
+        view.options = options
         view.toolTip = helpTagsEnabled
             ? "Click to inspect a point. Drag to select. Scroll sideways to pan or pinch to zoom." : nil
         let channel = "Channel \(session.spectrogramChannel + 1)"
@@ -189,7 +221,13 @@ private struct SpectrogramPointer: NSViewRepresentable {
             return "Spectral selection, frame \($0.frames.lowerBound) to \($0.frames.upperBound), "
                 + "\($0.frequencies.lowerBound.formatted(format)) to \($0.frequencies.upperBound.formatted(format)) hertz"
         }
-        view.setAccessibilityValue([channel, status, band, readout].compactMap { $0 }.joined(separator: ", "))
+        let axis = SpectrogramFrequencyAxis(rate: session.clip.sampleRate, options: options)
+        let limits = session.spectralSelection.map {
+            SpectralLimits(selection: $0, rate: session.clip.sampleRate, channel: session.spectrogramChannel, options: options)
+        }
+        let details = [channel, status, band, readout, limits?.description, limits?.warning,
+                       options.resolution(rate: session.clip.sampleRate), axis.adjusted ? "Frequency limits adjusted" : nil]
+        view.setAccessibilityValue(details.compactMap { $0 }.joined(separator: ", "))
     }
 
     static func dismantleNSView(_ view: SpectrogramInput, coordinator: Void) {
@@ -204,6 +242,7 @@ final class SpectrogramInput: NSView, EditorKeyTarget {
     let heldShortcutKeys = HeldShortcutKeys()
     weak var session: EditorSession?
     var onDrag: ((SpectrogramDrag?) -> Void)?
+    var options = SpectrogramOptions()
     var shortcuts: ShortcutStore = .shared
     private var press: DragPress?
     private var dragging = false
@@ -217,6 +256,7 @@ final class SpectrogramInput: NSView, EditorKeyTarget {
         let viewport: WaveformViewportSnapshot
         var lastPoint: NSPoint
         var panned = false
+        var adjustment: (SpectralEdge, SpectralSelection)?
     }
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
@@ -279,8 +319,13 @@ final class SpectrogramInput: NSView, EditorKeyTarget {
         viewportGestures.reset()
         let point = convert(event.locationInWindow, from: nil)
         let scale = WaveformTimeScale(range: session.visibleRange, width: bounds.width)
+        let axis = SpectrogramFrequencyAxis(rate: session.clip.sampleRate, options: options)
+        let adjustment = session.spectralSelection.flatMap { selection in
+            SpectralEdge.nearest(to: point, selection: selection, scale: scale, axis: axis, height: bounds.height)
+                .map { ($0, selection) }
+        }
         press = DragPress(point: point, frame: scale.frame(at: point.x), clip: session.clip.sampleIdentity,
-                          revision: session.waveformRevision, viewport: WaveformViewportSnapshot(session), lastPoint: point)
+                          revision: session.waveformRevision, viewport: WaveformViewportSnapshot(session), lastPoint: point, adjustment: adjustment)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -288,12 +333,17 @@ final class SpectrogramInput: NSView, EditorKeyTarget {
         // selection. This prevents committing coordinates from superseded audio.
         guard let press, let session, session.canPerform(.setSelection), press.revision == session.waveformRevision else { return }
         let point = convert(event.locationInWindow, from: nil)
-        // | abs(point.x - press.point.x) >= 3|Begin selection only after the pointer passes
-        // the drag threshold. A simple click can still probe the audio.
-        guard dragging || abs(point.x - press.point.x) >= 3 else { return }
+        // A frequency edge needs vertical travel only. Keep a simple
+        // click available to inspect the same point.
+        let policy = PointerPolicy(defaults: session.defaults)
+        let threshold = policy.dragThreshold
+        let vertical = press.adjustment?.0 == .low || press.adjustment?.0 == .high
+        let distance = vertical ? abs(point.y - press.point.y) : abs(point.x - press.point.x)
+        guard dragging || distance >= threshold else { return }
         dragging = true
         self.press?.lastPoint = point
         onDrag?(drag(from: press, to: point, session: session))
+        guard !vertical else { return }
         edgeScroll.update(at: point.x, width: bounds.width) { [weak self] distance in
             self?.scrollRangeDrag(by: distance) == true
         }
@@ -318,7 +368,7 @@ final class SpectrogramInput: NSView, EditorKeyTarget {
                 session.select(draft.frames)
             }
         } else {
-            let axis = SpectrogramFrequencyAxis(rate: session.clip.sampleRate)
+            let axis = SpectrogramFrequencyAxis(rate: session.clip.sampleRate, options: options)
             let frequency = axis.frequency(at: point.y / max(1, bounds.height))
             session.setSpectrogramProbe(SpectrogramProbe(frame: min(frame, session.visibleRange.upperBound - 1), frequency: frequency))
             if event.clickCount == 2 { session.perform(.inspectSpectrogram) }
@@ -355,7 +405,11 @@ final class SpectrogramInput: NSView, EditorKeyTarget {
         let scale = WaveformTimeScale(range: session.visibleRange, width: bounds.width)
         let frame = scale.frame(at: point.x)
         let frames = min(press.frame, frame)..<max(press.frame, frame)
-        let axis = SpectrogramFrequencyAxis(rate: session.clip.sampleRate)
+        let axis = SpectrogramFrequencyAxis(rate: session.clip.sampleRate, options: options)
+        if let (edge, value) = press.adjustment {
+            let frequency = axis.frequency(at: point.y / max(1, bounds.height))
+            return edge.moving(value, frame: frame, frequency: frequency)
+        }
         let first = axis.frequency(at: press.point.y / max(1, bounds.height))
         let last = axis.frequency(at: point.y / max(1, bounds.height))
         let band = abs(point.y - press.point.y) >= 3 && first != last ? min(first, last)...max(first, last) : nil

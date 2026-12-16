@@ -66,7 +66,8 @@ import AppKit
         case .stop: return "Start playback or an audition first."
         case .stopAndReturn: return "Start playback from the position you want to return to."
         case .pause: return "Start or resume playback first."
-        case .previousZoom: return "Change the visible time range first."
+        case .cycleWaveformMark: return "Stop playback in a waveform editor with audio first."
+        case .previousZoom: return "Change the visible time range or amplitude scale first."
         case .browseNamedRanges: return "Mark a passage and save it as a named range."
         case .readLevels, .albumAssembly: return audio
         default: break

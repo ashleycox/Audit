@@ -12,6 +12,7 @@ import Foundation
     func resizeNamedRange(_ range: TimelineNamedRange, to frames: Range<Int>)
     func deleteNamedRange(_ range: TimelineNamedRange)
     func auditionNamedRange(_ range: TimelineNamedRange, looping: Bool)
+    func revealNamedRange(_ range: TimelineNamedRange)
     func stopNamedRangeAudition()
     func exportNamedRange(_ range: TimelineNamedRange) -> MultipleExportOptions?
     func exportNamedRanges() -> MultipleExportOptions?
@@ -55,6 +56,11 @@ extension EditorSession: NamedRangeEditing {
     func deleteNamedRange(_ range: TimelineNamedRange) {
         guard canUseNamedRange(range) else { return }
         installNamedRanges(namedRanges.filter { $0.id != range.id }, action: "Delete Named Range")
+    }
+
+    func revealNamedRange(_ range: TimelineNamedRange) {
+        guard canUseNamedRange(range) else { return }
+        setViewportByUser(range.frames)
     }
 
     func auditionNamedRange(_ range: TimelineNamedRange, looping: Bool) {

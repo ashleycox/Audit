@@ -28,7 +28,7 @@ struct SpectrogramInspector: View {
         self.session = session
         clip = session.clip
         channel = session.spectrogramChannel
-        let axis = SpectrogramFrequencyAxis(rate: clip.sampleRate)
+        let axis = SpectrogramFrequencyAxis(rate: clip.sampleRate, options: SpectrogramOptions(session.defaults))
         let initial = session.spectrogramProbe
         _frame = State(initialValue: String(initial?.frame ?? max(0, min(session.position, clip.frameCount - 1))))
         _frequency = State(initialValue: (initial?.frequency ?? min(axis.maximum, 1000)).formatted(
@@ -70,6 +70,13 @@ struct SpectrogramInspector: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            let options = SpectrogramOptions(session.defaults)
+            let axis = SpectrogramFrequencyAxis(rate: clip.sampleRate, options: options)
+            Text(options.resolution(rate: clip.sampleRate)).font(.callout).foregroundStyle(.secondary)
+            if axis.adjusted {
+                Text("Frequency limits adjusted to \(axis.minimum.formatted())–\(axis.maximum.formatted()) Hz.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
                 Button("Close") { dismiss() }
@@ -92,7 +99,7 @@ struct SpectrogramInspector: View {
         .task(id: probe) {
             guard let probe else { return }
             do {
-                let result = try await SpectrogramMeasurement.measure(probe, in: clip, channel: channel)
+                let result = try await SpectrogramMeasurement.measure(probe, in: clip, channel: channel, options: SpectrogramOptions(session.defaults))
                 try Task.checkCancellation()
                 measured = (probe, result)
                 failed = nil

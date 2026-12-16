@@ -414,7 +414,7 @@ extension AnalysisBrowserInterfaceTests {
         let browser = try Browser()
         defer { browser.close() }
         let defaults = browser.defaults
-        let view = EditMacroView(library: [], save: { entries in
+        let view = EditMacroView(library: [], workspace: browser.model, save: { entries in
             defaults.set(try JSONEncoder().encode(entries), forKey: EditMacro.storage)
         }, close: {}).background(Color(nsColor: .windowBackgroundColor))
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
@@ -478,5 +478,34 @@ extension AnalysisBrowserInterfaceTests {
         try captureQualityWindow(panel, name: "timecode", appearance: .aqua)
         panel.setContentSize(.init(width: 810, height: 340))
         try captureQualityWindow(panel, name: "timecode-dark", appearance: .darkAqua)
+    }
+}
+
+extension AnalysisBrowserInterfaceTests {
+    @Test func macroRehearsalRunsTheActualCommandsWithoutPublishingAudioOrMarks() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let editor = browser.editor
+        let source = editor.clip.sampleIdentity
+        let selection = editor.selection
+        let macro = EditMacro(name: "Review speech", script: "Range 100 200\nGain -5\nInvert")
+        let scope = try #require(macro.snapshot(in: browser.model))
+        let run = MacroRehearsal(macro: macro, snapshot: scope)
+        run.start()
+        await run.task?.value
+        #expect(run.log.contains("Selection · 100–200"))
+        #expect(editor.clip.sampleIdentity == source && editor.selection == selection)
+        try inspectEditSheet(MacroReviewView(preview: run), "macro-rehearsal", 510, 465)
+        let failed = MacroRehearsal(macro: EditMacro(name: "Test", script: "All\nInvert\nChain Absent"), snapshot: scope)
+        failed.start()
+        await failed.task?.value
+        #expect(failed.log.last?.contains("Absent") == true)
+        #expect(editor.clip.sampleIdentity == source && editor.selection == selection)
+        let cancelled = MacroRehearsal(macro: macro, snapshot: scope)
+        cancelled.start()
+        cancelled.stop()
+        await cancelled.task?.value
+        #expect(cancelled.log.last?.contains("Stopped") == true)
+        #expect(editor.clip.sampleIdentity == source && browser.model.stagedEdits.entries.isEmpty)
     }
 }

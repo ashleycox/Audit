@@ -18,7 +18,9 @@ struct EditorView: View {
             let side = showEditorTransport && transport == "side" && geometry.size.width >= (display.showLabels ? 780 : 680)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Label("Waveform", systemImage: "waveform").font(display.enlarged ? display.font.weight(.semibold) : .headline)
+                    if geometry.size.width >= (display.enlarged ? 640 : 470) {
+                        Label("Waveform", systemImage: "waveform").font(display.enlarged ? display.font.weight(.semibold) : .headline)
+                    }
                     if session.canPerform(.cancelProcessing) {
                         ProgressView().controlSize(.small).accessibilityLabel("Processing audio")
                         Button("Cancel processing", systemImage: "xmark.circle") { session.perform(.cancelProcessing) }
@@ -42,10 +44,11 @@ struct EditorView: View {
                             Label(session.channelSummary, systemImage: "slider.horizontal.3")
                         }.disabled(!session.canPerform(.selectChannels)).controlSize(display.controlSize)
                     }
-                    if geometry.size.width >= (display.enlarged ? 640 : 520) {
+                    if geometry.size.width >= (display.enlarged ? 950 : 780) {
                         Text("\((session.clip.sampleRate / 1000).formatted()) kHz")
                             .font(display.timeFont).foregroundStyle(.secondary)
                     }
+                    WaveformZoomReading(session: session, expanded: geometry.size.width >= (display.enlarged ? 740 : 565))
                     ControlGroup {
                         icon(.zoomOut, "minus.magnifyingglass")
                         icon(.zoomIn, "plus.magnifyingglass")
@@ -53,6 +56,10 @@ struct EditorView: View {
                     }.controlSize(display.controlSize)
                 }.padding(.horizontal, 12).padding(.vertical, 8)
                 Divider()
+                if let group = session.navigation.markGroup, group.revision == session.waveformRevision {
+                    WaveformMarkControls(session: session, group: group)
+                    Divider()
+                }
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         waveformContent
@@ -136,8 +143,10 @@ struct EditorView: View {
                         .onDisappear { session.navigation.cutMeasurement = nil }
                 }
             case .zoom:
-                fields(.zoom(Double(session.visibleRange.count) / session.clip.sampleRate) { seconds in
-                    UserDefaults.standard.set(seconds, forKey: "customZoomSeconds")
+                fields(.zoom(Double(session.visibleRange.count) / session.clip.sampleRate,
+                             pixels: session.navigation.waveformPixels, anchor: session.zoomCentre,
+                             amplitude: session.navigation.amplitudeScale) { seconds in
+                    session.defaults.set(seconds, forKey: "customZoomSeconds")
                     session.zoom(seconds: seconds)
                 })
             case .cue(let origin), .renameLastMarker(let origin):

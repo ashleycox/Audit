@@ -6,7 +6,9 @@ struct WaveformPlot: View {
     @AppStorage("waveformColour") private var waveformColour = WaveColour.jade
     @AppStorage("selectionColour") private var selectionColour = WaveColour.blue
     @AppStorage("channelArrangement") private var arrangement = "stacked"
-    @AppStorage("rulerUnits") private var rulerUnits = "time"
+    private var rulers = RulerDisplay()
+    @AppStorage("guide.preview") private var previewPattern = GuidePattern.dashes
+    private var rulerHeight: CGFloat { rulers.rows * display.textSize.rulerHeight }
     @AppStorage("amplitudeRuler") private var amplitudeRuler = "hidden"
     @AppStorage("markerColour") private var markerColour = WaveColour.blue
     @AppStorage("finishMarkerColour") private var finishColour = "same"
@@ -16,6 +18,7 @@ struct WaveformPlot: View {
     @AppStorage("waveActivityDB") private var activityDB = -60
     @State private var peaks = WaveformPeaks.empty
     @State private var finished: Request?
+    @Environment(\.displayScale) private var displayScale
     private var display = EditorDisplay()
     private var overlay: Bool {
         !overview && arrangement == "overlay" && !(display.patterned && session.clip.channelCount > 4)
@@ -35,7 +38,7 @@ struct WaveformPlot: View {
             // source. Discard the association when the audio identity changes.
             let peakRange = finished.flatMap { $0.clip == request.clip ? $0.range : nil }
             let markerLaneHeight = overview || session.cues.isEmpty ? 0 : WaveformMarkerLane.height(
-                plotHeight: proxy.size.height, ruler: display.textSize.rulerHeight, enlarged: display.enlarged
+                plotHeight: proxy.size.height, ruler: rulerHeight, enlarged: display.enlarged
             )
             let scale = WaveformTimeScale(range: range, width: proxy.size.width)
             let lane = WaveformMarkerLane(markers: session.markers(visibleIn: range), scale: scale, display: display)
@@ -45,13 +48,13 @@ struct WaveformPlot: View {
                     draw(in: &context, size: size, range: range, peaks: peakRange == nil ? .empty : peaks, peakRange: peakRange ?? range,
                          markerLane: lane, markerLaneHeight: markerLaneHeight, markerLabels: markerLabels)
                 }.accessibilityHidden(true)
-                if highlightFinding, let highlight = AnalysisHighlight(model: AnalysisWindows.highlightModel(session.analysisDocument)) {
+                if highlightFinding, let highlight = session.waveformHighlight {
                     AnalysisRangeMarker(highlight: highlight, visible: range,
                                         channelRows: overview || overlay ? 1 : session.clip.channelCount,
-                                        topInset: overview ? 0 : display.textSize.rulerHeight + markerLaneHeight, darkBackground: true)
+                                        topInset: overview ? 0 : rulerHeight + markerLaneHeight, darkBackground: true)
                 }
                 WaveformPlayhead(session: session, range: range, overview: overview,
-                                 rulerHeight: display.textSize.rulerHeight, width: display.guideWidth)
+                                 rulerHeight: rulerHeight, width: display.guideWidth)
                 if !overview, session.navigation.isDraggingSelection || session.navigation.previewDragRange != nil {
                     dragReadout
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -60,6 +63,9 @@ struct WaveformPlot: View {
                 }
                 WaveformPointer(session: session, overview: overview, signals: finished == request ? peaks.signals : nil,
                                 markerLaneHeight: markerLaneHeight, markerLabels: markerLabels)
+            }
+            .onChange(of: Int((proxy.size.width * displayScale).rounded()), initial: true) { _, pixels in
+                if !overview { session.navigation.waveformPixels = max(1, pixels) }
             }
             .onChange(of: request.width, initial: true) { _, width in
                 if !overview { session.navigation.waveformWidth = width }
@@ -106,7 +112,7 @@ struct WaveformPlot: View {
         let area = CGRect(origin: .zero, size: size)
         context.fill(Path(area), with: .color(Color(red: 0.065, green: 0.085, blue: 0.11)))
         guard size.width > 0, size.height > 0 else { return }
-        let ruler: CGFloat = overview ? 0 : min(display.textSize.rulerHeight, size.height)
+        let ruler: CGFloat = overview ? 0 : min(rulerHeight, size.height)
         let waveformTop = ruler + markerLaneHeight
         let scale = WaveformTimeScale(range: range, width: size.width)
         let xScale = scale.width / CGFloat(max(1, range.count))
@@ -121,7 +127,8 @@ struct WaveformPlot: View {
 
         if !overview {
             EditorTimeRuler.draw(context, width: size.width, rulerHeight: ruler, guideHeight: size.height,
-                                 range: range, rate: session.clip.sampleRate, units: rulerUnits, display: display, ink: .white)
+                                 range: range, rate: session.clip.sampleRate, rulers: rulers, reference: .init(clock: session.programmeClock),
+                                 display: display, ink: .white)
         }
 
         let rows = max(1, overview ? 1 : session.clip.channelCount)
@@ -235,6 +242,13 @@ struct WaveformPlot: View {
             markerLane.drawOverviewTicks(in: context, height: size.height)
         } else {
             markerLane.draw(in: context, top: ruler, height: markerLaneHeight, labels: markerLabels)
+            if let anchor = session.navigation.zoomAnchor, (range.lowerBound...range.upperBound).contains(anchor) {
+                // A ring at the very top of the ruler stays separate from
+                // the transport triangle and the square and diamond grips.
+                let ring = Path(ellipseIn: CGRect(x: min(size.width - 9, max(1, x(anchor) - 4)), y: 1, width: 8, height: 8))
+                context.stroke(ring, with: .color(.black), lineWidth: 4)
+                context.stroke(ring, with: .color(display.highContrast ? .white : .yellow), lineWidth: 2)
+            }
             let previewDrag = session.navigation.previewDragRange
             if let preview = (previewDrag ?? (showPreviewRange ? session.previewRange : nil))?.clamped(to: range), !preview.isEmpty {
                 drawPreview(in: context, start: x(preview.lowerBound), end: x(preview.upperBound), ruler: waveformTop, size: size,
@@ -246,7 +260,7 @@ struct WaveformPlot: View {
                 let width = max(display.highContrast ? 3 : 1, CGFloat(min(4, max(1, markerWidth))))
                 let column = min(size.width - width / 2, max(width / 2, x(boundary)))
                 EditorGuide.bracket(in: context, x: column, top: waveformTop + 2, bottom: size.height - 1,
-                                    startsSelection: isStart, width: width,
+                                    startsSelection: isStart, width: isStart ? width : width + 0.5,
                                     ink: display.highContrast ? .white : marker.color, backing: .black.opacity(0.8))
                 if size.height - waveformTop >= 105, !session.selection.isEmpty {
                     let interior = isStart ? min(size.width, x(session.selection.upperBound)) - column
@@ -337,7 +351,7 @@ struct WaveformPlot: View {
         } else {
             outline.addRect(CGRect(x: left, y: ruler + 3, width: right - left, height: size.height - ruler - 5))
         }
-        EditorGuide.previewOutline(in: context, path: outline, width: display.guideWidth, ink: .white, backing: .black)
+        EditorGuide.previewOutline(in: context, path: outline, width: display.guideWidth, ink: .white, backing: .black, pattern: previewPattern)
         if showsLabel, right - left > 110 {
             let y = size.height - 12
             context.fill(Path(roundedRect: CGRect(x: left + 4, y: y - 10, width: 98, height: 20), cornerRadius: 3), with: .color(.black.opacity(0.86)))
@@ -360,6 +374,7 @@ struct WaveformPlayhead: View {
     let overview: Bool
     let rulerHeight: CGFloat
     let width: CGFloat
+    @AppStorage("guide.playhead") private var pattern = GuidePattern.solid
 
     var body: some View {
         let position = session.position
@@ -367,7 +382,7 @@ struct WaveformPlayhead: View {
             guard position >= range.lowerBound, position <= range.upperBound else { return }
             let column = WaveformTimeScale(range: range, width: size.width).x(at: position)
             EditorGuide.playhead(in: context, size: size, column: column, top: overview ? 0 : rulerHeight - width - 3,
-                                 width: width, ink: .white, backing: .black, showsHandle: !overview)
+                                 width: width, ink: .white, backing: .black, showsHandle: !overview, pattern: pattern)
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)

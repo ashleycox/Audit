@@ -54,6 +54,7 @@ extension EditorSession {
         case .setSpectralSelection: return hasAudio && navigation.showSpectrogram
         case .clearSpectralSelection: return navigation.showSpectrogram && spectralSelection != nil
         case .attenuateSpectralSelection: return navigation.showSpectrogram && projectTarget == nil && (spectralSelection?.frames.count ?? 0) > 2
+        case .cycleWaveformMark: return hasAudio && !moving
         case .browseWaveformMarkers: return hasAudio && !cues.isEmpty
         case .selectBetweenMarkers: return hasAudio && cues.count >= 2
         case .renameLastMarker: return navigation.lastAddedMarker.map(canUseMarker) == true

@@ -56,6 +56,9 @@ struct SpectrogramChannelSheet: View {
 struct SpectralSelectionSheet: View {
     static let title = "Set Spectral Selection"
     static let shortcutTargets: Set<ShortcutTarget> = Set([
+        ("spectralSelection.band", "Solo Selected", "Activate"),
+        ("spectralSelection.remainder", "Remainder", "Activate"),
+        ("spectralSelection.stop", "Stop", "Activate"),
         ("spectralSelection.peak", "Find Tone at Playhead", "Activate"),
         ("spectralSelection.start", "Start frame", "Focus"),
         ("spectralSelection.finish", "Finish frame", "Focus"),
@@ -75,6 +78,7 @@ struct SpectralSelectionSheet: View {
     @State private var high: String
     @State private var analysis: Task<Void, Never>?
     @State private var reading = ""
+    @State private var player = SpectralAuditionPlayer()
 
     private func findPeak() {
         let frame = session.position
@@ -146,7 +150,17 @@ struct SpectralSelectionSheet: View {
             if !reading.isEmpty {
                 Text(reading).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            if selection == nil {
+            HStack {
+                bandButton(.solo, id: "spectralSelection.band")
+                bandButton(.remainder, id: "spectralSelection.remainder")
+                Button("Stop") { player.stop() }
+                    .accessibilityIdentifier("spectralSelection.stop").disabled(player.mode == nil)
+            }
+            if let error = player.error { Text(error).foregroundStyle(.red) }
+            if let selection {
+                SpectralLimitsView(limits: SpectralLimits(selection: selection, rate: source.sampleRate,
+                    channel: session.spectrogramChannel, options: SpectrogramOptions(session.defaults)))
+            } else {
                 Text("Enter increasing frame and frequency bounds within the sound. The highest frequency is \((source.sampleRate / 2).formatted()) Hz.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -172,7 +186,26 @@ struct SpectralSelectionSheet: View {
         .frame(width: 390)
         .shortcutScope(Self.title)
         .onAppear { focusStart = true }
-        .onDisappear { analysis?.cancel() }
+        .onChange(of: selection) { player.stop() }
+        .onChange(of: session.spectrogramChannel) { player.stop() }
+        .onDisappear { analysis?.cancel(); player.stop() }
+    }
+
+    private func bandButton(_ mode: SpectralAttenuation.Audition, id: String) -> some View {
+        Button(mode.rawValue) {
+            guard let selection, source.sampleIdentity == session.clip.sampleIdentity, !session.isBusy else { return }
+            let options = EffectPreviewOptions(defaults: session.defaults)
+            let preview = options.range(count: selection.frames.count, rate: source.sampleRate,
+                                        playhead: session.position - selection.frames.lowerBound,
+                                        maximumSeconds: SpectralAttenuation.maximumPreviewSeconds)
+            let start = selection.frames.lowerBound
+            let request = SpectralAttenuation(selection: selection, channel: session.spectrogramChannel,
+                                               decibels: SpectralAttenuation.defaultDecibels)
+            session.halt()
+            player.play(mode, request: request, clip: source, frames: (start + preview.lowerBound)..<(start + preview.upperBound), loop: options.loop)
+        }
+        .accessibilityIdentifier(id)
+        .disabled(selection == nil || source.sampleIdentity != session.clip.sampleIdentity || session.isBusy)
     }
 
     static func frequencyText(_ value: Double) -> String {

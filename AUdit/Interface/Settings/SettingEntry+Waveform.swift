@@ -6,6 +6,22 @@ import Foundation
         func add(_ pane: SettingsPane, _ key: String, _ title: String, _ factory: Any, _ aliases: String = "") {
             entries.append(Self(pane: pane, key: key, label: title, factory: factory, keywords: aliases))
         }
+        add(.display, "spectrum.fft", "FFT size", 0, "spectrogram automatic")
+        add(.display, "spectrum.window", "Window", "Hann", "spectrogram")
+        add(.display, "spectrum.overlap", "Overlap", -1.0, "spectrogram")
+        add(.display, "spectrum.logarithmic", "Frequency scale", true, "spectrogram linear logarithmic")
+        add(.display, "spectrum.low", "Low frequency (Hz)", 20.0, "spectrogram")
+        add(.display, "spectrum.high", "High frequency (Hz)", 0.0, "spectrogram Nyquist")
+        add(.display, "spectrum.floor", "Level floor (dBFS)", -90.0, "spectrogram")
+        add(.display, "spectrum.range", "Dynamic range (dB)", 90.0, "spectrogram")
+        add(.display, "spectrum.palette", "Palette", "Jade", "spectrogram colour high contrast")
+        add(.display, "ruler.secondary", "Second ruler", "off", "timecode sample frames")
+        add(.display, "ruler.origin", "Time ruler origin", RulerOrigin.document.rawValue, "source")
+        add(.display, "ruler.secondOrigin", "Second ruler origin", RulerOrigin.document.rawValue, "source")
+        add(.display, "ruler.rate", "Timecode display rate", "Document", "DF drop frame fps")
+        add(.display, "guide.playhead", "Playhead line", GuidePattern.solid.rawValue, "pattern")
+        add(.display, "guide.preview", "Preview line", GuidePattern.dashes.rawValue, "pattern")
+        add(.display, "guide.grid", "Grid lines", GuidePattern.solid.rawValue, "pattern")
         for target in SnapControl.allCases {
             if target != .waveform {
                 add(.editing, target.key, target.title, target.enabled, "snap pointer drag")

@@ -17,15 +17,21 @@ enum BatchEdit: String, CaseIterable, Sendable {
         return self == .prepend || self == .append ? [duration] : [.init("start", "Start (seconds)", 0...604_800, 0), duration]
     }
     func render(_ clip: AudioClip, values: [String: Double]) throws -> AudioClip {
-        let count = Int(((values["seconds"] ?? 1) * clip.sampleRate).rounded())
-        // | self == .append {|Insertion commands use a zero-width interval so clip metadata can
+        // Recipe values can also arrive from the CLI. Guard the frame
+        // conversion before constructing a range or allocating silence.
+        guard let count = Int(exactly: ((values["seconds"] ?? 1) * clip.sampleRate).rounded()), count >= 0,
+              count <= Int.max - clip.frameCount else { throw AudioEditError.invalidRange }
+        // Insertion commands use a zero-width interval so clip metadata can
         // follow the normal insert mapping.
         if self == .prepend || self == .append {
             let position = self == .prepend ? 0 : clip.frameCount
             let insert = try AudioClip.silence(frames: count, sampleRate: clip.sampleRate, channels: clip.channelCount)
             return try clip.replacing(position..<position, with: insert)
         }
-        let first = min(clip.frameCount, Int(((values["start"] ?? 0) * clip.sampleRate).rounded()))
+        guard let frame = Int(exactly: ((values["start"] ?? 0) * clip.sampleRate).rounded()), frame >= 0 else {
+            throw AudioEditError.invalidRange
+        }
+        let first = min(clip.frameCount, frame)
         let range = first..<(first + min(count, clip.frameCount - first))
         switch self {
         case .trim: return clip.sliced(range)

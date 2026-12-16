@@ -6,9 +6,9 @@ struct AnalysisHighlight {
     let channel: Int?
     let tracks: Set<UUID>
 
-    @MainActor init?(model: AnalysisWorkspace?) {
+    @MainActor init?(model: AnalysisWorkspace?, displayRange: Range<Int>? = nil) {
         guard let model, model.current, let finding = model.selected else { return nil }
-        range = finding.range
+        range = displayRange ?? finding.range
         channel = finding.channel ?? model.channel
         if let id = finding.trackID ?? model.track { tracks = [id] }
         else { tracks = Set(model.source.timeline?.project.audibleTracks.map(\.id) ?? []) }

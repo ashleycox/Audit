@@ -19,7 +19,12 @@ final class EditorSession {
         didSet { if oldValue != selection { navigation.previousSelection = oldValue } }
     }
     private(set) var visibleRange: Range<Int> {
-        didSet { if oldValue != visibleRange { navigation.previousZoom = oldValue } }
+        didSet {
+            guard oldValue != visibleRange else { return }
+            navigation.recordView(WaveformZoom(self, range: oldValue))
+            navigation.zoomAnchor = nil
+            navigation.fitView = nil
+        }
     }
     private(set) var cues: [Int] = []
     private(set) var transportLabel = "Stopped" {
@@ -116,7 +121,7 @@ final class EditorSession {
         if visibleRange != previous { navigation.isHoldingViewport = true }
     }
 
-    private var moving: Bool { ticker != nil }
+    var moving: Bool { ticker != nil }
     private var keepsPlayhead: Bool { playbackMotion.keepsPlayhead }
     var auditionsSelectionNudges: Bool { transportLabel == "Paused" || playbackMotion == .selectionNudge }
     var auditioningNamedRange: Bool { transportLabel == "Auditioning named range" || transportLabel == "Looping named range" }
@@ -476,7 +481,7 @@ final class EditorSession {
         case .zoomIn: zoom(length: max(1, visibleRange.count / 2))
         case .zoomOut: zoom(length: min(clip.frameCount, visibleRange.count * 2))
         case .zoomAll: visibleRange = 0..<clip.frameCount
-        case .zoomSelection: if !selection.isEmpty { visibleRange = selection }
+        case .zoomSelection: fitSelection()
         case .changeVolume, .normalize, .noiseReduction: EffectWindows.show(command, for: self)
         case .addCue: addMarker(at: position)
         case .recordDictation: dictation.start(in: self, at: position)
@@ -610,9 +615,10 @@ final class EditorSession {
 
     func zoom(length: Int) {
         let count = min(clip.frameCount, max(1, length))
-        let center = navigation.isHoldingViewport ? visibleRange.lowerBound + visibleRange.count / 2 : position
+        let center = zoomCentre
         let lower = min(clip.frameCount - count, max(0, center - count / 2))
         visibleRange = lower..<(lower + count)
+        navigation.zoomAnchor = center
     }
 
     private func follow() {

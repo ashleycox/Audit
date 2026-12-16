@@ -132,3 +132,45 @@ extension EffectsRackTests {
         #expect(model.selected == original[2].id)
     }
 }
+
+extension EffectsRackTests {
+    @MainActor @Test func localRackBadgeCopyAndMissingSourceRecovery() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let audio = try await rendered(), file = folder.appending(path: "audit-demo.caf")
+        let rack = try #require(audio.rack)
+        try LocalAudioPackage.write(audio, to: file)
+        try await WaveformSession.saveRack(rack, for: file, folder: folder)
+        let copy = WaveformRackInformation.rendered(audio)
+        #expect(copy.rack == nil && copy.interleaved(0..<4) == audio.interleaved(0..<4))
+        let document = SoundDocument(sessionLocation: { nil })
+        document.displayName = "audit-demo.wav"
+        document.makeWaveformEditor = { _, name in
+            EditorSession(clip: audio, displayName: name, speech: EditorSpeech(post: { _, _ in }), audio: SilentPlayback())
+        }
+        document.makeWindowControllers()
+        defer { document.close() }
+        let editor = try #require(document.session)
+        let window = try #require(document.windowControllers.first?.window)
+        #expect(window.subtitle == "Local rack")
+        try inspectEditSheet(DocumentInformationView(document: document, job: ToolWork()), "rack-file-information", 570, 530)
+        let package = try #require(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.count == 64 })
+        let original = folder.appending(path: "original.caf")
+        try FileManager.default.moveItem(at: package.appending(path: "Original.caf"), to: original)
+        let result = WaveformSession.openRack(for: file, audio: copy, folder: folder)
+        #expect(result.snapshot == nil)
+        let missing = try #require(result.missing)
+        document.unavailableRack.withLock { $0 = missing }
+        editor.change(to: copy, playhead: 0, selected: 0..<4, name: "Use rendered copy")
+        #expect(window.subtitle.contains("unavailable"))
+        try inspectEditSheet(DocumentInformationView(document: document, job: ToolWork()), "rack-recovery", 560, 480)
+        let recovered = try await missing.recovering(from: original)
+        #expect(recovered.rack?.plan == rack.plan)
+        #expect(recovered.interleaved(0..<4) == copy.interleaved(0..<4))
+        let other = folder.appending(path: "other.caf")
+        try LocalAudioPackage.write(try .silence(frames: 5, sampleRate: 48000, channels: 2), to: other)
+        await #expect(throws: ToolFailure.self) { try await missing.recovering(from: other) }
+    }
+}

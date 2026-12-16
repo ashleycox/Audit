@@ -1,14 +1,39 @@
 import Foundation
 
-/// Register named controls before opening the sheet. Variable rows and
-/// native picker choices also use the app's live accessibility discovery.
+/// Register controls before opening their sheet. Row contents and
+/// native picker choices are also available from live discovery.
 @MainActor enum WaveformShortcutCatalogue {
     static var targets: Set<ShortcutTarget> {
         var controls = Set<ShortcutTarget>()
-        for (id, title, verb) in [
-            ("crossfade.curve", "Curve", "Activate")
-        ] {
-            controls.insert(.init(kind: "control", context: TimelineCrossfadeSheet.scope, name: id, action: verb, label: title))
+        func add(_ scope: String, _ id: String, _ title: String, _ verb: String = "Activate") {
+            controls.insert(.init(kind: "control", context: scope, name: id, action: verb, label: title))
+        }
+        add(EditingSheetShortcuts.clipboards, "clipboards.search", "Search Clipboards", "Focus")
+        add(EditingSheetShortcuts.clipboards, "clipboards.sort", "Sort by")
+        add(EditingSheetShortcuts.clipboards, "clipboards.reveal", "Reveal")
+        add("Specify Zoom", "waveform.zoom.density", "Frames per pixel", "Focus")
+        add(TimelineCrossfadeSheet.scope, "crossfade.curve", "Curve")
+        for (key, label) in [("target", "Mark"), ("earlier", "Earlier"), ("later", "Later"),
+                             ("move", "Move"), ("restore", "Restore frame"), ("close", "Close")] {
+            add("Waveform Marks", "waveform.marks." + key, label)
+        }
+        add("Waveform Marks", "waveform.marks.frame", "Frame", "Focus")
+        for tool in [DetectionTool.find, .markers] {
+            let scope = tool == .find ? "Find Audio from Playhead" : "Add Cues at Audio Onsets in Selection"
+            for (key, label) in [("channels", "Channel rule"), ("channel", "Channel number"), ("listen", "Listen")] {
+                add(scope, "waveform.find." + key, label)
+            }
+            for field in DetectionOptions.numbers where field.name != "threshold" && !(field.name == "gap" && tool == .markers) {
+                add(scope, "waveform.find." + field.name, tool.label(field), "Focus")
+            }
+            for label in ["Previous", "Next"] { add(scope, label, label) }
+            if tool == .find {
+                add(scope, "waveform.find.condition", "Find")
+                add(scope, "Select Match", "Select Match")
+                add(scope, "waveform.find.go", "Go to Match")
+            } else {
+                add(scope, "waveform.find.count", "Count Markers")
+            }
         }
         return controls
     }

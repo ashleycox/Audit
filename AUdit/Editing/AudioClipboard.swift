@@ -9,6 +9,9 @@ final class AudioClipboard {
     @MainActor @Observable
     final class Reference {
         let timeline: TimelineClipboard?
+        /// Metadata belongs to this copy operation. A later ordinary copy
+        /// creates a new reference with no association to any saved slot.
+        var activeSlot: ClipboardLibrary.Item?
         private(set) var audio: AudioClip?
         @ObservationIgnored private(set) var preparation: Task<Void, Never>?
 

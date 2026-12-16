@@ -52,6 +52,7 @@ struct WaveformLayoutSettings: View {
             Text("Minutes and seconds").tag("time")
             Text("Seconds").tag("seconds")
             Text("Sample frames").tag("frames")
+            Text("Timecode").tag("timecode")
         }
         Picker("Amplitude ruler", selection: $amplitude) {
             Text("Hidden").tag("hidden")

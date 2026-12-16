@@ -25,6 +25,7 @@ final class SoundDocument: ConcurrentDocument {
     // that code never reaches into the editor session.
     private nonisolated let snapshot = Mutex<AudioClip>(DocumentDefaults.emptySound())
     private nonisolated let remembered = Mutex<WaveformSession?>(nil)
+    nonisolated let unavailableRack = Mutex<WaveformSession.MissingRack?>(nil)
     private var savingSession = false
     private nonisolated let recovery = WaveformRecovery()
     private nonisolated let needsNewerWaveformRecovery = Mutex(false)
@@ -58,6 +59,7 @@ final class SoundDocument: ConcurrentDocument {
             timelineSession?.analysisDocument = self
             timelineSession?.revisionDidChange = { [weak self] in self?.publishArrangementChanges() }
             publishArrangementChanges()
+            updateRackSubtitle()
         }
     }
     var originalTimelineRevision: UUID? { didSet { publishArrangementChanges() } }
@@ -123,6 +125,7 @@ final class SoundDocument: ConcurrentDocument {
 
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
         remembered.withLock { $0 = nil }
+        unavailableRack.withLock { $0 = nil }
         let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         if typeName == WaveformRecovery.type || (directory && FileManager.default.fileExists(atPath: url.appending(path: WaveformRecovery.manifestName).path)) {
             // Identify recovery packages before regular projects. Both are directories, but only
@@ -147,7 +150,9 @@ final class SoundDocument: ConcurrentDocument {
         var loaded = try AudioFiles.read(url)
         // A rack is optional local editing data. A stale or damaged cache
         // must never make the rendered sound unreadable.
-        loaded.rack = try? WaveformSession.readRack(for: url, audio: loaded)
+        let rack = WaveformSession.openRack(for: url, audio: loaded)
+        loaded.rack = rack.snapshot
+        unavailableRack.withLock { $0 = rack.missing }
         loaded.namedRanges = WaveformRangeMetadata.read(from: url, audio: loaded)
         let codec = try? AudioFiles.inferredEncoding(url, clip: loaded)
         let options = (try? EncoderSettings.source(at: url, clip: loaded)) ?? codec.map { EncoderSettings(encoding: $0) }
@@ -436,7 +441,11 @@ final class SoundDocument: ConcurrentDocument {
                 encodedSources.withLock { $0.saved = saved }
                 if let rack = audio.rack {
                     Task {
-                        do { try await WaveformSession.saveRack(rack, for: url); handler(nil) }
+                        do {
+                            try await WaveformSession.saveRack(rack, for: url)
+                            unavailableRack.withLock { $0 = nil }
+                            handler(nil)
+                        }
                         catch { handler(error) }
                     }
                     return
@@ -484,6 +493,7 @@ final class SoundDocument: ConcurrentDocument {
         editor.onChange = { [weak self, history = LayeredSound.WaveformHistory()] clip in
             guard let self else { return }
             snapshot.withLock { $0 = clip }
+            updateRackSubtitle()
             // AppKit can mark the document autosaved when an earlier snapshot
             // completes. Keep this later edit eligible for its own recovery write.
             if activeRecovery.withLock({ $0 != nil }) { needsNewerWaveformRecovery.withLock { $0 = true } }
@@ -517,6 +527,7 @@ final class SoundDocument: ConcurrentDocument {
         }) {
             local.install(in: self, editor: editor)
         }
+        updateRackSubtitle()
     }
 
     func chooseProjectDestination(skipMixWarning: Bool = false, completion: @escaping @MainActor (Error?) -> Void = SoundDocument.presentProjectSaveError) {

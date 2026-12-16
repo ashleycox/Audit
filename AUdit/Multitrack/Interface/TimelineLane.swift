@@ -371,6 +371,8 @@ struct TimelineLane: View {
 }
 
 private struct TimelinePlayhead: View {
+    @AppStorage("guide.preview") private var previewPattern = GuidePattern.dashes
+    @AppStorage("guide.playhead") private var playheadPattern = GuidePattern.solid
     let session: TimelineSession
     let visible: Range<Int>
     let width: CGFloat
@@ -387,12 +389,12 @@ private struct TimelinePlayhead: View {
                     path.addLine(to: CGPoint(x: x, y: size.height))
                 }
                 EditorGuide.previewOutline(in: context, path: line, width: width, ink: Color(nsColor: .systemTeal),
-                                           backing: Color(nsColor: .textBackgroundColor))
+                                           backing: Color(nsColor: .textBackgroundColor), pattern: previewPattern)
             }
             guard position >= visible.lowerBound, position <= visible.upperBound, size.width > width + 2 else { return }
             let column = scale.x(at: position)
             EditorGuide.playhead(in: context, size: size, column: column, top: 0, width: width,
-                                 ink: .primary, backing: Color(nsColor: .textBackgroundColor))
+                                 ink: .primary, backing: Color(nsColor: .textBackgroundColor), pattern: playheadPattern)
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)

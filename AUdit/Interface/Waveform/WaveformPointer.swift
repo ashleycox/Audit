@@ -27,6 +27,7 @@ struct WaveformPointer: NSViewRepresentable {
     @AppStorage("spokenTimeUnits") private var spokenTimeUnits = "seconds"
     @AppStorage(HelpTags.preference) private var helpTagsEnabled = true
     private var display = EditorDisplay()
+    private var rulers = RulerDisplay()
 
     func makeNSView(context: Context) -> WaveformInput {
         let view = WaveformInput(frame: .zero)
@@ -41,7 +42,7 @@ struct WaveformPointer: NSViewRepresentable {
         view.overview = overview
         view.focusInset = display.focusInset
         view.boundaryHitWidth = display.enlarged ? 9 : 5
-        view.rulerHeight = display.textSize.rulerHeight
+        view.rulerHeight = rulers.rows * display.textSize.rulerHeight
         view.markerLaneHeight = markerLaneHeight
         view.markerLabels = markerLabels
         if helpTagsEnabled {
@@ -204,7 +205,7 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
             [.playPause, .markStart, .markFinish, .playSelection, .previewCut, .measureCut, .compareEdit, .togglePreviewRangeTool,
                                          .markPreviewStart, .markPreviewFinish, .playPointerRange, .zoomPointerRange,
                                          .readPosition, .readLength, .readChannels, .addCue,
-                                         .browseWaveformMarkers, .selectBetweenMarkers, .previousMarker, .nextMarker,
+                                         .browseWaveformMarkers, .cycleWaveformMark, .selectBetweenMarkers, .previousMarker, .nextMarker,
                                          .renameLastMarker, .auditionAroundMarker] + EditorCommand.fineNudges + EditorCommand.snapBrackets
         guard let session else { return [] }
         return commands.filter(session.canPerform).map { command in
@@ -582,6 +583,21 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
             return menu
         }
         let menu = NSMenu(title: "Waveform Actions")
+        // Preserve the exact frame and identity of each nearby target until
+        // the menu closes. A moving transport cannot redirect this choice.
+        if let session, session.canPerform(.cycleWaveformMark) {
+            let nearby = session.marks(near: contextFrame)
+            if !nearby.isEmpty {
+                let marks = NSMenu(title: "Marks Here")
+                for mark in nearby {
+                    let item = marks.addItem(withTitle: mark.label, action: #selector(chooseMark(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = mark
+                }
+                menu.addItem(withTitle: marks.title, action: nil, keyEquivalent: "").submenu = marks
+                menu.addItem(.separator())
+            }
+        }
         let positions = [("Play from Here", #selector(playHere)), ("Set Start Here", #selector(startHere)), ("Set Finish Here", #selector(finishHere))]
         for (title, action) in positions { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
         let groups: [[EditorCommand]] = [[.cut, .copy, .paste, .deleteSelection],
@@ -609,6 +625,12 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         }
         if item.action == #selector(playHere) { return session.canPerform(.play) && contextFrame < session.clip.frameCount }
         return !session.isBusy && session.clip.frameCount > 0
+    }
+
+    @objc private func chooseMark(_ item: NSMenuItem) {
+        guard let session, let target = item.representedObject as? WaveformMark,
+              let index = session.marks(near: contextFrame).firstIndex(of: target) else { return }
+        session.chooseMark(near: contextFrame, index: index)
     }
 
     @objc private func runMenuCommand(_ item: NSMenuItem) {

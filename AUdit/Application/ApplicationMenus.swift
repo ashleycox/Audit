@@ -159,7 +159,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         viewSelection.addItem(.separator())
         add([.selectChannels, .allChannels, .editLeftChannel, .editRightChannel, .toggleLeft, .toggleRight], to: viewSelection)
         let cues = submenu("Markers", in: view, previousPath: ["View", "Cues"])
-        add([.browseWaveformMarkers, .addCue, .editCue, .renameLastMarker, .cueAtStart, .cueAtFinish, .autoCue], to: cues)
+        add([.browseWaveformMarkers, .cycleWaveformMark, .addCue, .editCue, .renameLastMarker, .cueAtStart, .cueAtFinish, .autoCue], to: cues)
         cues.addItem(.separator())
         add([.previousMarker, .nextMarker, .auditionAroundMarker], to: cues)
         cues.addItem(.separator())

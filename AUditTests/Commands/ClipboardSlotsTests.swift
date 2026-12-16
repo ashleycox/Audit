@@ -120,19 +120,31 @@ import Testing
         _ = try await bank.save(.init(audio: sound, timeline: nil), id: 2, name: "Room tone", replacing: nil)
         _ = try await bank.save(.init(audio: sound, timeline: nil), id: 5, name: "Closing theme", replacing: nil)
         await model.refresh()
+        #expect(AudioClipboard.shared.reference.activeSlot?.id == 1)
+        #expect(model.rows(matching: "theme", order: .name) == [5])
+        #expect(Array(model.rows(matching: "", order: .name).prefix(3)) == [5, 1, 2])
+        model.selected = 5
+        model.use(.reveal) { Issue.record("Revealing the waveform closed the browser.") }
+        await model.waitForOperation()
+        #expect(model.revealed?.frameCount == sound.frameCount)
+        #expect(AudioClipboard.shared.reference.activeSlot?.id == 1)
+        #expect(editor.selection == 200..<400 && editor.position == 0)
+        model.selected = 1
+        #expect(model.revealed == nil)
         let panel = NSWindow(contentViewController: ShortcutSurface.hosting(ClipboardSlotsView(model: model) {}
             .shortcutScope(EditingSheetShortcuts.clipboards)
             .background(Color(nsColor: .windowBackgroundColor))))
         panel.isReleasedWhenClosed = false
         defer { panel.close(); model.close() }
-        for (width, height, appearance) in [(640, 495, NSAppearance.Name.aqua), (760, 525, .darkAqua)] {
+        for (width, height, appearance) in [(640, 550, NSAppearance.Name.aqua), (760, 580, .darkAqua)] {
             panel.setContentSize(NSSize(width: width, height: height))
             panel.contentView?.layoutSubtreeIfNeeded()
             await Task.yield()
             try captureQualityWindow(panel, name: "clipboards-\(width)", appearance: appearance)
         }
         EditorSession.clipboard = sound
-        let catalogue = EditingSheetShortcuts.targets.filter { $0.applies(toScope: EditingSheetShortcuts.clipboards) }
+        #expect(AudioClipboard.shared.reference.activeSlot == nil)
+        let catalogue = EditingSheetShortcuts.targets.union(WaveformShortcutCatalogue.targets).filter { $0.applies(toScope: EditingSheetShortcuts.clipboards) }
         let discovered = Set(InterfaceShortcuts().controls(in: panel).map(\.target))
         #expect(catalogue.isSubset(of: discovered), "Missing \(catalogue.subtracting(discovered).map(\.title))")
         let keys = EditingSheetKeys(panel, defaults)

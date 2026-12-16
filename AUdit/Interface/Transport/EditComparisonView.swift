@@ -77,7 +77,9 @@ extension SelectionEndsTarget {
                   session.clip.cuePoints == original.cuePoints,
                   session.clip.namedRanges == original.namedRanges else { return false }
             let join = min(frame, output.frameCount)
-            session.change(to: output, playhead: join, selected: join..<join, name: action)
+            let retained = max(0, selection.count - (original.frameCount - output.frameCount))
+            session.change(to: output, playhead: join, selected: join..<join, name: action, family: .deletion,
+                           changedRange: join..<min(output.frameCount, join + retained))
             return true
         case (.project(let session), .project(let project), .project):
             guard session.commit(project, action: action) else { return false }

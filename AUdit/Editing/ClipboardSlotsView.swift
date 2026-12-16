@@ -4,6 +4,9 @@ struct ClipboardSlotsView: View {
     @State var model: ClipboardSlots
     let close: @MainActor () -> Void
     @FocusState private var listFocused: Bool
+    @AccessibilityFocusState private var focusedSlot: Int?
+    @State private var order = AudioListOrder.slot
+    @State private var query = ""
     @State private var confirmation: Change?
     private enum Change: String, Identifiable {
         case replace, clear
@@ -11,16 +14,29 @@ struct ClipboardSlotsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Audio Clipboards").font(.title2.bold())
+        let rows = model.rows(matching: query, order: order)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Audio Clipboards").font(.title2.bold())
+                Spacer()
+                if let slot = AudioClipboard.shared.reference.activeSlot {
+                    Text("Active " + slot.slotSummary).font(.callout).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            HStack {
+                TextField("Search Clipboards", text: $query).shortcutField("clipboards.search")
+                    .onSubmit { if !rows.isEmpty { listFocused = true; focusedSlot = model.selected } }
+                AudioListOrder.picker($order, choices: [.slot, .name, .duration, .reverse], identifier: "clipboards.sort")
+            }.disabled(model.working)
             HStack(alignment: .top, spacing: 18) {
-                List(ClipboardLibrary.slots, id: \.self, selection: $model.selected) { id in
+                List(rows, id: \.self, selection: $model.selected) { id in
                     slot(id)
                 }
                 .listStyle(.bordered)
+                .overlay { if rows.isEmpty { Text("No matching clipboards.").foregroundStyle(.secondary) } }
                 .accessibilityLabel("Saved clipboards")
                 .shortcutField("clipboards.slots")
-                .frame(minWidth: 260, idealWidth: 290, minHeight: 386)
+                .frame(minWidth: 260, idealWidth: 290, minHeight: 340)
                 .focused($listFocused)
                 .disabled(model.working)
                 VStack(alignment: .leading, spacing: 12) {
@@ -47,6 +63,14 @@ struct ClipboardSlotsView: View {
                         .accessibilityIdentifier("clipboards.play")
                         .disabled(!model.canUse(.play))
                         Toggle("Loop", isOn: $model.loop).accessibilityIdentifier("clipboards.loop").disabled(model.playing)
+                        Button(model.revealed == nil ? "Reveal" : "Hide") {
+                            if model.revealed == nil { model.use(.reveal, close: close) }
+                            else { model.revealed = nil }
+                        }.accessibilityIdentifier("clipboards.reveal").disabled(!model.canUse(.reveal))
+                    }
+                    if let audio = model.revealed {
+                        SelectionEndWaveform(source: .clip(audio, channels: Array(0..<audio.channelCount)), context: 0..<audio.frameCount,
+                                             selection: 0..<audio.frameCount, boundary: 0, start: true).frame(height: 86)
                     }
                     HStack {
                         use("Paste", .paste)
@@ -73,6 +97,13 @@ struct ClipboardSlotsView: View {
             if !model.loaded { await model.refresh() }
             listFocused = true
         }
+        .onChange(of: rows) { _, values in
+            if let selected = model.selected, values.contains(selected) { return }
+            model.selected = values.first
+        }
+        .onChange(of: focusedSlot) { _, value in
+            if let value, rows.contains(value) { model.selected = value }
+        }
         .onDisappear(perform: model.close)
         .alert(item: $confirmation) { action in
             let name = model.item?.name ?? "clipboard"
@@ -95,8 +126,7 @@ struct ClipboardSlotsView: View {
             if let item = model.items[number] {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
-                    let duration = EditorTime.string(frame: item.frames, rate: item.rate)
-                    Text(duration + " · " + item.channels.formatted() + " ch · " + item.rate.formatted() + " Hz")
+                    Text(item.formatSummary)
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 }
             } else if model.unreadable.contains(number) {
@@ -104,6 +134,7 @@ struct ClipboardSlotsView: View {
             } else {
                 Text("Empty").foregroundStyle(.secondary)
             }
-        }.frame(height: 34).accessibilityElement(children: .combine).tag(number)
+        }.frame(height: 34).accessibilityElement(children: .combine)
+            .accessibilityFocused($focusedSlot, equals: number).tag(number)
     }
 }

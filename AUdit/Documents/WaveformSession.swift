@@ -283,6 +283,41 @@ extension WaveformSession {
         }
     }
 
+    struct MissingRack: Sendable {
+        let name: String
+        let plan: RackPlan?
+        let frames: Int
+        let rate: Double
+        let channels: Int
+
+        /// Rebuild in a separate document. Even a shape-compatible file
+        /// could be the wrong take. Never overwrite the saved rendition.
+        @concurrent func recovering(from url: URL) async throws -> AudioClip {
+            guard let plan else { throw ToolFailure.problem("Restore the rack recipe from a backup first.") }
+            let dry = try AudioFiles.read(url)
+            guard dry.frameCount == frames, dry.sampleRate == rate, dry.channelCount == channels else {
+                throw ToolFailure.problem("Choose an original with \(frames.formatted()) frames, \(channels) channels and a sample rate of \(rate.formatted()) Hz.")
+            }
+            return try await plan.render(dry)
+        }
+    }
+
+    /// A replaced audio file has a new identity. Ignore an unrelated
+    /// recipe even if the path and frame count happen to match.
+    static func openRack(for file: URL, audio: AudioClip, folder: URL = rackFolder) -> (snapshot: RackSnapshot?, missing: MissingRack?) {
+        let path = package(file, in: folder)
+        guard FileManager.default.fileExists(atPath: path.path) else { return (nil, nil) }
+        func missing(_ plan: RackPlan?) -> MissingRack {
+            MissingRack(name: file.lastPathComponent, plan: plan, frames: audio.frameCount,
+                        rate: audio.sampleRate, channels: audio.channelCount)
+        }
+        guard let record = try? LocalAudioPackage.load(SavedRack.self, in: path) else { return (nil, missing(nil)) }
+        guard (try? Identity(file)) == record.identity else { return (nil, nil) }
+        guard (try? record.plan.validate(for: audio)) != nil else { return (nil, missing(nil)) }
+        do { return (try RackSnapshot.read(record.plan, from: path.appending(path: "Original.caf"), for: audio), nil) }
+        catch { return (nil, missing(record.plan)) }
+    }
+
     static func readRack(for file: URL, audio: AudioClip, folder: URL = rackFolder) throws -> RackSnapshot? {
         let path = package(file, in: folder)
         guard FileManager.default.fileExists(atPath: path.path) else { return nil }

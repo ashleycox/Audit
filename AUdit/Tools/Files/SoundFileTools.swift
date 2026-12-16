@@ -91,8 +91,14 @@ enum SoundFileTools {
 
     @concurrent static func batch(input: URL, folder: URL, encoding: AudioEncoding, steps: [BatchStep],
                                   clipboard: AudioClip?, settings: EncoderSettings? = nil) async throws -> URL {
+        let clip = try await process(try read(input), steps: steps, clipboard: clipboard)
+        return try writeNew(clip, name: input.deletingPathExtension().lastPathComponent, folder: folder, encoding: encoding, settings: settings)
+    }
+
+    /// CLI, rehearsal and export must interpret conditions identically.
+    static func process(_ source: AudioClip, steps: [BatchStep], clipboard: AudioClip?) async throws -> AudioClip {
         try BatchRecipe.validateOrder(steps)
-        var clip = try read(input)
+        var clip = source
         var runNext = true
         for step in steps {
             try Task.checkCancellation()
@@ -102,7 +108,7 @@ enum SoundFileTools {
                 runNext = try logic.shouldRunNext(clip, values: step.values)
             } else { clip = try await step.render(clip, clipboard: clipboard) }
         }
-        return try writeNew(clip, name: input.deletingPathExtension().lastPathComponent, folder: folder, encoding: encoding, settings: settings)
+        return clip
     }
 
     @concurrent static func merge(_ urls: [URL], to output: URL, encoding: AudioEncoding, addCues: Bool, settings: EncoderSettings? = nil) async throws {
@@ -161,7 +167,7 @@ enum SoundFileTools {
 
     /// Encode and validate first. RENAME_EXCL claims a new name atomically even
     /// if another export creates the same name while the encoder is running.
-    private static func writeNew(_ clip: AudioClip, name: String, folder: URL, encoding: AudioEncoding, settings: EncoderSettings?) throws -> URL {
+    static func writeNew(_ clip: AudioClip, name: String, folder: URL, encoding: AudioEncoding, settings: EncoderSettings?, requireExactName: Bool = false) throws -> URL {
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         let stage = folder.appending(path: "." + UUID().uuidString).appendingPathExtension(encoding.fileExtension)
@@ -179,6 +185,9 @@ enum SoundFileTools {
             }
             if result == 0 { return candidate }
             guard errno == EEXIST else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard !requireExactName else {
+                throw ToolFailure.problem("The output name is now in use. Retry to check for a free name.")
+            }
             sequence += 1
         }
     }

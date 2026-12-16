@@ -5,7 +5,7 @@ struct EditMacroView: View {
     static let targets = Set([
         ("saved", "Saved macros", "Activate"), ("new", "New", "Activate"), ("name", "Macro name", "Focus"),
         ("commands", "Macro commands", "Focus"), ("save", "Save Macro", "Activate"),
-        ("delete", "Delete Macro", "Activate"), ("close", "Close", "Activate")
+        ("rehearse", "Rehearse…", "Activate"), ("delete", "Delete Macro", "Activate"), ("close", "Close", "Activate")
     ].map { ShortcutTarget(kind: "control", context: title, name: "macro." + $0.0, action: $0.2, label: $0.1) })
 
     private static let example = EditMacro(name: "Review breaths", script: "Named Breath\nStage Gain -5")
@@ -14,10 +14,13 @@ struct EditMacroView: View {
     @State private var status = ""
     private let save: ([EditMacro]) throws -> Void
     private let close: () -> Void
+    private let workspace: AnalysisWorkspace?
+    @State private var rehearsal: MacroRehearsal?
 
-    init(library: [EditMacro], save: @escaping ([EditMacro]) throws -> Void, close: @escaping () -> Void) {
+    init(library: [EditMacro], workspace: AnalysisWorkspace? = nil, save: @escaping ([EditMacro]) throws -> Void, close: @escaping () -> Void) {
         self.save = save
         self.close = close
+        self.workspace = workspace
         _library = State(initialValue: library)
         _draft = State(initialValue: library.first ?? Self.example)
     }
@@ -51,6 +54,11 @@ struct EditMacroView: View {
                 }
                 .accessibilityIdentifier("macro.delete").disabled(!library.contains(where: { $0.id == draft.id }))
                 Spacer()
+                Button("Rehearse…") {
+                    guard let workspace, let snapshot = draft.snapshot(in: workspace) else { return }
+                    rehearsal = MacroRehearsal(macro: draft, snapshot: snapshot)
+                }.disabled(workspace.map { !draft.canStart(in: $0) } ?? true)
+                    .accessibilityIdentifier("macro.rehearse")
                 Button("Close", action: close).keyboardShortcut(.cancelAction).accessibilityIdentifier("macro.close")
                 Button("Save Macro") { update { try draft.saved(in: library) } }
                     .accessibilityIdentifier("macro.save")
@@ -59,6 +67,7 @@ struct EditMacroView: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(20).frame(width: 526)
         .shortcutScope(Self.title)
+        .sheet(item: $rehearsal) { preview in MacroReviewView(preview: preview) }
     }
 
     private func update(_ change: () throws -> [EditMacro]) {

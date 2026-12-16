@@ -102,3 +102,68 @@ struct ExpressionAndWorkflowTests {
         #expect(RemoteSound.address("https:///missing-host") == nil)
     }
 }
+
+extension ExpressionAndWorkflowTests {
+    @MainActor @Test func batchRehearsalAndRetryLeaveSuccessfulOutputsAndInputsAlone() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func make(_ name: String, count: Int) throws -> URL {
+            let url = root.appending(path: name + "/Music.wav")
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let samples = (0..<count).map { Float(sin(0.2 * Double($0) + sin(0.1 * Double($0))) * 0.5) }
+            try AudioFiles.write(AudioClip(samples: [samples], sampleRate: 8000), to: url, encoding: .wave)
+            return url
+        }
+        let files = try [make("First", count: 1000), make("Second", count: 1000), make("Short", count: 8)]
+        let originals = try files.map { try Data(contentsOf: $0) }
+        let steps = [BatchStep(effect: .logic(.skipShort), values: ["seconds": 0.1]),
+                     BatchStep(effect: .waveform(.invert))]
+        let review = BatchReview(inputs: files.map { QueuedAudio(url: $0) }, directory: root, steps: steps,
+                                 settings: EncoderSettings(encoding: .wave), clipboard: nil)
+        let run = BatchRun(review: review)
+        run.start(.prepare)
+        await run.task?.value
+        #expect(run.ready == 2 && run.review.items[2].state == .skipped)
+        let one = try #require(run.review.items[0].destination)
+        let two = try #require(run.review.items[1].destination)
+        #expect(one != two && run.review.items[1].renamed)
+        run.start(.rehearse)
+        await run.task?.value
+        #expect(run.review.items[0].state == .rehearsed && !FileManager.default.fileExists(atPath: one.path))
+        let existing = Data("reserved".utf8)
+        try existing.write(to: two)
+        run.start(.deliver)
+        await run.task?.value
+        #expect(run.remaining == 1 && run.review.items[1].state == .failed)
+        let successful = try AudioFiles.WrittenFileIdentity(at: one)
+        run.start(.prepare)
+        await run.task?.value
+        #expect(run.ready == 1 && run.review.items[1].destination != two)
+        run.start(.deliver)
+        await run.task?.value
+        #expect(run.remaining == 0)
+        #expect(try AudioFiles.WrittenFileIdentity(at: one) == successful)
+        #expect(try Data(contentsOf: two) == existing)
+        for (i, source) in files.enumerated() { #expect(try Data(contentsOf: source) == originals[i]) }
+    }
+
+    @MainActor @Test func reviewSeparatesCheckedAndSkippedFiles() throws {
+        let root = URL(filePath: "/Music")
+        let files = ["Intro", "Verse", "Outro"].map { QueuedAudio(url: root.appending(path: $0 + ".wav")) }
+        var settings = EncoderSettings(encoding: .flac)
+        settings.sampleRate = 44_100
+        var review = BatchReview(inputs: files, directory: root.appending(path: "Concert"),
+                                 steps: [.init(effect: .logic(.skipShort)), .init(effect: .waveform(.invert))],
+                                 settings: settings, clipboard: nil)
+        for i in files.indices {
+            if i == 2 { review.items[i].finish(.skipped, "Shorter than 1 second"); continue }
+            review.items[i].destination = review.directory.appending(path: i == 0 ? "Intro (2).flac" : "Verse.flac")
+            review.items[i].conversion = "48,000 Hz, 2 ch → 44,100 Hz, 2 ch"
+            review.items[i].renamed = i == 0
+            review.items[i].finish(.ready, i == 0 ? "Numbered to avoid a collision · Intro (2).flac" : "Verse.flac")
+        }
+        let run = BatchRun(review: review)
+        try inspectEditSheet(BatchReviewView(run: run, job: ToolWork()), "batch-review", 720, 525)
+        #expect(run.ready == 2 && run.remaining == 2)
+    }
+}

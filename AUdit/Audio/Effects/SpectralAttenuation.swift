@@ -15,6 +15,7 @@ struct SpectralSelection: Equatable, Sendable {
 struct SpectralAttenuation: Sendable {
     enum Audition: String, CaseIterable, Sendable {
         case original = "Original", processed = "Processed", removed = "Removed Signal"
+        case solo = "Solo Selected", remainder = "Remainder"
     }
 
     static let decibelLimits = 0.1...60.0
@@ -43,7 +44,9 @@ struct SpectralAttenuation: Sendable {
     }
 
     @concurrent func audition(_ mode: Audition, in source: AudioClip, frames: Range<Int>) async throws -> AudioClip {
-        guard isValid(in: source), !frames.isEmpty, frames.lowerBound >= selection.frames.lowerBound,
+        let listensToBand = mode == .solo || mode == .remainder
+        let valid = listensToBand ? selection.isValid(in: source) && (0..<source.channelCount).contains(channel) : isValid(in: source)
+        guard valid, !frames.isEmpty, frames.lowerBound >= selection.frames.lowerBound,
               frames.upperBound <= selection.frames.upperBound, Double(frames.count) / source.sampleRate <= Self.maximumPreviewSeconds else {
             throw AudioEditError.invalidParameter
         }
@@ -60,8 +63,12 @@ struct SpectralAttenuation: Sendable {
             return input
         case .processed:
             return try render(source, frames: frames)
-        case .removed:
-            let processed = try render(source, frames: frames)
+        case .removed, .solo, .remainder:
+            // Solo and remainder split the input independently of a repair's
+            // attenuation, reconstruction, harmonic tracking and edge fades.
+            // Their sum is the unprocessed channel at the same sample.
+            let processed = try render(source, frames: frames, isolate: listensToBand)
+            if mode == .remainder { return processed }
             let original = try source.sliced(frames).selectingChannels([channel])
             return try original.processing { samples, start in
                 let retained = processed.interleaved(start..<(start + samples.count))
@@ -74,23 +81,27 @@ struct SpectralAttenuation: Sendable {
         }
     }
 
-    private func render(_ source: AudioClip, frames: Range<Int>) throws -> AudioClip {
+    private func render(_ source: AudioClip, frames: Range<Int>, isolate: Bool = false) throws -> AudioClip {
         let size = SpectralRepair.size(for: source.sampleRate)
         let overlap = 4
         let hop = size / overlap
         // Anchor the FFT grid to the document so a preview excerpt agrees with Apply.
-        let origin = repair.follow ? selection.frames.lowerBound : frames.lowerBound
+        let origin = !isolate && repair.follow ? selection.frames.lowerBound : frames.lowerBound
         let first = max(0, origin - size) / hop * hop
         let last = frames.upperBound + min(size, source.frameCount - frames.upperBound)
         let input = try source.sliced(first..<last).selectingChannels([channel])
         let filter = try SpectralProcessor(size: size, overlap: overlap)
         let filtered: AudioClip
-        if repair == SpectralRepair() {
+        if isolate {
+            // The filter maps 100 dB to a zero gain inside the selected band.
+            filtered = try filter.attenuate(input, frequencies: selection.frequencies, decibels: 100)
+        } else if repair == SpectralRepair() {
             filtered = try filter.attenuate(input, frequencies: selection.frequencies, decibels: decibels)
         } else {
             filtered = try repair.render(input, source: source, first: first, request: self, processor: filter)
         }
         let edited = filtered.sliced((frames.lowerBound - first)..<(frames.upperBound - first))
+        if isolate { return edited }
         let original = input.sliced((frames.lowerBound - first)..<(frames.upperBound - first))
         let fadeFrames = max(1, Int((source.sampleRate * 0.010).rounded()))
         return try original.processing { samples, start in

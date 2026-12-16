@@ -1,9 +1,10 @@
 import SwiftUI
 
 enum EditorGuide {
-    static func previewOutline(in context: GraphicsContext, path: Path, width: CGFloat, ink: Color, backing: Color) {
+    static func previewOutline(in context: GraphicsContext, path: Path, width: CGFloat, ink: Color, backing: Color,
+                               pattern: GuidePattern = .dashes) {
         context.stroke(path, with: .color(backing), lineWidth: width + 2)
-        context.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: width, dash: [5, 4]))
+        context.stroke(path, with: .color(ink), style: pattern.stroke(width: width))
     }
 
     static func bracket(in context: GraphicsContext, x: CGFloat, top: CGFloat, bottom: CGFloat,
@@ -21,8 +22,23 @@ enum EditorGuide {
         context.stroke(path, with: .color(backing), style: outlined)
         context.stroke(path, with: .color(ink), style: line)
         if bottom - top >= 28 {
-            let handle = CGRect(x: startsSelection ? x - 1 : x - 4, y: (top + bottom) / 2 - 6, width: 5, height: 12)
-            let knob = Path(roundedRect: handle, cornerRadius: 2)
+            // Separate the two grips vertically as well as horizontally.
+            // The diamond remains identifiable with both brackets beneath
+            // the playhead, even when the user has chosen a single colour.
+            let y = top + (bottom - top) * (startsSelection ? 0.34 : 0.66)
+            let size = width + 5
+            let knob: Path
+            if startsSelection {
+                knob = Path(roundedRect: CGRect(x: x, y: y - 6, width: size, height: 12), cornerRadius: 2)
+            } else {
+                knob = Path { path in
+                    path.move(to: CGPoint(x: x, y: y))
+                    path.addLine(to: CGPoint(x: x - size * 0.7, y: y - 7))
+                    path.addLine(to: CGPoint(x: x - size * 1.4, y: y))
+                    path.addLine(to: CGPoint(x: x - size * 0.7, y: y + 7))
+                    path.closeSubpath()
+                }
+            }
             context.stroke(knob, with: .color(backing), lineWidth: 2)
             context.fill(knob, with: .color(ink))
         }
@@ -44,7 +60,7 @@ enum EditorGuide {
     }
 
     static func playhead(in context: GraphicsContext, size: CGSize, column: CGFloat, top: CGFloat,
-                         width: CGFloat, ink: Color, backing: Color, showsHandle: Bool = true) {
+                         width: CGFloat, ink: Color, backing: Color, showsHandle: Bool = true, pattern: GuidePattern = .solid) {
         let inset = width / 2 + 1
         guard size.width > 2 * inset, size.height > top else { return }
         let x = min(size.width - inset, max(inset, column))
@@ -53,7 +69,7 @@ enum EditorGuide {
             path.addLine(to: CGPoint(x: x, y: size.height))
         }
         context.stroke(line, with: .color(backing), lineWidth: width + 2)
-        context.stroke(line, with: .color(ink), lineWidth: width)
+        context.stroke(line, with: .color(ink), style: pattern.stroke(width: width))
         if showsHandle {
             let tip = width + 3
             let head = Path { path in

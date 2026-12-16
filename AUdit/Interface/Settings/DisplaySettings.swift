@@ -55,6 +55,7 @@ struct DisplaySettings: View {
                     .accessibilityIdentifier(EditorDisplay.Key.clippingIndicator)
                     .helpTag("Show CLIP at full scale, then HELD until the overload resets.")
             }
+            WaveformDisplaySettings()
             WaveformLayoutSettings(defaults: defaults)
         }
         .formStyle(.grouped)

@@ -393,9 +393,9 @@ import Testing
         try inspect(SpectrogramChannelSheet(session: session), targets: SpectrogramChannelSheet.shortcutTargets,
                     name: "spectrogram-channel", size: NSSize(width: 360, height: 125))
         try inspect(SpectralSelectionSheet(session: session), targets: SpectralSelectionSheet.shortcutTargets,
-                    name: "spectral-selection", size: NSSize(width: 390, height: 255))
+                    name: "spectral-selection", size: NSSize(width: 390, height: 420))
         try inspect(SpectralAttenuationSheet(session: session, selection: selection), targets: SpectralAttenuationSheet.shortcutTargets,
-                    name: "spectral-attenuation", size: NSSize(width: 460, height: 350))
+                    name: "spectral-attenuation", size: NSSize(width: 460, height: 515))
     }
 
     @Test func inspectorExposesMeasurementAndStableShortcutTargets() async throws {
@@ -407,7 +407,7 @@ import Testing
         let surface = SpectrogramInspector(session: session).background(Color(nsColor: .windowBackgroundColor)).defaultAppStorage(defaults)
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(surface))
         window.isReleasedWhenClosed = false
-        window.setContentSize(.init(width: 390, height: 260))
+        window.setContentSize(.init(width: 390, height: 330))
         defer { window.close(); session.close(); defaults.removePersistentDomain(forName: name) }
         let content = try #require(window.contentView)
 
@@ -566,7 +566,7 @@ extension SpectrogramTests {
         let sheet = SpectralSelectionSheet(session: session).background(Color(nsColor: .windowBackgroundColor))
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(sheet))
         window.isReleasedWhenClosed = false
-        window.setContentSize(.init(width: 390, height: 290))
+        window.setContentSize(.init(width: 390, height: 360))
         defer { window.close(); session.close(); defaults.removePersistentDomain(forName: name) }
         func action(_ id: String) throws -> InterfaceShortcuts.Action {
             window.contentView?.layoutSubtreeIfNeeded()
@@ -584,5 +584,63 @@ extension SpectrogramTests {
         #expect(band.frames == 4096..<12288)
         #expect(abs(band.frequencies.lowerBound - 58.59375) < 0.1)
         #expect(abs(band.frequencies.upperBound - 66.40625) < 0.1)
+    }
+}
+
+extension SpectrogramTests {
+    @Test func soloAndRemainderSumToTheOriginalAtTheSameSample() async throws {
+        let source = try mixedTone()
+        let request = testAttenuation(channel: 1)
+        let range = request.selection.frames
+        let solo = try await request.audition(.solo, in: source, frames: range)
+        let remainder = try await request.audition(.remainder, in: source, frames: range)
+        let samples = source.samples(channel: 1, in: range)
+        let first = solo.samples(channel: 0, in: 0..<range.count)
+        let second = remainder.samples(channel: 0, in: 0..<range.count)
+        #expect(first.indices.allSatisfy { abs(first[$0] + second[$0] - samples[$0]) < 0.000001 })
+        #expect(amplitude(solo, channel: 0, frames: 1_000..<7_000, hz: 62.5) > 0.38)
+        #expect(amplitude(remainder, channel: 0, frames: 1_000..<7_000, hz: 62.5) < 0.01)
+        #expect(amplitude(remainder, channel: 0, frames: 1_000..<7_000, hz: 500) > 0.2)
+    }
+
+    @Test func displayChangesKeepNarrowSelectionsInsideTheSourceAtNyquist() async throws {
+        let (defaults, name) = try preferences()
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(1_024, forKey: "spectrum.fft")
+        defaults.set(75.0, forKey: "spectrum.overlap")
+        defaults.set(30_000.0, forKey: "spectrum.high")
+        defaults.set(false, forKey: "spectrum.logarithmic")
+        defaults.set("Blackman", forKey: "spectrum.window")
+        let options = SpectrogramOptions(defaults)
+        for rate in [8_000.0, 48_000.0] {
+            let axis = SpectrogramFrequencyAxis(rate: rate, options: options)
+            #expect(axis.adjusted && axis.frequency(at: 0) == rate / 2)
+            #expect(axis.frequency(at: 0.5) == (axis.minimum + axis.maximum) / 2)
+            #expect(options.hop(rate: rate) == 256)
+            let band = SpectralSelection(frames: 0..<1, frequencies: (rate / 2 - 0.5)...(rate / 2))
+            let limits = SpectralLimits(selection: band, rate: rate, channel: 0, options: options)
+            #expect(limits.bins(size: 1_024) == 512...512)
+            #expect(limits.warning != nil)
+            let tone = (0..<4_096).map { Float(0.5 * sin(2 * .pi * Double($0) * 511 / 1024)) }
+            let clip = try AudioClip(samples: [tone], sampleRate: rate)
+            let probe = SpectrogramProbe(frame: 2_048, frequency: rate * 511 / 1024)
+            let reading = try await SpectrogramMeasurement.measure(probe, in: clip, channel: 0, options: options)
+            #expect(reading.frequency == probe.frequency)
+            #expect(abs(reading.level + 6.02) < 2)
+            let image = try await SpectrogramCache.shared.image(for: .init(clip: clip, frames: 0..<4096, channel: 0,
+                width: 20, options: options), in: clip)
+            #expect(image.width == 20)
+        }
+    }
+
+    @Test func changingFrequencyEdgeKeepsTheOtherThreeLimitsExact() throws {
+        let selection = testAttenuation(channel: 1).selection
+        let axis = SpectrogramFrequencyAxis(rate: 8_000)
+        let scale = WaveformTimeScale(range: 0..<16_000, width: 640)
+        let point = CGPoint(x: 320, y: axis.fraction(at: selection.frequencies.upperBound) * 240)
+        let edge = try #require(SpectralEdge.nearest(to: point, selection: selection, scale: scale, axis: axis, height: 240))
+        let result = edge.moving(selection, frame: 8_000, frequency: 75)
+        #expect(result.frames == selection.frames)
+        #expect(result.frequencies == 58...75)
     }
 }

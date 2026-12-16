@@ -4,6 +4,8 @@ struct WaveformMarkerList: View {
     let session: EditorSession
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var order = AudioListOrder.position
+    @State private var preview: RowAudition
     @State private var selectedFrame: Int?
     @State private var editing: AudioClip.Cue?
     @State private var returnsToResults = false
@@ -15,6 +17,8 @@ struct WaveformMarkerList: View {
     static let shortcutTargets: Set<ShortcutTarget> = Set([
         ("waveformMarkers.search", "Search Markers", "Focus"),
         ("waveformMarkers.results", "Marker Results", "Focus"),
+        ("waveformMarkers.sort", "Sort by", "Activate"),
+        ("waveformMarkers.reveal", "Reveal", "Activate"),
         ("waveformMarkers.go", "Go to Marker", "Activate"),
         ("waveformMarkers.audition", "Audition Around Marker", "Activate"),
         ("waveformMarkers.edit", "Rename or Move Marker…", "Activate"),
@@ -26,17 +30,20 @@ struct WaveformMarkerList: View {
 
     init(session: EditorSession) {
         self.session = session
+        _preview = State(initialValue: RowAudition(defaults: session.defaults))
         _selectedFrame = State(initialValue: session.nearestMarker(to: session.position, within: session.clip.frameCount))
     }
 
     private var rows: [AudioClip.Cue] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         let markers = session.clip.cuePoints
-        guard !terms.isEmpty else { return markers }
-        return markers.filter { marker in
+        let filtered = terms.isEmpty ? markers : markers.filter { marker in
             let text = "\(marker.displayName ?? "Unnamed marker") \(time(marker.frame)) \(marker.frame.formatted()) \(marker.frame)"
             return terms.allSatisfy { text.localizedStandardContains(String($0)) }
         }
+        if order == .reverse { return filtered.reversed() }
+        guard order == .name else { return filtered }
+        return filtered.sorted { a, b in order.precedes(a.name, b.name) ?? (a.frame < b.frame) }
     }
 
     var body: some View {
@@ -62,7 +69,11 @@ struct WaveformMarkerList: View {
         let selected = selectedFrame.flatMap { frame in rows.first { $0.frame == frame } }
         let canUseMarker = selected.map { session.canUseMarker(at: $0.frame) } == true
         return VStack(alignment: .leading, spacing: 12) {
-            Text("Markers").font(.headline).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("Markers").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                AudioListOrder.picker($order, choices: [.position, .name, .reverse], identifier: "waveformMarkers.sort")
+            }
             TextField("Search Markers", text: $query)
                 .accessibilityIdentifier("waveformMarkers.search")
                 .focused($keyboardFocus, equals: .search).accessibilityFocused($accessibilityFocus, equals: .search)
@@ -78,6 +89,7 @@ struct WaveformMarkerList: View {
                     .accessibilityIdentifier("waveformMarkers.results")
                     .focused($keyboardFocus, equals: .results).accessibilityFocused($accessibilityFocus, equals: .results)
             }
+            if let message = preview.message { Text(message).foregroundStyle(.red) }
             actions(selected).disabled(!canUseMarker)
             HStack {
                 Button("Delete Marker", role: .destructive) {
@@ -104,6 +116,8 @@ struct WaveformMarkerList: View {
             if let selectedFrame, frames.contains(selectedFrame) { return }
             selectedFrame = frames.first
         }
+        .onChange(of: selectedFrame) { preview.stop() }
+        .onDisappear { preview.stop() }
         .onChange(of: accessibilityFocus) { _, focus in
             if case .row(let frame) = focus { selectedFrame = frame }
         }
@@ -127,8 +141,13 @@ struct WaveformMarkerList: View {
             HStack {
                 Button("Go to Marker") { if let marker { session.goToMarker(at: marker.frame) } }
                     .accessibilityIdentifier("waveformMarkers.go")
-                Button("Audition Around Marker") { if let marker { session.auditionAroundMarker(at: marker.frame) } }
-                    .accessibilityIdentifier("waveformMarkers.audition")
+                Button(preview.playing ? "Stop Audition" : "Audition Around Marker") {
+                    if preview.playing { preview.stop() }
+                    else if let marker { session.previewMarker(at: marker.frame, using: preview) }
+                }.accessibilityIdentifier("waveformMarkers.audition")
+                Button("Reveal") { if let marker { session.revealMarker(at: marker.frame) } }
+                    .helpTag("Centre the view on this marker. Keep the playhead and brackets in place.")
+                    .accessibilityIdentifier("waveformMarkers.reveal")
             }
             HStack {
                 Button("Rename or Move Marker…") { if let marker { editing = marker } }

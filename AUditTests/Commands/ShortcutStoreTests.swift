@@ -202,7 +202,10 @@ extension ShortcutStoreTests {
         let store = try store()
         let chord = ShortcutChord("b")
         let conflicts = store.conflicts(chord, with: ShortcutTarget(.newSound))
-        #expect(conflicts.map(\.title) == ["Review Staged Edits › Bypass and Next — Activate"])
+        #expect(conflicts.map(\.title).sorted() == [
+            "Review Staged Edits › Bypass and Next — Activate",
+            "Takes and Comping › Previous Take — Activate"
+        ])
         #expect(throws: ShortcutIssue.self) { try store.assign(chord, to: .newSound) }
         #expect(store.active == .factory)
     }

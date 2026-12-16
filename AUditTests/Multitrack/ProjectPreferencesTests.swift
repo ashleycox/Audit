@@ -549,3 +549,27 @@ extension ProjectPreferencesTests {
         }
     }
 }
+
+extension ProjectPreferencesTests {
+    @Test func plugInEditorChoicesCanTravelWithoutTheLocalVSTBundlePath() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let legacy = "plugin.editor./Local/Effects/Example.vst3:ABC123"
+        let portable = "plugin.editor.vst3.ABC123"
+        app.set("vendor", forKey: legacy)
+        app.set("parameters", forKey: portable)
+        let schema = ProjectPreferenceSchema(SettingEntry.catalogue(in: app))
+        #expect(!schema.accepts(legacy, value: "vendor"))
+        #expect(schema.accepts(portable, value: "parameters"))
+        let data = try ProjectSettingTransfer.capture(defaults: app, panes: [.effects])
+        let file = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let entries = try #require(file["values"] as? [String: Any])
+        #expect(entries[legacy] == nil)
+        #expect(entries[portable] as? String == "parameters")
+        let payload = try #require(try ProjectSettingTransfer.projectPayload(data, panes: [.effects]))
+        let dictionary = try #require(try PropertyListSerialization.propertyList(from: payload, format: nil) as? [String: Any])
+        #expect(dictionary[legacy] == nil)
+        #expect(dictionary[portable] as? String == "parameters")
+    }
+}

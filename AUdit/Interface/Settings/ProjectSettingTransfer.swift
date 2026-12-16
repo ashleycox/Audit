@@ -48,7 +48,7 @@ import Foundation
             guard !excluded.contains(key), !ProjectPreferenceSchema.shared.contains(key),
                   !ProjectPreferenceSchema.folders.contains(key), !key.hasPrefix("warning."),
                   !key.hasPrefix("recordingCalibration."), !key.hasPrefix("shortcut") else { return nil }
-            if key.hasPrefix("plugin.editor.") { return .effects }
+            if key.hasPrefix("plugin.editor.") { return key.contains("/") ? nil : .effects }
             return sections[key]
         }
 

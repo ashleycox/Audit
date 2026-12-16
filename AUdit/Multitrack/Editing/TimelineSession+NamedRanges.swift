@@ -50,6 +50,11 @@ extension TimelineSession: NamedRangeEditing {
         commit(next, action: "Set Named Range Bounds")
     }
 
+    func revealNamedRange(_ range: TimelineNamedRange) {
+        guard canUseNamedRange(range) else { return }
+        setTimelineViewport(range.frames)
+    }
+
     func auditionNamedRange(_ range: TimelineNamedRange, looping: Bool) {
         guard canUseNamedRange(range) else { return }
         do {

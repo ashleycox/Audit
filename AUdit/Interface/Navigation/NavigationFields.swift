@@ -15,7 +15,7 @@ struct NavigationFields: View {
         case selection(Range<Int>, (Range<Int>) -> Void)
         case namedRange(Range<Int>, (Range<Int>) -> Void)
         case preview(Range<Int>, usesFrames: Bool, save: (Range<Int>) -> Void)
-        case zoom(Double, (Double) -> Void)
+        case zoom(Double, pixels: Int, anchor: Int, amplitude: Double, (Double) -> Void)
         case cue(frame: Int, name: String, occupied: Set<Int>, save: (Int, String) -> Void)
     }
 
@@ -28,6 +28,7 @@ struct NavigationFields: View {
     @State private var lower: FramePosition
     @State private var upper: FramePosition
     @State private var zoom = ""
+    @State private var density = ""
     @State private var showsConversion = false
     let origin: String
     private var start: Binding<String> { Binding(get: { lower.text }, set: { lower.edit($0) }) }
@@ -56,9 +57,10 @@ struct NavigationFields: View {
             units = frames ? .frames : .seconds
             first = range.lowerBound
             last = range.upperBound
-        case .zoom(let seconds, _):
+        case .zoom(let seconds, let pixels, _, _, _):
             first = 0
-            _zoom = State(initialValue: seconds.formatted(.number.grouping(.never).precision(.fractionLength(0...9))))
+            _zoom = State(initialValue: Self.precise(seconds))
+            _density = State(initialValue: Self.precise(seconds * rate / Double(max(1, pixels))))
         case .cue(let frame, let name, _, _):
             first = frame
             _cueName = State(initialValue: name)
@@ -148,7 +150,7 @@ struct NavigationFields: View {
 
     private var submit: (() -> Void)? {
         switch entry {
-        case .zoom(_, let action):
+        case .zoom(_, _, _, _, let action):
             guard let seconds = try? Double(zoom, format: .number.grouping(.never), lenient: false), seconds.isFinite, seconds > 0 else { return nil }
             return { action(seconds) }
         case .position(_, let action):
@@ -170,8 +172,13 @@ struct NavigationFields: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.headline)
             Form {
-                if case .zoom = entry {
-                    TextField(startLabel, text: $zoom).focused($focused, equals: .position)
+                if case .zoom(_, let pixels, _, _, _) = entry {
+                    // Preserve the user's active field verbatim. Derive the
+                    // other unit without introducing a second rounding pass.
+                    TextField(startLabel, text: zoomBinding($zoom, other: $density, factor: rate / Double(pixels)))
+                        .focused($focused, equals: .position)
+                    TextField("Frames per pixel", text: zoomBinding($density, other: $zoom, factor: Double(pixels) / rate))
+                        .accessibilityIdentifier("waveform.zoom.density")
                 } else {
                     let units = unitPicker
                     let startField = TextField(startLabel, text: start).focused($focused, equals: .position)
@@ -194,8 +201,15 @@ struct NavigationFields: View {
                     }
                 }
             }
-            if case .zoom = entry {
-                Text("One second is " + rate.formatted() + " sample frames.").foregroundStyle(.secondary)
+            if case .zoom(_, let pixels, let anchor, let scale, _) = entry {
+                Text("Width \(pixels) pixels · Anchor frame \(anchor)\nAmplitude scale \(scale.formatted())×")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                if submit == nil {
+                    Text("Enter a positive duration or frame density.").foregroundStyle(.red)
+                } else if let seconds = try? Double(zoom, format: .number.grouping(.never), lenient: false),
+                          seconds * rate > Double(frameCount) || seconds * rate < 1 {
+                    Text("The view fits between one frame and the full recording.").foregroundStyle(.secondary)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(instructions).foregroundStyle(.secondary)
@@ -228,6 +242,20 @@ struct NavigationFields: View {
             focused = focusMarkerName ? .name : .position
             if focusMarkerName { markerNameFocused = true }
         }
+    }
+
+    private static func precise(_ value: Double) -> String {
+        value.formatted(.number.grouping(.never).precision(.fractionLength(0...12)))
+    }
+
+    private func zoomBinding(_ active: Binding<String>, other: Binding<String>, factor: Double) -> Binding<String> {
+        Binding(get: { active.wrappedValue }, set: { text in
+            active.wrappedValue = text
+            if let value = try? Double(text, format: .number.grouping(.never), lenient: false),
+               value.isFinite, value > 0, (value * factor).isFinite {
+                other.wrappedValue = Self.precise(value * factor)
+            } else { other.wrappedValue = "" }
+        })
     }
 
     private var problem: String {

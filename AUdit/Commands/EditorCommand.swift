@@ -81,7 +81,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case zoomTenSeconds, zoomOneMinute, zoomOneHour, previousZoom, specifyZoom
     case userZoom, verticalZoomIn, verticalZoomOut, verticalZoomAll, speedSlower
     case speedNormal, speedFaster, preserveSpeechPitch
-    case browseWaveformMarkers, selectBetweenMarkers
+    case browseWaveformMarkers, selectBetweenMarkers, cycleWaveformMark
     case previousMarker, nextMarker, renameLastMarker, auditionAroundMarker
     case saveNamedRange, browseNamedRanges
 
@@ -481,6 +481,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readStart: "Read Selection Start"
         case .readFinish: "Read Selection Finish"
         case .readLength: "Read Selection Length"
+        case .cycleWaveformMark: "Cycle Waveform Marks"
         case .browseWaveformMarkers: "Markers…"
         case .selectBetweenMarkers: "Select Between Markers…"
         case .previousMarker: "Go to Previous Marker"

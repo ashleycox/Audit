@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 @MainActor @Observable final class ClipboardSlots {
-    enum Action: String { case recall, play, paste, mix, replace, overwrite }
+    enum Action: String { case recall, play, reveal, paste, mix, replace, overwrite }
     let target: SelectionEndsTarget
     let storage: ClipboardLibrary
     let audition: AuditionPlayback
@@ -10,13 +10,14 @@ import Observation
     private(set) var unreadable = Set<Int>()
     var damaged: Bool { selected.map(unreadable.contains) ?? false }
     var selected: Int? = 1 {
-        didSet { if selected != oldValue { stop(); name = item?.name ?? "" } }
+        didSet { if selected != oldValue { stop(); revealed = nil; name = item?.name ?? "" } }
     }
     var name = ""
     var issue: String?
     private(set) var loaded = false
     var working = false
     var playing = false
+    var revealed: AudioClip?
     var loop = false
     var item: ClipboardLibrary.Item? { selected.flatMap { items[$0] } }
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -65,6 +66,9 @@ import Observation
         loaded = true
         items = result
         unreadable = invalid
+        if let active = AudioClipboard.shared.reference.activeSlot, active.revision == items[active.id]?.revision {
+            selected = active.id
+        }
         name = item?.name ?? ""
     }
 
@@ -94,6 +98,8 @@ import Observation
             } else { throw AudioEditError.unreadableAudio }
             items[id] = try await storage.save(.init(audio: audio, timeline: reference.timeline),
                                                id: id, name: title, replacing: revision)
+            if AudioClipboard.shared.reference === reference { reference.activeSlot = items[id] }
+            revealed = nil
             name = items[id]?.name ?? ""
         }
     }
@@ -103,6 +109,8 @@ import Observation
         let newName = name
         run { [self] in
             items[item.id] = try await storage.rename(item, to: newName)
+            let reference = AudioClipboard.shared.reference
+            if reference.activeSlot?.revision == item.revision { reference.activeSlot = items[item.id] }
             name = items[item.id]?.name ?? ""
         }
     }
@@ -114,6 +122,9 @@ import Observation
             if let current { try await storage.remove(current) }
             else if unreadable.contains(id) { try await storage.removeUnreadable(id) }
             unreadable.remove(id)
+            let reference = AudioClipboard.shared.reference
+            if let current, current.revision == reference.activeSlot?.revision { reference.activeSlot = nil }
+            revealed = nil
             items[id] = nil
             name = ""
         }
@@ -121,7 +132,7 @@ import Observation
 
     func use(_ action: Action, close: @escaping @MainActor () -> Void) {
         guard canUse(action), let item else { return }
-        let token = action == .play ? nil : AudioClipboard.shared.beginWrite()
+        let token = action == .play || action == .reveal ? nil : AudioClipboard.shared.beginWrite()
         // Loading a long slot should never move the insertion point to a
         // later beat. Keep the project clock from the button or key press.
         let insertion: Int?
@@ -131,6 +142,9 @@ import Observation
             let value = try await storage.read(item)
             try Task.checkCancellation()
             guard target.canPerform(.audioClipboards) else { throw CancellationError() }
+            // Looking at a saved slot reads its waveform without recalling
+            // its contents, stopping the document or moving an edit target.
+            if action == .reveal { revealed = value.audio; return }
             if action == .play {
                 target.stopPlayback()
                 try audition.start(value.audio, continuing: false, loop: loop)
@@ -153,8 +167,9 @@ import Observation
             guard let token, AudioClipboard.shared.finish(value.audio, timeline: value.timeline, for: token) else {
                 throw ToolFailure.problem("A newer copy is on the clipboard. Recall this slot again to replace it.")
             }
+            AudioClipboard.shared.reference.activeSlot = item
             switch action {
-            case .recall, .play: break
+            case .recall, .play, .reveal: break
             case .paste:
                 if case .project(let session) = target, let insertion { session.pasteRange(at: insertion) }
                 else { target.perform(.paste) }

@@ -71,7 +71,8 @@ struct DocumentInformationView: View {
     var body: some View {
         VStack(alignment: .leading) {
             Form {
-                if editor != nil {
+                if let document = document as? SoundDocument, let editor {
+                    WaveformRackInformation(document: document, editor: editor, job: job)
                     Section("Text tags") {
                         ForEach(EmbeddedSoundInfo.fields, id: \.0) { key, label in
                             TextField(label, text: Binding(get: { (draft.text[key] ?? []).joined(separator: "\n") }, set: { value in

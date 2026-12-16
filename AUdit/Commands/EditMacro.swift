@@ -144,12 +144,13 @@ struct EditMacro: Codable, Equatable, Identifiable, Sendable {
 
     /// Validate each step on its own revision. Work on copies until the last
     /// command succeeds. A cancellation or invalid late step publishes nothing.
-    @concurrent func execute(_ scope: Scope) async throws -> Result {
+    @concurrent func execute(_ scope: Scope, progress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws -> Result {
         var audio = scope.source
         var ranges = [scope.selection]
         var output = Result()
-        for step in try commands() {
+        for (index, step) in try commands().enumerated() {
             try Task.checkCancellation()
+            if let progress { await progress(index) }
             switch step {
             case .all: ranges = [0..<audio.duration]
             case .range(let interval): ranges = [interval]
@@ -251,19 +252,26 @@ extension EditMacro {
         return source.waveform?.documentAllowsEdits() == true
     }
 
-    @MainActor func run(in model: AnalysisWorkspace) {
-        model.synchronize()
+    /// Capture the same document, channels, selected tracks and effect
+    /// library for both a rehearsal and a real edit. Only run publishes it.
+    @MainActor func snapshot(in model: AnalysisWorkspace) -> Scope? {
         let source = model.source
-        guard canStart(in: model), let revision = source.revision else { return }
+        guard canStart(in: model), let revision = source.revision else { return nil }
         let original: EditComparison.Candidate
         if let project = source.timeline?.project { original = .project(project) }
         else if let clip = source.waveform?.clip { original = .waveform(clip) }
-        else { return }
+        else { return nil }
         let chains = model.defaults.data(forKey: "builtInChains").flatMap {
             try? JSONDecoder().decode([String: [BuiltInStep]].self, from: $0)
         } ?? [:]
-        let scope = Scope(source: original, selection: source.selection, tracks: source.timeline?.selectedTracks ?? [],
+        return Scope(source: original, selection: source.selection, tracks: source.timeline?.selectedTracks ?? [],
                           channels: source.waveform?.selectedChannels ?? [], revision: revision, chains: chains)
+    }
+
+    @MainActor func run(in model: AnalysisWorkspace) {
+        model.synchronize()
+        guard let scope = snapshot(in: model) else { return }
+        let source = model.source, revision = scope.revision, original = scope.source
         source.stop()
         model.stopPreview()
         model.work(name) {

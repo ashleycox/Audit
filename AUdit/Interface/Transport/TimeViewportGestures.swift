@@ -4,6 +4,7 @@ struct TimeViewportUpdate {
     let range: Range<Int>
     let initial: Range<Int>
     fileprivate let id: UUID
+    var anchor: Int?
 }
 
 @MainActor final class TimeViewportGestures {
@@ -91,7 +92,8 @@ struct TimeViewportUpdate {
         pinch.factor = min(initialLength, max(initialLength / CGFloat(duration), pinch.factor + amount))
         pinch.last = pinch.initial.zoomed(to: initialLength / pinch.factor, around: pinch.anchor, duration: duration)
         magnifying = phase.isEmpty || phase.contains(.ended) || phase.contains(.cancelled) ? nil : pinch
-        return TimeViewportUpdate(range: pinch.last, initial: pinch.initial.range, id: pinch.id)
+        return TimeViewportUpdate(range: pinch.last, initial: pinch.initial.range, id: pinch.id,
+                                  anchor: pinch.initial.frame(at: pinch.anchor))
     }
 
     static func edgeScrollDistance(at x: CGFloat, width: CGFloat) -> CGFloat {
@@ -167,22 +169,28 @@ extension WaveformTimeScale {
 @MainActor struct WaveformViewportSnapshot {
     let range: Range<Int>
     let previousZoom: Range<Int>?
+    let view: WaveformZoom
+    let previousView: WaveformZoom?
     let holdsViewport: Bool
 
     init(_ session: EditorSession) {
         range = session.visibleRange
         previousZoom = session.navigation.previousZoom
+        previousView = session.navigation.previousView
+        view = WaveformZoom(session)
         holdsViewport = session.navigation.isHoldingViewport
     }
 
     func finish(in session: EditorSession) {
         if session.visibleRange == range { restore(in: session) }
-        else { session.navigation.previousZoom = range }
+        else { session.navigation.recordView(view) }
     }
 
     func restore(in session: EditorSession) {
         session.setVisibleRange(range)
         session.navigation.previousZoom = previousZoom
+        session.navigation.previousView = previousView
+        session.navigation.zoomAnchor = view.anchor
         session.navigation.isHoldingViewport = holdsViewport
     }
 }
@@ -198,8 +206,9 @@ extension EditorSession {
         setViewportByUser(update.range)
         if visibleRange == update.initial, let gesture = navigation.viewportGesture {
             gesture.snapshot.restore(in: self)
-        } else {
-            navigation.previousZoom = update.initial
+        } else if let gesture = navigation.viewportGesture {
+            navigation.recordView(gesture.snapshot.view)
+            navigation.zoomAnchor = update.anchor
         }
     }
 }

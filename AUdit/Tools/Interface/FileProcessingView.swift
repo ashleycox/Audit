@@ -1,18 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct QueuedAudio: Identifiable {
-    var id = UUID()
-    let url: URL
-    var folder: URL?
-}
-
 struct FileProcessingView: View {
     let merge: Bool
     let disc: Bool
     let profile: AudioClipboard.Reference?
     let job: ToolWork
     @State private var files: [QueuedAudio] = []
+    @State private var batch: BatchRun?
     @State private var selected: UUID?
     @State private var steps: [BatchStep] = []
     @State private var selectedStep: UUID?
@@ -123,6 +118,7 @@ struct FileProcessingView: View {
         .padding(16).frame(minWidth: 420, minHeight: 340)
         .background(Color(nsColor: .windowBackgroundColor))
         .task { if disc { await refreshDiscs() } }
+        .sheet(item: $batch) { BatchReviewView(run: $0, job: job) }
         .sheet(isPresented: $trimming) {
             CompressedEditView(entries: trimInputs.map(CompressedEditView.Entry.init), mark: addCues, job: job)
                 .shortcutScope(CompressedEditView.scope).interactiveDismissDisabled(job.running)
@@ -203,26 +199,15 @@ struct FileProcessingView: View {
     private func chooseBatchFolder() {
         let inputs = files, effects = steps, options = settings
         ToolPanels.folder { folder in
-            job.run(count: inputs.count) { job in
+            job.run(count: 1) { job in
+                job.activity = "Preparing the recipe"
                 try BatchRecipe.validateOrder(effects)
                 if effects.contains(where: { $0.effect.definition?.requiresClipboard($0.values) == true }) {
                     await profile?.preparation?.value
                 }
-                let clipboard = profile?.audio
-                for item in inputs {
-                    let input = item.url
-                    let scoped = item.folder?.startAccessingSecurityScopedResource() == true
-                    defer { if scoped { item.folder?.stopAccessingSecurityScopedResource() } }
-                    try Task.checkCancellation()
-                    job.activity = input.lastPathComponent
-                    do {
-                        let url = try await SoundFileTools.batch(input: input, folder: folder, encoding: options.encoding,
-                                                                 steps: effects, clipboard: clipboard, settings: options)
-                        job.outputs.append(.init(text: url.lastPathComponent, file: url))
-                    } catch is CancellationError { throw CancellationError() }
-                    catch { job.outputs.append(.init(text: input.lastPathComponent + " — " + error.localizedDescription)) }
-                    job.completed += 1
-                }
+                try Task.checkCancellation()
+                batch = BatchRun(review: BatchReview(inputs: inputs, directory: folder, steps: effects,
+                                                     settings: options, clipboard: profile?.audio))
             }
         }
     }

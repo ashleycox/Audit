@@ -25,16 +25,34 @@ struct EditorTimeReadout: View {
                 HStack(spacing: 12) {
                     position
                     boundaries(stacked: false)
+                    activeSlot(compact: false)
                     Spacer(minLength: 0)
                     Text("Duration  \(time(target.frames))").foregroundStyle(.secondary)
                 }.fixedSize(horizontal: true, vertical: false)
             }
-            HStack(spacing: 12) { position; boundaries(stacked: false) }.fixedSize()
-            VStack(alignment: .leading, spacing: 3) { position; boundaries(stacked: false) }.fixedSize()
-            VStack(alignment: .leading, spacing: 2) { position; boundaries(stacked: false, compact: true) }.fixedSize()
-            VStack(alignment: .leading, spacing: 2) { position; boundaries(stacked: true) }
+            HStack(spacing: 12) { position; boundaries(stacked: false); activeSlot(compact: true) }.fixedSize()
+            VStack(alignment: .leading, spacing: 3) { positionAndSlot; boundaries(stacked: false) }.fixedSize()
+            VStack(alignment: .leading, spacing: 2) { positionAndSlot; boundaries(stacked: false, compact: true) }.fixedSize()
+            VStack(alignment: .leading, spacing: 2) { positionAndSlot; boundaries(stacked: true) }
         }
         .font(display.timeFont)
+    }
+
+    private var positionAndSlot: some View {
+        HStack(spacing: 10) { position; activeSlot(compact: true) }
+    }
+
+    @ViewBuilder private func activeSlot(compact: Bool) -> some View {
+        if let slot = AudioClipboard.shared.reference.activeSlot {
+            Button { target.perform(.audioClipboards) } label: {
+                if compact { Label(String(slot.id), systemImage: "doc.on.clipboard") }
+                else { Text("Slot " + String(slot.id) + " · " + slot.formatSummary) }
+            }
+            .disabled(!target.canPerform(.audioClipboards))
+            .buttonStyle(.plain).helpTag(slot.slotSummary)
+            .accessibilityLabel("Audio Clipboards").accessibilityValue(slot.slotSummary)
+            .accessibilityIdentifier(EditorCommand.audioClipboards.rawValue)
+        }
     }
 
     private var position: some View {

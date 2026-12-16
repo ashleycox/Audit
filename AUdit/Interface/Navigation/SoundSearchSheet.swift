@@ -57,6 +57,9 @@ struct SoundSearchSheet: View {
         revision = session.waveformRevision
         selected = session.selectedChannels
         audition = RowAudition(defaults: session.defaults, player: player)
+        if !selected.contains(settings.channel - 1), let channel = selected.first {
+            settings.channel = channel + 1
+        }
         if tool == .find { quiet = session.defaults.bool(forKey: "detection.find.quiet") }
     }
 

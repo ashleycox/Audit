@@ -78,11 +78,10 @@ extension EditorSession {
             guard let self, self.clip.sampleIdentity == sampleIdentity, self.documentAllowsEdits() else { return }
             updated.cuePoints = self.clip.cuePoints
             updated.sourceFormat = self.clip.sourceFormat
-            let view = self.visibleRange
-            let previousZoom = self.navigation.previousZoom
-            self.change(to: updated, playhead: self.position, selected: self.selection, name: "Attenuate Spectral Selection")
-            self.setVisibleRange(view)
-            self.navigation.previousZoom = previousZoom
+            let view = WaveformViewportSnapshot(self)
+            self.change(to: updated, playhead: self.position, selected: self.selection, name: "Attenuate Spectral Selection",
+                        family: .effect, changedRange: request.selection.frames)
+            view.restore(in: self)
             self.navigation.spectralSelection = (updated.sampleIdentity, request.selection)
         }
         return true

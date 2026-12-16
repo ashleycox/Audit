@@ -4,6 +4,7 @@ struct NamedRangesView: View {
     let session: any NamedRangeEditing
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var order = AudioListOrder.position
     @State private var selectedID: UUID?
     @State private var editing: TimelineNamedRange?
     @State private var adjusting: TimelineNamedRange?
@@ -15,6 +16,7 @@ struct NamedRangesView: View {
     private enum Focus: Hashable { case search, results, row(UUID) }
     static let scope = "Named Ranges"
     static let shortcutTargets: Set<ShortcutTarget> = Set([
+        ("namedRanges.sort", "Sort by", "Activate"), ("namedRanges.reveal", "Reveal", "Activate"),
         ("namedRanges.search", "Search Named Ranges", "Focus"), ("namedRanges.results", "Named Range Results", "Focus"),
         ("namedRanges.recall", "Recall Range", "Activate"), ("namedRanges.audition", "Audition Range", "Activate"),
         ("namedRanges.loop", "Loop Range", "Activate"), ("namedRanges.stop", "Stop Audition", "Activate"),
@@ -31,8 +33,11 @@ struct NamedRangesView: View {
             let text = "\(range.name) \(time(start)) \(time(finish)) \(start) \(finish)"
             return terms.allSatisfy { text.localizedStandardContains(String($0)) }
         }.sorted { left, right in
-            left.frames.lowerBound == right.frames.lowerBound ? left.frames.upperBound < right.frames.upperBound :
+            if order == .name, let first = order.precedes(left.name, right.name) { return first }
+            if order == .duration, left.frames.count != right.frames.count { return left.frames.count < right.frames.count }
+            let first = left.frames.lowerBound == right.frames.lowerBound ? left.frames.upperBound < right.frames.upperBound :
                 left.frames.lowerBound < right.frames.lowerBound
+            return order == .reverse ? (!first && left.frames != right.frames) : first
         }
     }
 
@@ -69,7 +74,14 @@ struct NamedRangesView: View {
         // no longer usable. Recheck at activation for destructive work.
         let available = selected.map(session.canUseNamedRange) == true
         return VStack(alignment: .leading, spacing: 12) {
-            Text(Self.scope).font(.headline).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(Self.scope).font(.headline).accessibilityAddTraits(.isHeader)
+                Button("Reveal") { if let selected { session.revealNamedRange(selected) } }
+                    .helpTag("Fit this range in the view without moving the brackets or playhead.")
+                    .accessibilityIdentifier("namedRanges.reveal").disabled(!available)
+                Spacer()
+                AudioListOrder.picker($order, choices: [.position, .name, .duration, .reverse], identifier: "namedRanges.sort")
+            }
             TextField("Search Named Ranges", text: $query).accessibilityIdentifier("namedRanges.search")
                 .focused($focus, equals: .search).accessibilityFocused($accessibilityFocus, equals: .search)
                 .onSubmit { if !rows.isEmpty { focusResults(rows) } }
@@ -116,6 +128,8 @@ struct NamedRangesView: View {
             if !rows.contains(where: { $0.id == selectedID }) { selectedID = rows.first?.id }
             if returnsToResults, !rows.isEmpty { focusResults(rows) } else { focusSearch() }
         }
+        .onChange(of: selectedID) { session.stopNamedRangeAudition() }
+        .onDisappear { session.stopNamedRangeAudition() }
         .onChange(of: rows.map(\.id)) { _, ids in
             if let selectedID, ids.contains(selectedID) { return }
             selectedID = ids.first

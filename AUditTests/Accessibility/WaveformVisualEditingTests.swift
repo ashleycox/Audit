@@ -387,8 +387,12 @@ extension WaveformVisualEditingTests {
         try capture(Form { PointerSettings() }.formStyle(.grouped), "pointer-settings", width: 600, height: 670)
         try capture(Form { FadeSettings(); PostEditSettings() }.formStyle(.grouped), "fade-settings", width: 600, height: 810)
         try capture(Form { DetectionSettings(.find) }.formStyle(.grouped), "find-settings", width: 580, height: 510)
+        try capture(Form { WaveformDisplaySettings() }.formStyle(.grouped), "ruler-settings", width: 580, height: 925)
+        try capture(Form { SpectrogramDisplaySettings() }.formStyle(.grouped), "spectrum-settings", width: 580, height: 485)
+        try capture(NavigationFields(rate: 8000, frameCount: 32000, entry: .zoom(1, pixels: 1000, anchor: 4000, amplitude: 1, { _ in })),
+                    "specify-zoom", width: 430, height: 226)
         try capture(Form { ScrubSettings() }.formStyle(.grouped), "scrub-settings", width: 580, height: 315)
-        try capture(Form { AuditionContextSettings() }.formStyle(.grouped), "context-settings", width: 580, height: 905)
+        try capture(Form { AuditionContextSettings() }.formStyle(.grouped), "context-settings", width: 580, height: 625)
         let previous = AudioClipboard.shared.reference
         defer { AudioClipboard.shared.replace(with: previous) }
         AudioClipboard.shared.replace(with: session.clip.sliced(0..<10_000))
@@ -405,7 +409,7 @@ extension WaveformVisualEditingTests {
             session.seek(to: 110)
             session.select(100..<320)
             input.rulerHeight = 25
-            func ruler(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+            @MainActor func ruler(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
                 try #require(NSEvent.mouseEvent(with: type, location: .init(x: x, y: 90), modifierFlags: [],
                     timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             }
@@ -442,5 +446,120 @@ extension WaveformVisualEditingTests {
             #expect(ScrubGesture(defaults, temporary: true).mode == .silent)
             #expect(ScrubGesture(defaults).mode == .continuous)
         }
+    }
+}
+
+extension WaveformVisualEditingTests {
+    @Test func cycleMovesEachOverlappingMarkWithoutMovingItsNeighbours() throws {
+        try editor(overview: false) { session, input, window in
+            session.seek(to: 480)
+            session.select(480..<480)
+            session.setCues([480, 485])
+            session.setPreviewRange(480..<510)
+            let group = session.marks(near: 480)
+            #expect(group.map(\.name) == ["Playhead", "Selection start", "Selection finish", "Preview start", "Marker", "Marker"])
+            session.perform(.cycleWaveformMark)
+            for mark in group {
+                #expect(session.navigation.markGroup?.selected == mark)
+                let target = mark.target == .finish ? mark.frame + 1 : mark.frame - 1
+                session.moveSelectedMark(to: target)
+                #expect(session.navigation.markGroup?.selected.frame == target)
+                session.moveSelectedMark(to: mark.frame)
+                #expect(session.selection == 480..<480 && session.position == 480)
+                #expect(session.cues == [480, 485] && session.previewRange == 480..<510)
+                session.perform(.cycleWaveformMark)
+            }
+            session.setVisibleRange(478..<483)
+            #expect(session.marks(near: 480).count == group.count - 1)
+            session.chooseMark(near: 480, index: 4)
+            session.moveSelectedMark(to: 485)
+            #expect(session.cues == [480, 485])
+        }
+    }
+
+    @Test func inspectWaveformMarksAndJoinComparison() async throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let session = EditorSession(clip: try demonstration(), displayName: "audit-demo.wav",
+            speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }), defaults: defaults)
+        defer { session.close(); defaults.removePersistentDomain(forName: domain) }
+        defaults.set("timecode", forKey: "ruler.secondary")
+        defaults.set("29.97 DF", forKey: "ruler.rate")
+        defaults.set(GuidePattern.dots.rawValue, forKey: "guide.grid")
+        defaults.set(GuidePattern.dashes.rawValue, forKey: "guide.playhead")
+        session.setCues([2_000, 8_000, 8_001, 8_002, 9_000])
+        session.seek(to: 8_000)
+        session.select(8_000..<8_000)
+        session.perform(.cycleWaveformMark)
+        let view = ShortcutSurface.hosting(EditorView(session: session).defaultAppStorage(defaults))
+        let window = NSWindow(contentViewController: view)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        for (suffix, appearance, width, height) in [("", NSAppearance.Name.aqua, 980.0, 540.0),
+                                                     ("-dark", .darkAqua, 660, 440), ("-contrast", .accessibilityHighContrastAqua, 540, 420)] {
+            window.setContentSize(.init(width: width, height: height))
+            view.view.layoutSubtreeIfNeeded()
+            let deadline = ContinuousClock.now + .seconds(4)
+            while !hasRenderedSamples(in: view.view), ContinuousClock.now < deadline {
+                view.view.layoutSubtreeIfNeeded()
+                await Task.yield()
+            }
+            #expect(hasRenderedSamples(in: view.view))
+            try captureQualityWindow(window, name: "waveform-marks" + suffix, appearance: appearance)
+        }
+        session.navigation.markGroup = nil
+        session.select(8_000..<14_000)
+        let panel = ShortcutSurface.hosting(EditComparisonView(target: .waveform(session)).defaultAppStorage(defaults))
+        window.contentViewController = panel
+        window.setContentSize(.init(width: 352, height: 860))
+        // Wait for the asynchronous comparison to offer its first playable
+        // result. A fixed delay would be unreliable during concurrent tests.
+        func containsPlay(_ root: AnyObject) -> Bool {
+            if AUditControlString(root, "AXIdentifier") == "compareEdit.original" { return true }
+            return AUditControlChildren(root).contains { containsPlay($0 as AnyObject) }
+        }
+        let end = ContinuousClock.now + .seconds(8)
+        while !containsPlay(panel.view), ContinuousClock.now < end {
+            panel.view.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        #expect(containsPlay(panel.view))
+        for (suffix, appearance) in [("", NSAppearance.Name.aqua), ("-dark", .darkAqua), ("-contrast", .accessibilityHighContrastAqua)] {
+            try captureQualityWindow(window, name: "waveform-compare" + suffix, appearance: appearance)
+        }
+    }
+}
+
+extension WaveformVisualEditingTests {
+    @Test func fitAndPreviousViewRestoreTheSameAnchorRangeAndAmplitude() throws {
+        try editor(overview: false) { session, _, _ in
+            session.seek(to: 510)
+            session.select(100..<101)
+            session.perform(.verticalZoomIn)
+            session.zoom(length: 800)
+            let view = WaveformZoom(session)
+            session.perform(.zoomSelection)
+            #expect(session.visibleRange == 100..<101)
+            session.perform(.verticalZoomOut)
+            session.perform(.zoomSelection)
+            #expect(WaveformZoom(session) == view)
+            session.perform(.zoomIn)
+            session.navigation.waveformPixels *= 2
+            #expect(session.navigation.zoomAnchor == 510)
+            session.perform(.previousZoom)
+            #expect(WaveformZoom(session) == view)
+            #expect(session.position == 510 && session.selection == 100..<101)
+        }
+    }
+
+    @Test func sourceAndProjectRulersUseTheSameDropFrameBoundaryWithoutChangingTheClock() throws {
+        let code = ProgrammeTimecode(rate: .ntscDrop)
+        let minute = try code.rate.firstSample(1800, rate: 48_000)
+        let reference = RulerReference(clock: code, sourceOffset: 48_000)
+        #expect(reference.timecode(minute, rate: 48_000, origin: .document, displayRate: "Document") == "00:01:00;02")
+        #expect(reference.timecode(minute - 48_000, rate: 48_000, origin: .source, displayRate: "Document") == "00:01:00;02")
+        #expect(reference.timecode(minute, rate: 48_000, origin: .document, displayRate: "25") == "00:01:00:01")
+        #expect(reference.clock == code)
     }
 }
