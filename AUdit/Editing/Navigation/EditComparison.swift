@@ -8,7 +8,7 @@ struct EditComparison: Sendable {
 
     struct Request: Sendable {
         let source: Source
-        let selection: Range<Int>
+        var selection: Range<Int>
         let ripple: Bool
         let before: Int
         let after: Int
@@ -50,6 +50,12 @@ struct EditComparison: Sendable {
         let measurements: PreviewMeasurements
         let shiftedFrames: Int
         let crossfadeFrames: Int?
+        let difference: AudioClip?
+
+        var suspect: Bool {
+            let threshold = pow(10, measurements.joinThreshold / 20)
+            return measurements.joins.contains { $0.differences.contains { ($0 ?? 0) >= threshold } }
+        }
     }
 
     let original: Preview
@@ -153,7 +159,60 @@ struct EditComparison: Sendable {
         let measurements = try await PreviewMeasurements.measure(original: original.audio, processed: audio,
                                                                   includeLoudness: request.measureLoudness,
                                                                   joins: joins, joinThreshold: request.joinThreshold)
+        // Subtraction has a clear meaning only when both sources share
+        // their clock. Never subtract time-shifted material after a cut.
+        let difference: AudioClip?
+        if !request.ripple, original.audio.frameCount == audio.frameCount,
+           original.audio.channelCount == audio.channelCount, audio.frameCount > 0 {
+            difference = try original.audio.processing { block, offset in
+                let frames = block.count / audio.channelCount
+                let changed = audio.interleaved(offset..<(offset + frames))
+                for index in block.indices { block[index] -= changed[index] }
+            }
+        } else { difference = nil }
         return Variant(candidate: candidate, preview: preview, measurements: measurements,
-                       shiftedFrames: request.ripple ? interval.count + waveformOverlap : 0, crossfadeFrames: crossfade?.count)
+                       shiftedFrames: request.ripple ? interval.count + waveformOverlap : 0, crossfadeFrames: crossfade?.count, difference: difference)
+    }
+}
+
+extension EditComparison {
+    /// Saved ranges, successive marker pairs and reviewed nudges identify
+    /// candidate cuts without scanning every possible pair of samples.
+    static func candidates(in source: Source, including local: [Range<Int>]) -> [Range<Int>] {
+        let marks: [Int]
+        let named: [TimelineNamedRange]
+        let end: Int
+        switch source {
+        case .waveform(let clip, _):
+            marks = clip.cueFrames
+            named = clip.namedRanges
+            end = clip.frameCount
+        case .project(let project, let tracks):
+            marks = project.cues(in: project.tracks.filter { tracks.contains($0.id) }).map(\.frame).sorted()
+            named = project.namedRanges
+            end = project.duration
+        }
+        var unique = Set(named.map(\.frames))
+        unique.formUnion(local)
+        for (start, finish) in zip(marks, marks.dropFirst()) where start < finish { unique.insert(start..<finish) }
+        return unique.filter { $0.lowerBound >= 0 && $0.upperBound <= end && !$0.isEmpty && $0.count < end }.sorted {
+            ($0.lowerBound, $0.upperBound) < ($1.lowerBound, $1.upperBound)
+        }
+    }
+
+    @concurrent static func suspect(_ request: Request, nearby: [Range<Int>], forward: Bool,
+                                    crossfade: Bool) async throws -> Range<Int>? {
+        let candidates = candidates(in: request.source, including: nearby + [request.selection])
+        guard let index = candidates.firstIndex(of: request.selection) else { return nil }
+        for offset in 1..<candidates.count {
+            try Task.checkCancellation()
+            let next = (index + candidates.count + (forward ? offset : -offset)) % candidates.count
+            var query = request
+            query.selection = candidates[next]
+            let comparison = try await prepare(query)
+            let variant = crossfade ? comparison.crossfade ?? comparison.cut : comparison.cut
+            if variant.suspect { return query.selection }
+        }
+        return nil
     }
 }

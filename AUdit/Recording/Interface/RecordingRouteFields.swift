@@ -7,6 +7,7 @@ struct RecordingRouteFields: View {
     var prefersMicrophone = false
     var chooseAutomatically = true
     var preserveUnavailable = false
+    var roles: [InputChoice] = []
     var loadSources: @Sendable () async throws -> ([InputChoice], CaptureSource?) = inventory
     var didLoad: () -> Void = {}
     @State private var choices = [InputChoice]()
@@ -47,7 +48,7 @@ struct RecordingRouteFields: View {
                 let (sources, microphone) = try await loadSources()
                 try Task.checkCancellation()
                 defer { didLoad() }
-                choices = sources.filter { $0.channels > 0 }
+                choices = roles + sources.filter { $0.channels > 0 }
                 if let current = route, let choice = choices.first(where: { $0.id == current.source }),
                    current.firstChannel >= 0, current.firstChannel < choice.channels,
                    (1...2).contains(current.channels), current.channels <= choice.channels - current.firstChannel {

@@ -330,7 +330,7 @@ final class EditorSession {
     }
 
     func perform(_ command: EditorCommand, inputEvent: NSEvent? = nil) {
-        if command == .toggleSelectionControls || command == .toggleTransportControls {
+        if command == .toggleSelectionControls || command == .toggleTransportControls || command == .restoreVisibleControls {
             SelectionEndsTarget.waveform(self).toggleWindowControl(command)
             return
         }

@@ -20,7 +20,10 @@ extension TimelineSession {
     }
 
     func refreshInputs() async {
-        do { availableInputs = try await Task.detached { try CaptureHardware.sources() }.value }
+        do {
+            let choices = try await Task.detached { try CaptureHardware.sources() }.value
+            availableInputs = EquipmentRole.inputChoices(defaults) + choices
+        }
         catch { errorMessage = error.localizedDescription }
     }
 
@@ -84,7 +87,7 @@ extension TimelineSession {
         liveCaption = nil
         liveWarnings = []
         cueSchedule = nil
-        let warnings = RecordingWarningOptions(defaults: defaults)
+        let warnings = RecordingWarningOptions(defaults: defaults, use: .tracks)
         let captionSettings = SpeechAnalysisPreferences(defaults: defaults)
         let captionLocale = !checking && defaults.bool(forKey: SpeechAnalysisPreferences.Key.live) ? captionSettings.locale : nil
         let captionConfidence = captionSettings.minimumConfidence

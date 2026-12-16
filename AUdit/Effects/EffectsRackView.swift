@@ -12,6 +12,7 @@ import SwiftUI
     var plan: RackPlan
     var selected: UUID?
     var channels: Set<Int>
+    var insertEntire = false
     var match = true
     var task: Task<Void, Never>?
     var message = ""
@@ -42,36 +43,6 @@ import SwiftUI
     func show() {
         AudioEditSheet.show("Effects Rack", size: .init(width: 800, height: 510), defaults: defaults) {
             EffectsRackView(model: self, dismiss: $0)
-        }
-    }
-
-    func add(_ processor: RackStep.Processor) {
-        let step = RackStep(processor: processor, ranges: [selection], channels: channels.sorted())
-        plan.steps.append(step)
-        selected = step.id
-    }
-
-    func plugins(edit: Bool) {
-        let old = edit ? index : nil
-        let step = old.map { plan.steps[$0] }
-        var original = [PluginInsert]()
-        if case .plugin(let insert) = step?.processor { original = [insert] }
-        PluginWindows.shared.edit(original, title: "Rack Plug-ins", channelInserts: (step?.channels.count ?? channels.count) == 2, defaults: defaults) { [weak self] chain in
-            guard let self, !plan.frozen, task == nil, !chain.isEmpty else { return }
-            var start = plan.steps.count
-            if let step {
-                guard let i = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
-                start = i
-                plan.steps.remove(at: i)
-            }
-            let additions = chain.map { insert -> RackStep in
-                var plugin = insert
-                plugin.bypassed = false
-                return RackStep(processor: .plugin(plugin), ranges: step?.ranges ?? [selection],
-                                channels: step?.channels ?? channels.sorted(), bypassed: insert.bypassed || step?.bypassed == true)
-            }
-            plan.steps.insert(contentsOf: additions, at: start)
-            selected = additions.first?.id
         }
     }
 
@@ -131,26 +102,25 @@ struct EffectsRackView: View {
                     Toggle("Freeze", isOn: $model.plan.frozen).disabled(model.plan.steps.isEmpty)
                 }
                 HStack {
+                    Text("Next step").font(.headline)
+                    Picker("Range", selection: $model.insertEntire) {
+                        Text("Selection").tag(false)
+                        Text("Entire Clip").tag(true)
+                    }
+                    .fixedSize().disabled(model.selection == model.bounds)
+                    .accessibilityIdentifier("Insertion range")
+                    channelPicker("Channels", active: model.channels) { model.channels = $0 }
+                    Spacer()
                     Menu("Add Effect") {
-                        ForEach(EffectDefinition.all.filter { !$0.changesFormat && $0.supports(channels: model.channels.count) }, id: \.title) { effect in
-                            Button(effect.title) {
-                                let values = EffectPreferences.initial(effect, channels: model.channels.count, defaults: model.defaults)
-                                model.add(.effect(.init(title: effect.title, values: values)))
-                            }
+                        ForEach(EffectDefinition.all, id: \.title) { effect in
+                            let step = model.candidate(effect)
+                            let issue = step.issue(rate: model.audio.sampleRate)
+                            Button(issue.map { effect.title + " · " + $0 } ?? effect.title) {
+                                model.add(step.processor)
+                            }.disabled(issue != nil)
                         }
                     }.fixedSize()
                     Button("Add Plug-ins…") { model.plugins(edit: false) }
-                    Spacer()
-                    Text("Selection · \(model.selection.count) frames").foregroundStyle(.secondary)
-                    Menu("Channels (\(model.channels.count))") {
-                        Button("All") { model.channels = Set(0..<model.audio.channelCount) }
-                        ForEach(0..<model.audio.channelCount, id: \.self) { channel in
-                            Toggle("Channel \(channel + 1)", isOn: Binding(get: { model.channels.contains(channel) }, set: { enabled in
-                                if enabled { model.channels.insert(channel) }
-                                else if model.channels.count > 1 { model.channels.remove(channel) }
-                            }))
-                        }
-                    }.fixedSize().accessibilityIdentifier("Channels")
                 }.disabled(model.plan.frozen)
                 HSplitView {
                     List(selection: $model.selected) {
@@ -172,9 +142,7 @@ struct EffectsRackView: View {
                 HStack {
                     Button("Move Up") { move(-1) }.disabled((model.index ?? 0) == 0)
                     Button("Move Down") { move(1) }.disabled((model.index ?? model.plan.steps.count) >= model.plan.steps.count - 1)
-                    Button("Remove") {
-                        if let i = model.index { model.plan.steps.remove(at: i); model.selected = model.plan.steps.first?.id }
-                    }.disabled(model.index == nil)
+                    Button("Remove") { model.remove() }.disabled(model.index == nil)
                     Spacer()
                     if model.plan.frozen { Text("Uncheck Freeze to edit the rack.").foregroundStyle(.secondary) }
                 }.disabled(model.plan.frozen)
@@ -197,6 +165,24 @@ struct EffectsRackView: View {
         }.padding(18).onDisappear { model.task?.cancel(); model.preview.stop() }
     }
 
+    private func channelPicker(_ title: String, active: Set<Int>, change: @escaping (Set<Int>) -> Void) -> some View {
+        let total = model.audio.channelCount
+        let summary = active.count == total ? "All" : active.sorted().map { String($0 + 1) }.joined(separator: ", ")
+        return Menu(title + " · " + summary) {
+            Button("All") { change(Set(0..<total)) }
+            ForEach(0..<total, id: \.self) { channel in
+                Toggle("Channel \(channel + 1)", isOn: Binding(get: { active.contains(channel) }, set: { enabled in
+                    var updated = active
+                    if enabled { updated.insert(channel) } else { updated.remove(channel) }
+                    change(updated)
+                })).disabled(active.count == 1 && active.contains(channel))
+            }
+        }
+        .frame(maxWidth: 185)
+        .accessibilityIdentifier(title)
+        .accessibilityValue(summary)
+    }
+
     private func move(_ offset: Int) {
         guard let i = model.index, model.plan.steps.indices.contains(i + offset) else { return }
         model.plan.steps.swapAt(i, i + offset)
@@ -210,15 +196,22 @@ struct EffectsRackView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(step.title).font(.headline)
             Toggle("Bypass step", isOn: Binding(get: { step.bypassed }, set: { value in modify(step.id) { $0.bypassed = value } }))
-            Text("Channels " + step.channels.map { String($0 + 1) }.joined(separator: ", "))
-            Text(step.ranges.map { "Frames \($0.lowerBound) to \($0.upperBound - 1)" }.joined(separator: ", "))
+            channelPicker("Step channels", active: Set(step.channels)) { model.retarget(step.id, channels: $0) }
+            ForEach(step.ranges.indices, id: \.self) { i in
+                let span = step.ranges[i]
+                Text(model.description(of: span)).monospacedDigit().font(.callout)
+                    .accessibilityLabel("Range \(i + 1), source frames \(span.lowerBound) to \(span.upperBound - 1), \(span.count) frames")
+            }
             HStack {
                 Button("Use Selection") {
-                    modify(step.id) { $0.ranges = [model.selection]; $0.channels = model.channels.sorted() }
-                }
+                    modify(step.id) { $0.ranges = [model.selection] }
+                }.disabled(step.ranges == [model.selection])
                 Button("Use Entire Clip") {
-                    modify(step.id) { $0.ranges = [model.bounds]; $0.channels = model.channels.sorted() }
-                }
+                    modify(step.id) { $0.ranges = [model.bounds] }
+                }.disabled(step.ranges == [model.bounds])
+            }
+            if let issue = step.issue(rate: model.audio.sampleRate) {
+                Text(issue).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
             switch step.processor {

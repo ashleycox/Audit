@@ -203,6 +203,12 @@ import Foundation
         references.removeAll()
         var incoming = data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] } ?? [:]
         _ = extractProfiles(&incoming, migrating: true)
+        // Older versions used the application's key in both domains.
+        // Only the project's explicitly stored pins belong to the project.
+        if let legacy = incoming.removeValue(forKey: CommandHistory.personalKey) as? String,
+           incoming[CommandHistory.projectKey] == nil {
+            incoming[CommandHistory.projectKey] = legacy
+        }
         // A bookmark is a local capability. Never export it or trust bookmark
         // bytes supplied by another editor in a project file.
         for key in Self.folders {

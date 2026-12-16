@@ -48,7 +48,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case selectionEnds, toggleFindingsLane, markFindingToReview, keepFinding, markFindingRepaired, repairClipping
     case shortcutHelp, shortcutPractice, assignFocusedShortcut
     case showEditStatus, runCommand, measureCut, measureCutAllTracks
-    case compareEdit, toggleSelectionControls, toggleTransportControls, togglePreviewRangeTool
+    case compareEdit, toggleSelectionControls, toggleTransportControls, togglePreviewRangeTool, restoreVisibleControls
     case toggleTimelineTrackHeaders, increaseTimelineTrackHeight, decreaseTimelineTrackHeight, resetTimelineTrackHeight
     case configureTimelineTrackHeaders
     case importTimeline, exportTimeline
@@ -229,6 +229,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .setSelection: "Set Selection…"
         case .selectionEnds: "Selection Ends…"
         case .compareEdit: "Compare Edit…"
+        case .restoreVisibleControls: "Restore Visible Controls"
         case .toggleSelectionControls: "Show Selection Controls"
         case .toggleTransportControls: "Show Transport Controls"
         case .togglePreviewRangeTool: "Draw Preview Range"

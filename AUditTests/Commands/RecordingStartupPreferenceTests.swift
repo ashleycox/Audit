@@ -23,15 +23,15 @@ import Testing
 
     @Test func fallbackDropsTheMissingDevicesChannelMapAndKeepsItsSavedChoice() throws {
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set("headphones", forKey: "monitorDevice")
-        defaults.set(3, forKey: "monitorPair")
+        defaults.set("headphones", forKey: "playbackDevice")
+        defaults.set(3, forKey: "playbackPair")
         #expect(throws: TimelineFailure.self) {
-            try OutputRouting.route(monitoring: true, defaults: defaults, resolve: { _ in nil })
+            try OutputRouting.route(monitoring: false, defaults: defaults, resolve: { _ in nil })
         }
         defaults.set(true, forKey: "fallbackToSystemOutput")
-        let missing = try OutputRouting.route(monitoring: true, defaults: defaults, resolve: { _ in nil })
+        let missing = try OutputRouting.route(monitoring: false, defaults: defaults, resolve: { _ in nil })
         #expect(missing.device == nil && missing.pair == 0)
-        let reconnected = try OutputRouting.route(monitoring: true, defaults: defaults) { uid in
+        let reconnected = try OutputRouting.route(monitoring: false, defaults: defaults) { uid in
             #expect(uid == "headphones")
             return 16
         }
@@ -40,8 +40,8 @@ import Testing
 
     @Test func devicesShowsTheFallbackLayoutAndReportedHardwareLatencyWithoutChangingTheSavedPair() async throws {
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set("absent interface", forKey: "monitorDevice")
-        defaults.set(3, forKey: "monitorPair")
+        defaults.set("absent interface", forKey: "playbackDevice")
+        defaults.set(3, forKey: "playbackPair")
         defaults.set(true, forKey: "fallbackToSystemOutput")
         let output = OutputDevice(id: "speaker", device: 8, name: "Sample Output", channels: 2, rate: 48_000, buffer: 256, latency: 96)
         let panel = DeviceSettings(defaults: defaults, inventory: { ([output], 8) }).defaultAppStorage(defaults)
@@ -73,7 +73,7 @@ import Testing
             view.layoutSubtreeIfNeeded()
         }
         #expect(hasLatencyAndFallback())
-        #expect(defaults.integer(forKey: "monitorPair") == 3 && defaults.string(forKey: "monitorDevice") == "absent interface")
+        #expect(defaults.integer(forKey: "playbackPair") == 3 && defaults.string(forKey: "playbackDevice") == "absent interface")
         if let path = ProcessInfo.processInfo.environment["AUDIT_RECORDING_PREVIEWS"] {
             for (name, width, appearance) in [("compact", 520, NSAppearance.Name.darkAqua), ("standard", 690, .aqua)] {
                 window.setContentSize(.init(width: width, height: 760))
@@ -261,5 +261,98 @@ import Testing
         try #require(tracks.count == 2)
         #expect(tracks[0].input == previous && !tracks[0].monitorsInput)
         #expect(tracks[1].input == route && tracks[1].monitorsInput && !tracks[1].armed)
+    }
+}
+
+extension RecordingStartupPreferenceTests {
+    @Test func changingMacOutputsRequiresFreshLiveMonitorConfirmation() throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let speakers = OutputDevice(id: "speakers", device: 1, name: "Speakers", channels: 2, rate: 48_000, buffer: 128, latency: 96)
+        let phones = OutputDevice(id: "phones", device: 2, name: "Headphones", channels: 2, rate: 48_000, buffer: 256, latency: 128)
+        defaults.set(true, forKey: "fallbackToSystemOutput")
+        defaults.set("phones", forKey: "monitorDevice")
+        let bindings = EquipmentRole.Bindings(verifiedMonitor: .init(uid: "phones", first: 0))
+        defaults.set(try JSONEncoder().encode(bindings), forKey: EquipmentRole.localKey)
+        let live = try OutputRouting.liveRoute(defaults: defaults, devices: [speakers, phones], system: 1)
+        #expect(live.device == phones.device)
+        #expect(throws: TimelineFailure.self) { try OutputRouting.liveRoute(defaults: defaults, devices: [speakers], system: 1) }
+        defaults.removeObject(forKey: "monitorDevice")
+        #expect(throws: TimelineFailure.self) { try OutputRouting.liveRoute(defaults: defaults, devices: [speakers, phones], system: 1) }
+        #expect(try OutputRouting.liveRoute(defaults: defaults, devices: [speakers, phones], system: 2).device == 2)
+    }
+
+    @Test func projectRolesResolveIndependentlyOnEachMacAndNeverSubstituteMic() throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let project = ProjectPreferences(application: defaults, suite: suite)
+        let role = EquipmentRole(id: UUID(), name: "Guest", kind: .input, channels: 2)
+        let output = EquipmentRole(id: UUID(), name: "Studio", kind: .playback, channels: 2)
+        project.defaults.set(try JSONEncoder().encode([role, output]), forKey: EquipmentRole.libraryKey)
+        project.defaults.set(output.id.uuidString, forKey: "playbackRole")
+        let route = RecordingRoute(source: .role(role.id), firstChannel: 1, channels: 1)
+        let binding = EquipmentRole.Bindings(routes: [role.id: .init(uid: "studio-A", first: 2), output.id: .init(uid: "studio-A", first: 4)])
+        defaults.set(try JSONEncoder().encode(binding), forKey: EquipmentRole.localKey)
+        #expect(try EquipmentRole.resolved(route, defaults: project.defaults) == RecordingRoute(source: .device("studio-A"), firstChannel: 3, channels: 1))
+        #expect(OutputRouting.Request(defaults: project.defaults).pair == 5)
+        let otherName = UUID().uuidString
+        let other = try #require(UserDefaults(suiteName: otherName))
+        defer { other.removePersistentDomain(forName: otherName) }
+        other.set(project.defaults.data(forKey: EquipmentRole.libraryKey), forKey: EquipmentRole.libraryKey)
+        #expect(throws: TimelineFailure.self) { try EquipmentRole.resolved(route, defaults: other) }
+        let replacement = EquipmentRole.Bindings(routes: [role.id: .init(uid: "studio-B", first: 0)])
+        other.set(try JSONEncoder().encode(replacement), forKey: EquipmentRole.localKey)
+        #expect(try EquipmentRole.resolved(route, defaults: other).source == .device("studio-B"))
+        #expect(try EquipmentRole.resolved(route, defaults: project.defaults).source == .device("studio-A"))
+        let track = ArmedInput(track: UUID(), route: route, name: "Guest")
+        let choice = InputChoice(id: .device("studio-A"), name: "Interface", channels: 2)
+        #expect(throws: TimelineFailure.self) {
+            try EquipmentRole.inputs([track], defaults: project.defaults, available: [choice], maySkip: true)
+        }
+        let host = ArmedInput(track: UUID(), route: .init(source: choice.id, firstChannel: 0, channels: 1))
+        let resolved = try EquipmentRole.inputs([track, host], defaults: project.defaults, available: [choice], maySkip: true)
+        #expect(resolved.connected.map(\.track) == [host.track] && resolved.omitted == ["Guest"])
+    }
+
+    @Test func openingProjectRetainsRouteButNeverArmsInput() {
+        var track = TimelineTrack(name: "Guest")
+        track.input = RecordingRoute(source: .role(UUID()), firstChannel: 0, channels: 1)
+        track.armed = true
+        let reopened = TimelineProject(tracks: [track]).disarmingInputs()
+        #expect(!reopened.tracks[0].armed && reopened.tracks[0].input == track.input)
+    }
+}
+
+extension RecordingStartupPreferenceTests {
+    @Test(arguments: [44_100, 48_000, 96_000])
+    func loopbackSeparatesRoundTripCorrectionFromCaptureOrigin(rate: Int) throws {
+        let origin = -130, offset = 45
+        let pulse = LoopbackCalibration.burst().map { -$0 * 0.4 }
+        var input = [Float](repeating: 0, count: rate * 2)
+        for target in LoopbackCalibration.starts(rate) {
+            let index = target - origin + offset
+            input.replaceSubrange(index..<(index + pulse.count), with: pulse)
+        }
+        #expect(try LoopbackCalibration.offset(input, rate: rate, origin: origin) == offset)
+        input = [Float](repeating: 0, count: rate * 2)
+        #expect(throws: TimelineFailure.self) { try LoopbackCalibration.offset(input, rate: rate, origin: origin) }
+    }
+
+    @Test func localTimingCorrectionRequiresSameRateChannelAndBuffer() throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let route = RecordingRoute(source: .device("A"), firstChannel: 0, channels: 1)
+        let input = InputChoice(id: route.source, name: "Studio", channels: 2, rate: 48_000, buffer: 128)
+        let device = OutputDevice(id: "B", device: 2, name: "Test", channels: 2, rate: 48_000, buffer: 128, latency: 22)
+        func path() -> InputCalibration.Path? {
+            InputCalibration.path(route, rate: 48_000, defaults: defaults, inputs: [input], outputs: [device], system: 2)
+        }
+        let active = try #require(path())
+        try InputCalibration(path: active, frames: 44, date: .distantPast, measured: true).save(to: defaults)
+        defaults.set(-9, forKey: InputCalibration.offsetKey)
+        func correction(_ hz: Double) -> InputCalibration.Result {
+            InputCalibration.correction(for: route, rate: hz, path: path(), defaults: defaults, inProject: true)
+        }
+        #expect(correction(48_000).total == 35)
+        #expect(correction(44_100).total == -9)
+        defaults.set(256, forKey: "outputBufferFrames")
+        #expect(correction(48_000).total == -9)
     }
 }

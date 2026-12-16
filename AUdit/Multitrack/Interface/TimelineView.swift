@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 struct TimelineView: View {
     @Bindable var session: TimelineSession
     @AppStorage("showMeter") private var showMeter = true
+    @AppStorage("layout.projectControls") private var showProjectControls = true
+    @AppStorage(WaveformWindowLayout.overview) private var overview = false
+    @AppStorage(WaveformWindowLayout.inspector) private var inspector = false
+    @AppStorage(WaveformWindowLayout.analysis) private var analysis = false
     @AppStorage("showEditorTransport") private var showEditorTransport = true
     private var display = EditorDisplay()
 
@@ -15,6 +19,14 @@ struct TimelineView: View {
             }
         }
         .editComparison(target: .project(session))
+        .onChange(of: overview) { session.panels.overview = overview }
+        .onChange(of: inspector) { session.panels.present(inspector ? .beside : .closed, in: session) }
+        .onChange(of: analysis) {
+            if let document = session.analysisDocument, AnalysisWindows.paneIsOpen(document) != analysis {
+                if analysis { document.analysisPresentation?.pane = AnalysisWindows.model(document) }
+                else { AnalysisWindows.perform(.toggleAnalysisPane, document: document) }
+            }
+        }
         // A track dialog can be launched from the timeline browser. Give the dialog's finish
         // handler and the browser a chance to restore their focus after it closes.
         .sheet(item: $session.trackDialog, onDismiss: {
@@ -26,9 +38,9 @@ struct TimelineView: View {
         .sheet(item: $session.navigationDialog, onDismiss: session.stopNamedRangeAudition) { dialog in
             switch dialog {
             case .position:
-                NavigationFields(rate: session.rate, frameCount: session.duration, entry: .position(session.currentPosition()) { session.seek($0) })
+                NavigationFields(rate: session.rate, frameCount: session.duration, origin: "Project", clock: session.project.programmeClock, entry: .position(session.currentPosition()) { session.seek($0) })
             case .selection:
-                NavigationFields(rate: session.rate, frameCount: session.duration, entry: .selection(session.selection) { session.selection = $0 })
+                NavigationFields(rate: session.rate, frameCount: session.duration, origin: "Project", clock: session.project.programmeClock, entry: .selection(session.selection) { session.selection = $0 })
             case .nameRange(let frames):
                 NamedRangeNameSheet(frames: frames, rate: session.rate, renaming: false,
                                     apply: { session.saveNamedRange($0, frames: frames) }, name: "")
@@ -58,20 +70,12 @@ struct TimelineView: View {
 
     private func editorLayout(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    projectMenus(compact: compact)
-                    Spacer(minLength: 12)
-                    masterMeters(horizontal: false)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    projectMenus(compact: compact)
-                    masterMeters(horizontal: compact)
-                }
+            if showProjectControls {
+                projectControls(compact: compact)
+            } else {
+                Button("Show Project Controls", systemImage: "chevron.down") { showProjectControls = true }
+                    .accessibilityIdentifier("layout.expandProject").padding(.horizontal, 12).padding(.vertical, 4)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, compact ? 6 : 12)
             // An incomplete project remains open for recovery. Surface the missing-media state
             // alongside the editor so the user can relink it.
             if !session.project.missingMedia.isEmpty {
@@ -190,10 +194,37 @@ struct TimelineView: View {
                     Button("Show Recorded Takes") { session.showRecordedTakes() }
                 }.fixedSize()
             }
-            .padding(.horizontal, 12).padding(.bottom, compact ? 8 : 12)
+            .controlSize(compact ? .small : display.controlSize)
+            .padding(.horizontal, 10).padding(.bottom, compact ? 5 : 12)
         }
         .task { await session.refreshInputs() }
 
+    }
+
+    private func projectControls(compact: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                collapse
+                projectMenus(compact: compact, overflow: false)
+                masterMeters(horizontal: false)
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    collapse
+                    projectMenus(compact: true, overflow: true)
+                }
+                masterMeters(horizontal: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, compact ? 4 : 8)
+    }
+
+    private var collapse: some View {
+        Button("Hide Project Controls", systemImage: "chevron.up") { showProjectControls = false }
+            .labelStyle(.iconOnly).accessibilityIdentifier("layout.collapseProject")
+            .helpTag("Collapse the project menus and master meters.")
     }
 
     private func liveEditorMenu(for insert: PluginInsert, owner: String) -> some View {
@@ -227,7 +258,7 @@ struct TimelineView: View {
         }.disabled(session.busy).padding(.horizontal, 12)
     }
 
-    private func projectMenus(compact: Bool) -> some View {
+    private func projectMenus(compact: Bool, overflow: Bool) -> some View {
         HStack {
             Menu("Tracks", systemImage: "waveform") {
                 Button("Add Track (\(session.newTrackFormat == .mono ? "Mono" : "Stereo"))") { session.addTrack() }
@@ -280,10 +311,16 @@ struct TimelineView: View {
                     .disabled(session.project.pluginDescriptors.isEmpty)
                 Button("Export Mix…") { session.showAudioExport(.project) }.disabled(!session.canPerform(.exportSound))
             }
-            TimelineWorkspaceButtons(session: session)
+            if overflow {
+                Menu("More") { TimelineWorkspaceButtons(session: session).actions }
+                    .accessibilityIdentifier("layout.projectMore")
+            } else {
+                TimelineWorkspaceButtons(session: session)
+            }
         }
         .disabled(!session.editingAvailable && !session.canPerform(.exportSound))
-        .controlSize(compact ? .regular : display.controlSize)
+        .controlSize(overflow ? .small : compact ? .regular : display.controlSize)
+        .labelStyle(ProjectMenuLabel(icons: !overflow))
     }
 
     @ViewBuilder private func masterMeters(horizontal: Bool) -> some View {
@@ -292,7 +329,7 @@ struct TimelineView: View {
             layout {
                 ForEach(0..<2, id: \.self) { channel in
                     TimelineMasterMeter(session: session, channel: channel)
-                        .frame(width: display.numericMeters ? 172 : 128)
+                        .frame(width: display.numericMeters ? 190 : 135)
                 }
             }
         }
@@ -327,54 +364,20 @@ struct TimelineView: View {
     }
 
     @ViewBuilder private func readout(compact: Bool) -> some View {
-        if compact && !session.captureStarting && !session.recording && !session.checkingInputs {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { positionReadout; selectionReadout }.fixedSize()
-                VStack(alignment: .leading, spacing: 2) { positionReadout; selectionReadout }
-            }
-        } else {
-            detailedReadout
-        }
-    }
-
-    private var detailedReadout: some View {
-        VStack(alignment: .trailing, spacing: 2) {
-            if session.captureStarting && !session.recording && !session.checkingInputs {
-                RecordingLeadInView(schedule: session.cueSchedule, preparing: session.status)
-            } else {
-                positionReadout
-            }
-            if session.recording || session.checkingInputs {
+        if session.captureStarting && !session.recording && !session.checkingInputs {
+            RecordingLeadInView(schedule: session.cueSchedule, preparing: session.status)
+        } else if session.recording || session.checkingInputs {
+            VStack(alignment: .trailing, spacing: 2) {
+                let text = session.recording ? "Recording" : session.status
+                let time = EditorTime.string(frame: session.position, rate: session.rate)
+                Text("\(text)  \(time)").font(display.timeFont.weight(.semibold))
+                    .accessibilityLabel("Transport").accessibilityValue("\(text), \(time)")
                 if let problem = session.monitorStatus { Text(problem).font(.caption).foregroundStyle(.secondary) }
                 RecordingInputPeakView(peak: session.inputPeak, meters: session.playbackPeakHold.input, compact: true).frame(minWidth: 160)
-            } else if !session.captureStarting {
-                selectionReadout
             }
+        } else {
+            EditorTimeReadout(target: .project(session), showsDuration: !compact)
         }
-    }
-
-    private var positionReadout: some View {
-        let text = session.recording ? "Recording" : session.status
-        let time = EditorTime.string(frame: session.position, rate: session.rate)
-        return Text("\(text)  \(time)")
-            .font(display.timeFont.weight(.semibold))
-            .accessibilityLabel("Transport")
-            .accessibilityValue("\(text), \(time)")
-    }
-
-    private var selectionReadout: some View {
-        let start = EditorTime.string(frame: session.selection.lowerBound, rate: session.rate)
-        let end = EditorTime.string(frame: session.selection.upperBound, rate: session.rate)
-        let length = EditorTime.string(frame: session.selection.count, rate: session.rate)
-        return Button {
-            session.perform(.setSelection)
-        } label: {
-            Text("\(start) – \(end)").font(display.timeFont)
-        }
-        .buttonStyle(.borderless)
-        .disabled(!session.canPerform(.setSelection))
-        .accessibilityLabel("Edit selected time range")
-        .accessibilityValue("\(session.selection.lowerBound) to \(session.selection.upperBound) frames, length \(length)")
     }
 
     private var targetLabel: String {
@@ -481,5 +484,15 @@ private struct TimelineLanes: View {
                 }
             } else { content }
         }
+    }
+}
+
+private struct ProjectMenuLabel: LabelStyle {
+    let icons: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            if icons { configuration.icon }
+            configuration.title
+        }.fixedSize()
     }
 }

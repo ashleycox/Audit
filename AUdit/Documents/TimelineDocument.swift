@@ -118,7 +118,7 @@ final class TimelineDocument: ConcurrentDocument {
     }
 
     func attach(_ timeline: TimelineSession) {
-        if let saved = snapshot.withLock({ $0 }) { timeline.load(saved) }
+        if let saved = snapshot.withLock({ $0 }) { timeline.load(saved.disarmingInputs()) }
         snapshot.withLock { $0 = timeline.project }
         timeline.undoManager = undoManager
         timeline.undoHistory = undoHistory

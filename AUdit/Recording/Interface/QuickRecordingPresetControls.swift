@@ -68,6 +68,10 @@ struct QuickRecordingPresetEditor: View {
     @State private var routeError: String?
     @State private var saveError: String?
     @State private var inputReady = false
+    @State private var suggest: Bool
+    @State private var trigger: CapturePlan.Trigger
+    @State private var threshold: Double
+    @State private var history: Double
 
     private var canUseRoute: Bool {
         guard let route else { return false }
@@ -82,6 +86,10 @@ struct QuickRecordingPresetEditor: View {
         _name = State(initialValue: preset?.name ?? "")
         _route = State(initialValue: preset?.route)
         _rate = State(initialValue: preset?.rate ?? 48_000)
+        _suggest = State(initialValue: preset?.suggestion != nil)
+        _trigger = State(initialValue: preset?.suggestion?.trigger ?? .manual)
+        _threshold = State(initialValue: preset?.suggestion?.thresholdDB ?? -36)
+        _history = State(initialValue: preset?.suggestion?.historySeconds ?? 2)
     }
 
     var body: some View {
@@ -93,6 +101,20 @@ struct QuickRecordingPresetEditor: View {
             Picker("Sample rate", selection: $rate) {
                 ForEach(DocumentDefaults.rates, id: \.self) { Text("\($0, format: .number) Hz").tag($0) }
             }.accessibilityIdentifier("quickRecording.presetRate")
+            Toggle("Suggest a trigger and history", isOn: $suggest).accessibilityIdentifier("quickRecording.suggest")
+            if suggest {
+                Picker("Suggested trigger", selection: $trigger) {
+                    ForEach([CapturePlan.Trigger.manual, .level], id: \.self) { Text($0.rawValue).tag($0) }
+                }.accessibilityIdentifier("quickRecording.suggestTrigger")
+                if trigger == .level {
+                    TextField("Suggested threshold (dBFS)", value: $threshold, format: .number)
+                        .accessibilityIdentifier("quickRecording.suggestThreshold")
+                }
+                TextField("Suggested history (seconds)", value: $history, format: .number)
+                    .accessibilityIdentifier("quickRecording.suggestHistory")
+                Text("Choose Load Trigger in Quick Recording to use this suggestion. Quick Record still starts immediately.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let error = saveError ?? routeError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack(spacing: 8) {
                 Spacer()
@@ -113,7 +135,8 @@ struct QuickRecordingPresetEditor: View {
 
     private func save() {
         guard canUseRoute, let route else { return }
-        let value = QuickRecordingPreset(id: preset?.id ?? UUID(), name: name, route: route, rate: rate)
+        let suggestion = suggest ? QuickRecordingPreset.Suggestion(trigger: trigger, thresholdDB: threshold, historySeconds: history) : nil
+        let value = QuickRecordingPreset(id: preset?.id ?? UUID(), name: name, route: route, rate: rate, suggestion: suggestion)
         do {
             var library = QuickRecordingPresets(in: defaults)
             try library.save(value, editing: preset != nil, in: defaults)

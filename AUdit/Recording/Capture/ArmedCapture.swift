@@ -5,7 +5,7 @@ import Synchronization
 /// One-shot controls live in the window. A later Dock or menu recording should
 /// never silently reuse a scheduled start, duration limit or input threshold.
 struct CapturePlan: Sendable, Equatable {
-    enum Trigger: String, CaseIterable, Sendable {
+    enum Trigger: String, Codable, CaseIterable, Sendable {
         case immediate = "Immediately", manual = "When I start writing", level = "At input level"
     }
 
@@ -43,6 +43,9 @@ final class ArmedCapture: @unchecked Sendable {
     private let failure = Atomic<OSStatus>(noErr)
     private let inputFrames = Atomic<Int64>(0)
     private let accepted = Atomic<Int64>(0)
+    private let persisted = Atomic<Int64>(0)
+    var storedFrames: Int64 { persisted.load(ordering: .acquiring) }
+    let immediate: Bool
     private let queue = DispatchQueue(label: "AUdit.ArmedCapture", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
     // Written solely by the producer.
@@ -55,7 +58,7 @@ final class ArmedCapture: @unchecked Sendable {
     init(plan: CapturePlan, rate: Double, channels: Int, route: Range<Int>, limit: Int64?,
          consume: @escaping (UnsafePointer<Float>, Int, Int) -> OSStatus) throws {
         try plan.validate()
-        guard plan.trigger != .immediate, (1...768_000).contains(rate), (1...256).contains(channels),
+        guard (1...768_000).contains(rate), (1...256).contains(channels),
               !route.isEmpty, route.lowerBound >= 0, route.upperBound <= channels, (limit ?? 1) > 0 else {
             throw AudioEditError.invalidParameter
         }
@@ -63,7 +66,9 @@ final class ArmedCapture: @unchecked Sendable {
         self.route = route
         self.consume = consume
         self.limit = Int(limit ?? Int64.max)
-        history = min(Int((plan.historySeconds * rate).rounded()), self.limit - 1)
+        immediate = plan.trigger == .immediate
+        history = immediate ? 0 : min(Int((plan.historySeconds * rate).rounded()), self.limit - 1)
+        if immediate { origin = 0 }
         threshold = plan.trigger == .level ? pow(10, Float(plan.thresholdDB) / 20) : nil
         // Reserve a second of writer headroom in addition to the rolling
         // history. Reject very large aggregate devices before allocating.
@@ -155,6 +160,7 @@ final class ArmedCapture: @unchecked Sendable {
                 return
             }
             written += count
+            persisted.store(Int64(written), ordering: .releasing)
             start += count
             returned.store(start, ordering: .releasing)
         }

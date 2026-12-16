@@ -26,6 +26,8 @@ enum EditingSheetShortcuts {
             action("clipboards.replace", "Replace Selection", "r"), action("clipboards.overwrite", "Overwrite", "o"),
             action("clipboards.recall", "Recall", "c"), action("clipboards.cancel", "Cancel"),
             action("takes.lanes", "Take lanes", verb: "Focus"),
+            action("takes.previous", "Previous Take", "b"), action("takes.next", "Next Take", "n"),
+            action("takes.compare", "Hold to Compare", "h"), action("takes.undo", "Undo Passage", "z"),
             action("takes.first", "Start frame", verb: "Focus"), action("takes.last", "Finish frame", verb: "Focus"),
             action("takes.fade", "Crossfade (ms)", verb: "Focus"), action("takes.whole", "Whole Take", "w"),
             action("takes.link", "Linked microphones", "g"), action("takes.context", "In mix", "m"),
@@ -59,7 +61,7 @@ enum EditingSheetShortcuts {
         controls("Sample Editor", ["Previous", "Next", "Set Value", "Interpolate", "Find Next Jump", "Play Original",
                                    "Play Repair", "Stop", "Revert All", "Cancel", "Apply", "Channel", "View", "Scale", "Context", "Undo", "Redo", "Previous Jump", "Difference", "Repair length"],
                  fields: ["Frame", "Sample", "Minimum jump", "Repair frames"])
-        controls("Effects Rack", ["Bypass rack", "Freeze", "Add Effect", "Add Plug-ins…", "Channels", "Move Up",
+        controls("Effects Rack", ["Bypass rack", "Freeze", "Add Effect", "Add Plug-ins…", "Channels", "Insertion range", "Step channels", "Move Up",
                                   "Move Down", "Remove", "Bypass step", "Use Selection", "Use Entire Clip", "Edit Plug-in…",
                                   "Play Original", "Play Rack", "Stop", "Match loudness", "Cancel", "Apply"])
         let timing = ["Add", "Update", "Remove", "Clear", "Play Original", "Play Corrected", "Stop", "Cancel", "Apply", "Channel", "Undo", "Redo", "Review", "Previous Suspect", "Next Suspect", "Find Nearest Point", "Previous Page", "Next Page", "Loop at point", "Keep Manual Changes and Merge", "Replace All Points"]

@@ -66,6 +66,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         InterfaceShortcuts.shared.register(EditingSheetShortcuts.targets)
         InterfaceShortcuts.shared.register(TrackShortcutCatalogue.targets)
         InterfaceShortcuts.shared.register(WaveformShortcutCatalogue.targets)
+        InterfaceShortcuts.shared.register(RecordingShortcutCatalogue.targets)
         InterfaceShortcuts.shared.register(SettingsReviewShortcuts.targets)
         InterfaceShortcuts.shared.register(AnalysisFindingsView.shortcutTargets)
         InterfaceShortcuts.shared.register(AnalysisBrowser.measurementShortcutTargets)
@@ -150,7 +151,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             ShortcutTarget(kind: "menu", context: "View", name: "Read SMPTE Timecode", action: "Choose")
         ]))
         add([.toggleSelectionControls, .toggleTransportControls, .toggleTimelineTrackHeaders,
-             .configureTimelineTrackHeaders, .toggleTimelineRulerScrub], to: view)
+             .configureTimelineTrackHeaders, .toggleTimelineRulerScrub, .restoreVisibleControls], to: view)
         view.addItem(.separator())
         command(.browseNamedRanges, in: view)
         let viewSelection = submenu("Selection", in: view, previousPath: ["View", "Selection, Cues and Zoom"])
@@ -422,7 +423,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             _ = history.step(cmd)
             return
         }
-        if cmd == .toggleSelectionControls || cmd == .toggleTransportControls {
+        if cmd == .toggleSelectionControls || cmd == .toggleTransportControls || cmd == .restoreVisibleControls {
             (editor.map(SelectionEndsTarget.waveform) ?? timeline.map(SelectionEndsTarget.project))?.toggleWindowControl(cmd)
             return
         }
@@ -456,7 +457,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             return macro.canStart(in: AnalysisWindows.model(document))
         }
         if item.action == #selector(dispatch(_:)), let raw = item.representedObject as? String, let cmd = EditorCommand(rawValue: raw) {
-            if cmd == .toggleSelectionControls || cmd == .toggleTransportControls {
+            if cmd == .toggleSelectionControls || cmd == .toggleTransportControls || cmd == .restoreVisibleControls {
                 guard let target = editor.map(SelectionEndsTarget.waveform) ?? timeline.map(SelectionEndsTarget.project),
                       keyWindow()?.attachedSheet == nil else { return false }
                 item.state = target.windowControlIsVisible(cmd) ? .on : .off
@@ -628,6 +629,18 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     func paletteTitle(_ command: EditorCommand, in window: NSWindow?) -> String {
         command.title(in: (window?.windowController?.document as? NSDocument))
+    }
+
+    /// Read the installed menu hierarchy so that changing a menu name
+    /// cannot leave a second, stale path in Run Command.
+    func commandLocation(_ command: EditorCommand) -> String {
+        var menu = paletteItem(command).menu
+        var titles: [String] = []
+        while let current = menu, current !== NSApp.mainMenu {
+            if !current.title.isEmpty { titles.append(current.title) }
+            menu = current.supermenu
+        }
+        return titles.isEmpty ? "Editor" : titles.reversed().joined(separator: " → ")
     }
 
     private func paletteItem(_ command: EditorCommand) -> NSMenuItem {

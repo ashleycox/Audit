@@ -68,7 +68,7 @@ struct TrackInspector: View {
                         }
                     }
                     Toggle("Arm for recording", isOn: $armed).disabled(source == nil || locked)
-                    if case .device = source {
+                    if source?.isHardware == true {
                         Toggle("Monitor input through track effects", isOn: $monitor)
                     }
                     Button("Refresh Inputs") { Task { await session.refreshInputs() } }
@@ -131,7 +131,7 @@ struct TrackInspector: View {
             $0.armed = armed && route != nil && !locked
             // Direct input monitoring is available only for a hardware device. Clear the saved
             // monitor flag when assigning another source.
-            if case .device = source { $0.monitorsInput = monitor } else { $0.monitorsInput = false }
+            if source?.isHardware == true { $0.monitorsInput = monitor } else { $0.monitorsInput = false }
             $0.input = route
         }
         dismiss()

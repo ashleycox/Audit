@@ -25,6 +25,28 @@ import Foundation
             add(.display, signal.key("meterRelative"), "\(name) meter units", false, "dB LU relative")
             add(.display, signal.key("meterReference"), "\(name) meter reference", -18, "dB LU")
         }
+        add(.devices, EquipmentRole.libraryKey, "Equipment roles", nil, "input playback monitor channels local mapping")
+        add(.devices, EquipmentRole.localKey, "Device on this Mac", nil, "hardware binding channels")
+        add(.devices, "playbackRole", "Playback role", "")
+        add(.devices, "monitorRole", "Input monitoring role", "")
+        add(.devices, "recordAvailableInputs", "Skip unavailable inputs on armed tracks", false)
+        add(.devices, "recordWithoutMonitor", "Record without software monitoring if the output is unavailable", false)
+        add(.recording, InputCalibration.key, "Loopback calibration", nil, "latency delay microphone interface")
+        add(.recording, InputCalibration.offsetKey, "Project offset (frames)", 0, "advance delay timing")
+        add(.recording, "projectRecordingOwnInput", "Choose a separate input for new tracks", false)
+        add(.recording, "projectRecordingInput", "New project tracks", nil, "preferred input channels")
+        for use in RecordingWarningOptions.Use.allCases where use != .waveform {
+            let prefix = use.rawValue + " · "
+            add(.recording, use.key("separate"), "Separate warnings for " + use.rawValue, false)
+            add(.recording, use.key(RecordingWarningOptions.enabledKey), prefix + "Record input warnings", true)
+            add(.recording, use.key(RecordingWarningOptions.thresholdKey), prefix + "Quiet input threshold (dBFS)", -60.0)
+            add(.recording, use.key(RecordingWarningOptions.delayKey), prefix + "Quiet input warning delay (seconds)", 2.0)
+            add(.recording, use.key(RecordingWarningOptions.dropoutKey), prefix + "Minimum live dropout (milliseconds)", 5.0)
+        }
+        add(.recording, "takePattern", "Take name pattern", "", "counter track date")
+        add(.recording, "takeSplitRule", "Split take files", TakeFilePolicy.Rule.single.rawValue)
+        add(.recording, "takeSplitSeconds", "Seconds per part", 3600)
+        add(.recording, "takeSplitMB", "Maximum MB per part", 1000)
         return entries
     }
 }

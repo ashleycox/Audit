@@ -103,6 +103,11 @@ struct WaveRecorder: View {
             }
             RecordingRouteFields(route: $route, error: Binding(get: { model.error }, set: { model.error = $0 }))
                 .disabled(model.busy || model.active)
+            if let route {
+                RecordingPathView(targets: [.init(name: model.maximumDuration == nil ? "Insert" : "Selection", route: route)],
+                                  rate: model.sampleRate, defaults: model.defaults,
+                                  active: model.active ? model.meters.current : nil)
+            }
             if model.starting { RecordingLeadInView(schedule: model.cueSchedule) }
             if model.active {
                 RecordingInputPeakView(peak: model.peak, meters: model.meters)

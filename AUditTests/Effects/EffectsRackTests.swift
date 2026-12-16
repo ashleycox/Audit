@@ -71,3 +71,64 @@ extension EffectsRackTests {
         #expect(original.samples(channel: 1, in: 0..<4) == [1, 2, 3, 4])
     }
 }
+
+extension EffectsRackTests {
+    @MainActor @Test func retargetingSplitStepKeepsItsExactRangesThroughFreezeAndReopen() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let audio = try AudioClip(samples: [[1, 2, 3, 4], [5, 6, 7, 8]], sampleRate: 48000)
+        let step = RackStep(processor: .effect(.init(title: WaveEffect.invert.rawValue, values: [:])),
+                            ranges: [0..<1, 2..<4], channels: [0])
+        let model = RackEditor(audio: audio, defaults: .standard)
+        model.plan.steps = [step]
+        model.selected = step.id
+        model.retarget(step.id, channels: [1])
+        #expect(model.channels == [0, 1])
+        model.add(.effect(.init(title: WaveEffect.gain.rawValue, values: ["value": 0])))
+        model.plan.steps.swapAt(0, 1)
+        model.plan.steps[0].bypassed = true
+        model.plan.frozen = true
+        let result = try await model.plan.render(audio)
+        let id = UUID()
+        let project = TimelineProject(tracks: [.init(name: "Part", regions: [.init(asset: id, name: "Sound", start: 0, source: 0..<4)])],
+                                      assets: [id: result])
+        try TimelineArchive.write(project, to: folder)
+        let reopened = try #require(try TimelineArchive.read(from: folder).assets[id])
+        #expect(reopened.rack?.plan.steps.last?.ranges == step.ranges)
+        #expect(reopened.rack?.plan.steps.last?.channels == [1])
+        #expect(reopened.samples(channel: 0, in: 0..<4) == [1, 2, 3, 4])
+        #expect(reopened.samples(channel: 1, in: 0..<4) == [-5, 6, -7, -8])
+    }
+
+    @MainActor @Test func invalidRackStepsCannotReplaceAnExistingStepOrChangeSelection() async throws {
+        let model = RackEditor(audio: try .silence(frames: 32, sampleRate: 48000, channels: 1), defaults: .standard)
+        model.add(.effect(.init(title: WaveEffect.invert.rawValue, values: [:])))
+        let original = model.plan, selected = model.selected
+        for item in [WaveEffect.pan.rawValue, CatalogEffect.time.rawValue, CatalogEffect.voiceOver.rawValue,
+                     CatalogEffect.resample.rawValue, CatalogEffect.doppler.rawValue, CatalogEffect.trimSilence.rawValue] {
+            model.add(.effect(.init(title: item, values: [:])))
+            #expect(!model.message.isEmpty)
+        }
+        model.add(.effect(.init(title: WaveEffect.echo.rawValue, values: ["tail": 1])))
+        var insert = PluginInsert(descriptor: PluginCatalog.builtInEffects[0])
+        insert.channelTarget = .left
+        model.add(.plugin(insert))
+        #expect(model.plan == original && model.selected == selected)
+        #expect(model.task == nil)
+        insert.channelTarget = nil
+        model.add(.plugin(insert))
+        await model.task?.value
+        #expect(model.plan.steps.count == 2, "\(model.message)")
+    }
+
+    @MainActor @Test func removingLastStepSelectsItsImmediateNeighbour() throws {
+        let model = RackEditor(audio: try .silence(frames: 24, sampleRate: 48000, channels: 2), defaults: .standard)
+        for _ in 0..<4 { model.add(.effect(.init(title: WaveEffect.invert.rawValue, values: [:]))) }
+        let original = model.plan.steps
+        model.remove()
+        #expect(model.selected == original[2].id)
+        model.selected = original[1].id
+        model.remove()
+        #expect(model.selected == original[2].id)
+    }
+}

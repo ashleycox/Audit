@@ -83,6 +83,7 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         for action in EditingSheetShortcuts.actions {
             if let key = action.key { keys[action.target] = [ShortcutChord(key)] }
         }
+        keys[ShortcutTarget(.restoreVisibleControls)] = [ShortcutChord("0", [.command, .option, .shift])]
         keys[ShortcutTarget(.projectSettings)] = [ShortcutChord(",", [.command, .option])]
         keys[ShortcutTarget(.sampleEditor)] = [ShortcutChord("p", [.command, .option])]
         keys[ShortcutTarget(.effectsRack)] = [ShortcutChord("e", [.command, .option])]

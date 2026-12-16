@@ -50,6 +50,7 @@ struct SelectionEndWaveform: View {
     let selection: Range<Int>
     let boundary: Int
     let start: Bool
+    var centred = false
     @State private var rendered: (Request, WaveformPeaks)?
     @State private var unavailable: Request?
     private var display = EditorDisplay()
@@ -114,11 +115,16 @@ struct SelectionEndWaveform: View {
     private func draw(_ canvas: GraphicsContext, size: CGSize) {
         canvas.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.065, green: 0.085, blue: 0.11)))
         guard !context.isEmpty, size.width > 2 else { return }
-        let scale = WaveformTimeScale(range: context, width: size.width)
+        // When reviewing a join, reserve blank space at file edges. The
+        // join stays at the visual centre even if only one side is audible.
+        let reach = max(boundary - context.lowerBound, context.upperBound - boundary)
+        let width = centred && reach > 0 ? size.width * CGFloat(context.count) / (2 * CGFloat(reach)) : size.width
+        let scale = WaveformTimeScale(range: context, width: width)
+        let offset = centred ? size.width / 2 - scale.x(at: boundary) : 0
         let portion = selection.clamped(to: context)
         if !portion.isEmpty {
-            let x = scale.x(at: portion.lowerBound)
-            let highlight = CGRect(x: x, y: 0, width: scale.x(at: portion.upperBound) - x, height: size.height)
+            let x = offset + scale.x(at: portion.lowerBound)
+            let highlight = CGRect(x: x, y: 0, width: offset + scale.x(at: portion.upperBound) - x, height: size.height)
             canvas.fill(Path(highlight), with: .color(.blue.opacity(display.highContrast ? 0.44 : 0.26)))
         }
 
@@ -132,12 +138,12 @@ struct SelectionEndWaveform: View {
             let channels = source.channels.compactMap { peaks.channels.indices.contains($0) ? peaks.channels[$0] : nil }
             if let bins = channels.first, !bins.isEmpty {
                 let amplitude = size.height * 0.43
-                let step = size.width / CGFloat(bins.count)
+                let step = width / CGFloat(bins.count)
                 let path = Path { path in
                     for index in bins.indices {
                         let low = channels.reduce(Float(0)) { min($0, $1[index].low) }
                         let high = channels.reduce(Float(0)) { max($0, $1[index].high) }
-                        let x = (CGFloat(index) + 0.5) * step
+                        let x = offset + (CGFloat(index) + 0.5) * step
                         path.move(to: CGPoint(x: x, y: middle - CGFloat(min(1, high)) * amplitude))
                         path.addLine(to: CGPoint(x: x, y: middle - CGFloat(max(-1, low)) * amplitude))
                     }
@@ -145,7 +151,7 @@ struct SelectionEndWaveform: View {
                 canvas.stroke(path, with: .color(WaveColour.jade.color), lineWidth: max(1, step))
             }
         }
-        let x = min(size.width - 2, max(2, scale.x(at: boundary)))
+        let x = min(size.width - 2, max(2, offset + scale.x(at: boundary)))
         EditorGuide.bracket(in: canvas, x: x, top: 3, bottom: size.height - 3, startsSelection: start,
                             width: display.guideWidth, ink: .white, backing: .black)
     }

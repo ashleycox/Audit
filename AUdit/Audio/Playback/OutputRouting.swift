@@ -49,16 +49,35 @@ enum OutputRouting {
         let pair: Int
         let buffer: UInt32
         let fallback: Bool
+        let role: String?
+        let unresolved: Bool
 
         init(monitoring: Bool = false, defaults: UserDefaults) {
             let prefix = monitoring ? "monitor" : "playback"
-            uid = defaults.string(forKey: prefix + "Device") ?? ""
-            pair = max(0, defaults.integer(forKey: prefix + "Pair"))
+            let choice = defaults.string(forKey: prefix + "Role") ?? ""
             buffer = UInt32(exactly: defaults.integer(forKey: "outputBufferFrames")) ?? 0
-            fallback = defaults.bool(forKey: "fallbackToSystemOutput")
+            fallback = !monitoring && defaults.bool(forKey: "fallbackToSystemOutput")
+            if choice.isEmpty {
+                uid = defaults.string(forKey: prefix + "Device") ?? ""
+                pair = max(0, defaults.integer(forKey: prefix + "Pair"))
+                role = nil
+                unresolved = false
+            } else {
+                let kind: EquipmentRole.Kind = monitoring ? .monitor : .playback
+                let selected = EquipmentRole.library(defaults).first { $0.id.uuidString == choice && $0.kind == kind }
+                let binding = selected.flatMap { EquipmentRole.bindings(defaults).routes[$0.id] }
+                role = selected?.name ?? "Missing role"
+                uid = binding?.uid ?? ""
+                let first = binding?.first ?? -1
+                unresolved = uid.isEmpty || !(0...254).contains(first)
+                pair = unresolved ? 0 : first + 1
+            }
         }
 
         func resolve(_ lookup: (String) throws -> AudioDeviceID?) throws -> Route {
+            if unresolved && !fallback {
+                throw TimelineFailure.invalid("Map “\(role ?? "Output")” on this Mac in Audio Devices & Monitoring.")
+            }
             guard !uid.isEmpty else { return Route(pair: pair, buffer: buffer) }
             if let device = try lookup(uid) { return Route(device: device, pair: pair, buffer: buffer) }
             guard fallback else {
@@ -75,7 +94,8 @@ enum OutputRouting {
                     return device.name + " · Saved channel pair unavailable"
                 }
                 let status = uid.isEmpty ? "Mac output · " : route.device == nil ? "Mac fallback · " : ""
-                return status + device.name + " · " + route.channels
+                let prefix = role.map { $0 + " · " } ?? ""
+                return prefix + (unresolved ? "Mac fallback · " : status) + device.name + " · " + route.channels
             } catch { return error.localizedDescription }
         }
     }
@@ -83,6 +103,19 @@ enum OutputRouting {
     static func route(monitoring: Bool, defaults: UserDefaults = .standard,
                       resolve: (String) throws -> AudioDeviceID? = deviceID(for:)) throws -> Route {
         try Request(monitoring: monitoring, defaults: defaults).resolve(resolve)
+    }
+
+    /// Never let the engine follow a system-default switch with a live mic.
+    /// The physical output and selected pair have to match the local choice.
+    static func liveRoute(defaults: UserDefaults, devices: [OutputDevice], system: AudioDeviceID) throws -> Route {
+        let request = Request(monitoring: true, defaults: defaults)
+        let selected = try request.resolve { uid in devices.first { $0.id == uid }?.device }
+        guard let device = devices.first(where: { $0.device == (selected.device ?? system) }),
+              selected.pair == 0 || selected.pair < device.channels,
+              EquipmentRole.bindings(defaults).verifiedMonitor == .init(uid: device.id, first: selected.pair) else {
+            throw TimelineFailure.invalid("Confirm the live monitoring output and channels in Audio Devices & Monitoring before enabling an input monitor.")
+        }
+        return Route(device: device.device, pair: selected.pair, buffer: selected.buffer)
     }
 
     private static func deviceID(for uid: String) throws -> AudioDeviceID? {

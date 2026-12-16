@@ -37,20 +37,47 @@ struct TimelineClipGeometry: Equatable {
         return CGRect(x: box.minX + 1, y: box.minY + 1, width: box.width - 2, height: labelHeight)
     }
 
+    /// A crossfade has two source rectangles but only one title row.
+    /// Allocate the overlap once, with the frontmost clip taking precedence
+    /// at a shared start. Suppress a label that cannot fit an ellipsis.
+    func titleBoxes(for clips: [TimelineRegion]) -> [UUID: CGRect] {
+        var right = size.width
+        var result = [UUID: CGRect]()
+        for clip in clips.sorted(by: { $0.start < $1.start }).reversed() {
+            guard var box = labelBox(for: clip) else { continue }
+            box.size.width = min(box.width, right - box.minX - 2)
+            guard box.width >= 32 else { continue }
+            right = box.minX
+            result[clip.id] = box
+        }
+        return result
+    }
+
     func crossfadeHandle(at frame: Int) -> CGRect? {
         guard showsLabels, frame > visible.lowerBound, frame < visible.upperBound else { return nil }
         return CGRect(x: x(at: frame) - 7, y: 4, width: 14, height: labelHeight)
     }
 
+    /// At long zoom ranges the title may be narrower than a legible
+    /// label. Give a selected clip a separate grip in the same top band.
+    func moveGrip(for clip: TimelineRegion) -> CGRect? {
+        guard showsLabels, let box = box(for: clip), box.width < 34, size.width > 28 else { return nil }
+        return CGRect(x: max(1, min(size.width - 23, box.midX - 11)), y: 4, width: 22, height: labelHeight)
+    }
+
     func handleCenter(_ adjustment: TimelineClipAdjustment, for clip: TimelineRegion) -> CGPoint? {
         let frame = adjustment.frame(in: clip)
-        guard let box = box(for: clip), box.width >= 36, box.height >= 32,
+        guard let box = box(for: clip), size.width >= 28, box.height >= 32,
               frame >= visible.lowerBound, frame <= visible.upperBound else { return nil }
         let edge = x(at: frame)
         let center = min(size.width - 5, max(5, edge))
         if adjustment.trims {
             // Keep trim handles just inside their clip edges at the bottom. Fade handles use a
             // different vertical band even when they refer to the same frame.
+            if box.width < 24 {
+                let middle = min(size.width - 12, max(12, box.midX))
+                return CGPoint(x: middle + (adjustment == .trimStart ? -7 : 7), y: box.maxY - 6)
+            }
             let inset = adjustment == .trimStart ? min(box.maxX - 3, center + 2) : max(box.minX + 3, center - 2)
             return CGPoint(x: inset, y: box.maxY - 6)
         }

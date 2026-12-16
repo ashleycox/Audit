@@ -70,6 +70,10 @@ extension SettingEntry {
     }
 
     func display(_ value: Any?) -> String {
+        if key == WaveformWindowLayout.toolbar {
+            guard let data = value as? Data, let items = try? JSONDecoder().decode([String].self, from: data) else { return "Default toolbar" }
+            return items.compactMap { EditorCommand(rawValue: $0)?.title }.joined(separator: ", ")
+        }
         if let number = value as? NSNumber {
             if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "On" : "Off" }
             switch key {
@@ -124,12 +128,13 @@ extension SettingEntry {
             guard let bookmark = value as? Data else { return "Application default" }
             return URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path ?? "Selected folder"
         }
-        if key == "recordingInput" || key == "dictationInput" {
+        if key == "recordingInput" || key == "projectRecordingInput" || key == "dictationInput" {
             guard let data = value as? Data, let route = try? JSONDecoder().decode(RecordingRoute.self, from: data) else { return "Choose when recording" }
             let source: String
             switch route.source {
             case .application(let id), .device(let id): source = id
             case .system: source = "Mac audio"
+            case .role: source = "Project input role"
             }
             // Validate the stored channel count and offset before formatting the range.
             // Malformed data must not overflow the last channel index.

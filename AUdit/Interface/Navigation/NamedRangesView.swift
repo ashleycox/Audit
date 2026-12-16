@@ -45,6 +45,8 @@ struct NamedRangesView: View {
             }, name: editing.name)
         } else if let adjusting {
             NavigationFields(rate: session.rate, frameCount: session.namedRangeFrameCount,
+                             origin: session is TimelineSession ? "Project" : "Waveform",
+                             clock: (session as? TimelineSession)?.project.programmeClock ?? (session as? EditorSession)?.programmeClock,
                              entry: .namedRange(adjusting.frames) { session.resizeNamedRange(adjusting, to: $0) },
                              onClose: {
                 returnsToResults = true

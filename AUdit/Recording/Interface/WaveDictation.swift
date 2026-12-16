@@ -105,7 +105,7 @@ extension RecordingSession: DictationCapture {
                 let settings = SpeechAnalysisPreferences(defaults: editor.defaults)
                 await input.prepareCaptions(locale: editor.defaults.bool(forKey: SpeechAnalysisPreferences.Key.live) ? settings.locale : nil, minimumConfidence: settings.minimumConfidence)
                 try await input.beginDictation(route, rate: editor.clip.sampleRate, at: anchor, cue: cue,
-                                               warningOptions: .init(defaults: editor.defaults), leadIn: lead) { [weak self] schedule in
+                                               warningOptions: .init(defaults: editor.defaults, use: .dictation), leadIn: lead) { [weak self] schedule in
                     if self?.phase == .starting { self?.cueSchedule = schedule }
                 }
                 activeSource = await input.sourceSummary()

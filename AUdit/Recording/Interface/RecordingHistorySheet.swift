@@ -79,24 +79,16 @@ struct RecordingHistorySheet: View {
     }
 
     @concurrent static func excerpt(from url: URL, row: RecordingHistory.Entry, rate: Double) async throws -> AudioClip {
-        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
-        guard file.fileFormat.sampleRate == rate, let total = Int(exactly: file.length), !row.range.isEmpty,
-              row.range.lowerBound >= 0, row.range.upperBound <= total, rate > 0, rate <= Double(UInt32.max),
-              row.channelRange.lowerBound >= 0, !row.channelRange.isEmpty, row.channelRange.upperBound <= Int(file.processingFormat.channelCount) else {
-            throw AudioEditError.invalidRange
-        }
+        let parts = try TakeSegments(url)
+        let total = parts.frames
+        guard parts.rate == rate, !row.range.isEmpty, row.range.lowerBound >= 0, row.range.upperBound <= total,
+              rate > 0, rate <= Double(UInt32.max) else { throw AudioEditError.invalidRange }
         // | row.kind == .cue || row.kind == .level | Point events need some audio before and after
         // them to be useful when auditioned. Caption and sound rows already identify a passage to
         // play.
         let point = row.kind == .warning || row.kind == .cue || row.kind == .level
         let start = point ? max(0, row.range.lowerBound - Int(rate / 4)) : row.range.lowerBound
         let end = point ? row.range.upperBound + min(total - row.range.upperBound, Int(rate * 0.75)) : row.range.upperBound
-        file.framePosition = AVAudioFramePosition(start)
-        return try AudioClip.make(frames: end - start, sampleRate: rate, channels: row.channelRange.count) { range in
-            guard let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: UInt32(range.count)) else { throw AudioEditError.invalidFormat }
-            try file.read(into: pcm, frameCount: UInt32(range.count))
-            guard Int(pcm.frameLength) == range.count, let channels = pcm.floatChannelData else { throw AudioEditError.unreadableAudio }
-            return row.channelRange.map { Array(UnsafeBufferPointer(start: channels[$0], count: range.count)) }
-        }
+        return try parts.excerpt(start..<end, selecting: row.channelRange)
     }
 }

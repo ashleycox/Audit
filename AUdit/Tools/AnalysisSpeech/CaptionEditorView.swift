@@ -50,7 +50,7 @@ struct CaptionEditorView: View {
             }.frame(minHeight: 96).accessibilityLabel("Timed captions")
             if let row = selected {
                 if let source = row.sourceLabel { LabeledContent("Source", value: source) }
-                CaptionBoundsEditor(row: row, frameCount: captionFrameCount?(row) ?? (captions.map { $0.range.upperBound }.max() ?? 0)) { bounds in
+                CaptionBoundsEditor(row: row, sampleRate: sampleRate, frameCount: captionFrameCount?(row) ?? (captions.map { $0.range.upperBound }.max() ?? 0)) { bounds in
                     update(row.id) { $0.range = bounds; $0.words.removeAll { !bounds.contains($0.range.lowerBound) || $0.range.upperBound > bounds.upperBound } }
                 }.id(row.id)
                 LabeledContent("Original") {
@@ -201,35 +201,50 @@ struct CaptionEditorView: View {
 
 private struct CaptionBoundsEditor: View {
     let row: AudioLandmark
+    let sampleRate: Double
     let frameCount: Int
     let apply: (Range<Int>) -> Void
     @State private var start: String
     @State private var end: String
-    init(row: AudioLandmark, frameCount: Int, apply: @escaping (Range<Int>) -> Void) {
+    init(row: AudioLandmark, sampleRate: Double, frameCount: Int, apply: @escaping (Range<Int>) -> Void) {
         self.row = row
+        self.sampleRate = sampleRate
         self.frameCount = frameCount
         self.apply = apply
         _start = State(initialValue: String(row.range.lowerBound))
         _end = State(initialValue: String(row.range.upperBound))
     }
     private var bounds: Range<Int>? {
-        guard let first = Int(start), let last = Int(end), first >= 0, first < last, last <= frameCount else { return nil }
+        guard let first = FramePosition(row.range.lowerBound, rate: sampleRate).parse(start),
+              let last = FramePosition(row.range.upperBound, rate: sampleRate).parse(end),
+              first < last, last <= frameCount else { return nil }
         return first..<last
     }
     var body: some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Start frame").font(.caption)
-                LiteralTextField(label: "Start frame", identifier: "caption.startFrame", text: $start)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("From audio start at " + sampleRate.formatted() + " Hz. End excluded. Enter frames, time, seconds (1s) or an offset (+ or −).")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Start frame").font(.caption)
+                    LiteralTextField(label: "Start frame", identifier: "caption.startFrame", text: $start)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("End frame").font(.caption)
+                    LiteralTextField(label: "End frame", identifier: "caption.endFrame", text: $end)
+                        .helpTag("Enter the end after the start, up to frame \(frameCount.formatted()).")
+                }
+                Button("Set Bounds") { if let bounds { apply(bounds) } }.disabled(bounds == nil || bounds == row.range)
+                    .accessibilityIdentifier("caption.setBounds")
+            }.textFieldStyle(.roundedBorder)
+            if let bounds {
+                let field = FramePosition(0, rate: sampleRate)
+                Text(field.display(bounds.lowerBound, in: .time) + " – " + field.display(bounds.upperBound, in: .time))
+                    .font(.caption.monospacedDigit())
+            } else {
+                Text("Enter a range within the recording, with the end after the start.").font(.caption).foregroundStyle(.red)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("End frame").font(.caption)
-                LiteralTextField(label: "End frame", identifier: "caption.endFrame", text: $end)
-                    .helpTag("Enter the end after the start, up to frame \(frameCount.formatted()).")
-            }
-            Button("Set Bounds") { if let bounds { apply(bounds) } }.disabled(bounds == nil || bounds == row.range)
-                .accessibilityIdentifier("caption.setBounds")
-        }.textFieldStyle(.roundedBorder)
+        }
         .onChange(of: row.range) { _, range in start = String(range.lowerBound); end = String(range.upperBound) }
     }
 }

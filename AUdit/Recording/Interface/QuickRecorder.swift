@@ -90,7 +90,7 @@ extension RecordingSession: QuickRecordingCapture {
         let preferences = SpeechAnalysisPreferences(defaults: defaults)
         let captionLocale = defaults.bool(forKey: SpeechAnalysisPreferences.Key.live) ? preferences.locale : nil
         let confidence = preferences.minimumConfidence
-        let warnings = RecordingWarningOptions(defaults: defaults)
+        let warnings = RecordingWarningOptions(defaults: defaults, use: .quick)
         let task = Task { [weak self, input] in
             guard let self else { return false }
             defer { transition = nil }

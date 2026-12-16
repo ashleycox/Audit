@@ -8,6 +8,8 @@ struct RecoverableTake: Identifiable, Sendable {
     let bytes: Int
     let finished: Bool
     var hasHistory = false
+    var parts = 1
+    var incomplete = false
     var audio: URL { id.appending(path: "Take.caf") }
 }
 
@@ -20,11 +22,13 @@ enum TakeRecovery {
             guard dir.isDirectory == true, dir.isSymbolicLink != true, fm.fileExists(atPath: folder.appending(path: "Routes.json").path) else { return nil }
             let url = folder.appending(path: "Take.caf")
             guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]), info.isRegularFile == true, info.isSymbolicLink != true else { return nil }
-            let audio = try? AVAudioFile(forReading: url)
-            let duration = audio.map { Double($0.length) / $0.fileFormat.sampleRate }
+            let segments = try? TakeSegments(url)
+            let duration = segments.map { Double($0.frames) / $0.rate }
             return RecoverableTake(id: folder, date: dir.creationDate ?? .distantPast, seconds: duration,
-                                   bytes: info.fileSize ?? 0, finished: fm.fileExists(atPath: folder.appending(path: "Finished").path),
-                                   hasHistory: fm.fileExists(atPath: RecordingHistory.location(in: folder).path))
+                                   bytes: segments?.bytes ?? info.fileSize ?? 0,
+                                   finished: segments?.incomplete == false && fm.fileExists(atPath: folder.appending(path: "Finished").path),
+                                   hasHistory: fm.fileExists(atPath: RecordingHistory.location(in: folder).path),
+                                   parts: segments?.parts.count ?? 0, incomplete: segments?.incomplete ?? true)
         }.sorted { $0.date > $1.date }
     }
 
@@ -98,5 +102,5 @@ enum TakeRecovery {
         }
     }
 
-    @concurrent static func audition(_ take: RecoverableTake) async throws -> AudioClip { try AudioFiles.read(take.audio) }
+    @concurrent static func audition(_ take: RecoverableTake) async throws -> AudioClip { try TakeSegments(take.audio).audio() }
 }

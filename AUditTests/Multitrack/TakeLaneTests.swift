@@ -107,6 +107,14 @@ import Testing
         #expect(catalogue.isSubset(of: discovered), "Missing \(catalogue.subtracting(discovered).map(\.title))")
         let keys = EditingSheetKeys(panel, defaults)
         let anchor = session.position
+        let original = project.tracks[0].regions
+        for (letter, code) in [("b", UInt16(11)), ("n", 45), ("h", 4), ("h", 4)] {
+            try keys.press(letter, code)
+            await session.playbackRequest?.value
+            #expect(player.isRunning && player.bounds.lowerBound == 0)
+            #expect(session.project.tracks[0].regions == original && session.selection == 12000..<34000)
+        }
+        try keys.press("s", 1)
         try keys.press("p", 35)
         await session.playbackRequest?.value
         #expect(player.isRunning && player.bounds.lowerBound == 12000)
@@ -121,7 +129,13 @@ import Testing
         #expect(!player.isRunning)
         undo.endUndoGrouping()
         #expect(session.project.tracks[0].regions.count == 3)
-        undo.undo()
+        let decisions = TakeDecisions(comp: session.project.tracks[0], lanes: session.project.takes(for: track.id))
+        #expect(decisions.passages.count == 3)
+        #expect(decisions.passages[1].lane == session.project.takes(for: track.id).last?.id)
+        #expect(decisions.passages[1].fade?.count == 480)
+        try captureQualityWindow(panel, name: "take-lanes", appearance: .aqua)
+        await Task.yield()
+        try keys.press("z", 6)
         #expect(session.project.tracks[0].regions == project.tracks[0].regions)
     }
 }

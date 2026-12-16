@@ -41,7 +41,7 @@ struct WaveformMarkerList: View {
 
     var body: some View {
         if let editing {
-            NavigationFields(rate: session.clip.sampleRate, frameCount: session.clip.frameCount,
+            NavigationFields(rate: session.clip.sampleRate, frameCount: session.clip.frameCount, origin: "Waveform", clock: session.programmeClock,
                              entry: .cue(frame: editing.frame, name: editing.name, occupied: Set(session.cues), save: { frame, name in
                 // Verify the marker is still present before applying the edit. The sheet
                 // holds the original cue while the user edits its draft.

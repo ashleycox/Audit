@@ -6,6 +6,11 @@ import Testing
 @MainActor struct QuickRecordingTests {
     private let source = InputChoice(id: .device("Test interface"), name: "Test interface", channels: 4)
 
+    private var inventory: RecordingPathInventory {
+        .init(inputs: [.init(id: source.id, name: source.name, channels: 4, rate: 48_000, buffer: 128, latency: 21)],
+              outputs: [], system: 0, destination: URL(filePath: "/Recorded Takes"), bytes: 9_216_000_000)
+    }
+
     private func preset(name: String = "Interview", channel: Int = 0) -> QuickRecordingPreset {
         .init(name: name, route: .init(source: source.id, firstChannel: channel, channels: 2), rate: 48_000)
     }
@@ -131,6 +136,32 @@ import Testing
         #expect(found.0.interleaved(0..<3) == [0.25, -0.5, 0.5, -0.25, 0.25, -0.5])
     }
 
+    @Test func recordingPathChecksAllHardwareChannelsAndDisconnectedRoutes() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(921, forKey: "minimumRecordingSpaceMB")
+        defaults.set("{track}-{counter}", forKey: "takePattern")
+        let targets = [RecordingPathSummary.Target(name: "Interview", route: preset(channel: 2).route)]
+        let details = RecordingPathSummary.inspect(targets, rate: 44_100, project: false,
+                                                   standalone: false, defaults: defaults, inventory: inventory)
+        #expect(details.duration == Double(9_216_000_000 - 921_000_000) / (4 * 4 * 48_000))
+        #expect(details.lines.joined().contains("Interview-001/Take.caf"))
+        #expect(details.headline.contains("Ch 3–4"))
+        var disconnected = inventory
+        disconnected.inputs = []
+        #expect(RecordingPathSummary.inspect(targets, rate: 44_100, project: false, standalone: false,
+                                             defaults: defaults, inventory: disconnected).problem != nil)
+        let view = RecordingPathView(targets: targets, rate: 44_100, defaults: defaults, preview: inventory)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view.details(details)))
+        window.setContentSize(NSSize(width: 442, height: 302))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            try captureQualityWindow(window, name: "recording-path-\(appearance.rawValue)", appearance: appearance)
+        }
+    }
+
     @Test func renderPresetEditorAndRecordingControlsOffscreen() async throws {
         guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
         let domain = UUID().uuidString
@@ -142,7 +173,7 @@ import Testing
         let recorder = QuickRecorder(defaults: defaults, input: QuickCaptureFixture(), speech: silentSpeech(defaults), open: { _, _ in })
         let start = try #require(recorder.start(draft))
         try #require(await start.value)
-        let controls = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {})
+        let controls = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {}, inventory: inventory)
         let icon = try #require(RecordingMenuController.applicationIcon)
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(editor))
         let status = NSWindow(contentViewController: ShortcutSurface.hosting(VStack(alignment: .leading, spacing: 8) {
@@ -229,7 +260,7 @@ extension QuickRecordingTests {
         var library = QuickRecordingPresets(in: defaults)
         let configured = preset()
         try library.save(configured, editing: false, in: defaults)
-        let view = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {}, trigger: .level)
+        let view = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {}, trigger: .level, inventory: inventory)
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
         window.isReleasedWhenClosed = false
         window.title = "Quick Recording"
@@ -262,5 +293,47 @@ extension QuickRecordingTests {
         #expect(QuickRecordingPresets(in: defaults).defaultPreset == configured)
         await Task.yield()
         try captureQualityWindow(window, name: "quick-recording-ready", appearance: .aqua)
+    }
+}
+
+extension QuickRecordingTests {
+    @Test func aSavedThresholdNeverDelaysAnImmediateQuickRecording() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var configured = preset()
+        configured.suggestion = .init(trigger: .level, thresholdDB: -21, historySeconds: 5)
+        var library = QuickRecordingPresets(in: defaults)
+        try library.save(configured, editing: false, in: defaults)
+        let restored = try #require(QuickRecordingPresets(in: defaults).defaultPreset)
+        #expect(restored.suggestion?.plan == CapturePlan(trigger: .level, thresholdDB: -21, historySeconds: 5))
+        let capture = QuickCaptureFixture()
+        let recorder = QuickRecorder(defaults: defaults, input: capture, speech: silentSpeech(defaults), open: { _, _ in })
+        let start = try #require(recorder.start(restored))
+        #expect(await start.value)
+        #expect(recorder.plan.trigger == .immediate && recorder.plan.start == nil && recorder.plan.duration == nil)
+        #expect(recorder.phase == .recording)
+        let stop = try #require(recorder.stop())
+        #expect(await stop.value)
+    }
+
+    @Test func warningOverridesAndNewTrackChoicesLeaveDictationAlone() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let quick = RecordingWarningOptions.Use.quick
+        defaults.set(false, forKey: RecordingWarningOptions.enabledKey)
+        defaults.set(true, forKey: quick.key("separate"))
+        defaults.set(true, forKey: quick.key(RecordingWarningOptions.enabledKey))
+        #expect(!RecordingWarningOptions(defaults: defaults, use: .dictation).enabled)
+        #expect(RecordingWarningOptions(defaults: defaults, use: .quick).enabled)
+        let project = RecordingRoute(source: .role(UUID()), firstChannel: 0, channels: 1)
+        defaults.set(true, forKey: "projectRecordingOwnInput")
+        defaults.set(try JSONEncoder().encode(project), forKey: "projectRecordingInput")
+        var track = TimelineTrack(name: "Host")
+        RecordingPreferences.applyDefault(to: &track, defaults: defaults)
+        #expect(track.input == project && !track.armed && !track.monitorsInput)
+        #expect(RecordingPreferences.route(in: defaults) == nil)
+        #expect(RecordingPreferences.route(dictation: true, in: defaults) == nil)
     }
 }

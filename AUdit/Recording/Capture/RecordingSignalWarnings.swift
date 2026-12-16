@@ -8,16 +8,25 @@ struct RecordingWarningOptions: Sendable {
     static let delayKey = "recordQuietDelay"
     static let dropoutKey = "recordDropoutMinimumMS"
 
+    enum Use: String, CaseIterable, Sendable {
+        case waveform = "Waveform", dictation = "Dictation", tracks = "Tracks", quick = "Quick Recording"
+
+        func key(_ name: String) -> String {
+            self == .waveform ? name : "warning.\(rawValue).\(name)"
+        }
+    }
+
     let enabled: Bool
     let threshold: Float
     let quietSeconds: Double
     let dropoutMinimumSeconds: Double
 
-    init(defaults: UserDefaults = .standard) {
-        enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
-        let level = defaults.object(forKey: Self.thresholdKey) as? Double ?? -60
-        let delay = defaults.object(forKey: Self.delayKey) as? Double ?? 2
-        let dropout = defaults.object(forKey: Self.dropoutKey) as? Double ?? 5
+    init(defaults: UserDefaults = .standard, use: Use = .waveform) {
+        let group = defaults.bool(forKey: use.key("separate")) ? use : .waveform
+        enabled = defaults.object(forKey: group.key(Self.enabledKey)) as? Bool ?? true
+        let level = defaults.object(forKey: group.key(Self.thresholdKey)) as? Double ?? -60
+        let delay = defaults.object(forKey: group.key(Self.delayKey)) as? Double ?? 2
+        let dropout = defaults.object(forKey: group.key(Self.dropoutKey)) as? Double ?? 5
         threshold = pow(10, Float(level.isFinite ? min(-20, max(-100, level)) : -60) / 20)
         quietSeconds = delay.isFinite ? min(30, max(0.25, delay)) : 2
         dropoutMinimumSeconds = (dropout.isFinite ? min(500, max(1, dropout)) : 5) / 1000

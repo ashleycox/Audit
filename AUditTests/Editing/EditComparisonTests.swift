@@ -77,3 +77,44 @@ struct EditComparisonTests {
         return nil
     }
 }
+
+extension EditComparisonTests {
+    @Test func alignedMuteProvidesTheActualRemovedSamplesOnly() async throws {
+        let clip = try AudioClip(samples: [[0.125, 0.25, -0.75, 0.5, 0.125]], sampleRate: 8_000)
+        let muted = try await compare(clip, selecting: 1..<3, ripple: false)
+        #expect(muted.cut.difference?.interleaved(0..<5) == [0, 0.25, -0.75, 0, 0])
+        let cut = try await compare(clip, selecting: 1..<3, ripple: true)
+        #expect(cut.cut.difference == nil)
+    }
+
+    @Test func suspectNavigationVisitsOnlyJoinsAboveTheThreshold() async throws {
+        var clip = try AudioClip(samples: [[0.1, 0.2, 0.1, 0.15, 0.2, -0.9, 0.1, 0.15]], sampleRate: 8_000)
+        clip.namedRanges = [try #require(TimelineNamedRange(name: "Jump", frames: 3..<5))]
+        let query = EditComparison.Request(source: .waveform(clip, channels: [0]), selection: 0..<1, ripple: true,
+                                            before: 3, after: 3, unavailablePlugins: [], measureLoudness: false, joinThreshold: -6)
+        let result = try await EditComparison.suspect(query, nearby: [1..<2], forward: true, crossfade: false)
+        #expect(result == 3..<5)
+        #expect(clip.frameCount == 8)
+    }
+
+    @Test func auditionContextUsesEachClockAndClipsAtBothEnds() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let tool = AuditionContext.Tool.ends
+        defaults.set(AuditionContext.Source.cut.rawValue, forKey: tool.key("source"))
+        defaults.set(false, forKey: "cutPreviewLinked")
+        defaults.set(0.2, forKey: "cutPreviewBefore")
+        defaults.set(0.5, forKey: "cutPreviewAfter")
+        defaults.set(true, forKey: tool.key("loop"))
+        defaults.set(0.05, forKey: tool.key("pause"))
+        let settings = AuditionContext(tool, defaults)
+        let first = settings.span(around: 100..<100, in: 0..<900, rate: 1_000)
+        #expect(first.shortened && first.range == 0..<600)
+        let last = settings.span(around: 1_700..<1_700, in: 0..<1_800, rate: 2_000)
+        #expect(last.shortened && last.range == 1_300..<1_800)
+        let plan = try #require(try settings.sequence(for: first.range, rate: 1_000))
+        #expect(plan.chunk(at: 600).silence == 50)
+        #expect(plan.segment(at: 650).lowerBound == 0)
+    }
+}

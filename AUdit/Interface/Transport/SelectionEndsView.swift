@@ -77,11 +77,13 @@ import SwiftUI
     // changed after the visible excerpt was computed.
     func audition(_ range: Range<Int>) {
         guard canAudition, !range.isEmpty, range.lowerBound >= 0, range.upperBound <= frames else { return }
+        let settings = AuditionContext(.ends, defaults)
+        let sequence = try? settings.sequence(for: range, rate: rate)
         switch self {
         case .waveform(let session):
-            session.play(rate: session.navigation.normalRate, from: range.lowerBound, until: range.upperBound)
+            session.play(rate: session.navigation.normalRate, from: range.lowerBound, until: range.upperBound, sequence: sequence)
         case .project(let session):
-            session.play(1, from: range.lowerBound, until: range.upperBound)
+            session.play(1, from: range.lowerBound, until: range.upperBound, sequence: sequence)
         }
     }
 
@@ -110,7 +112,12 @@ struct SelectionEndsView: View {
 
     let target: SelectionEndsTarget
     @Environment(\.dismiss) private var dismiss
-    @State private var contextMilliseconds = 250
+    @State private var contextMilliseconds: Int
+
+    init(target: SelectionEndsTarget) {
+        self.target = target
+        _contextMilliseconds = State(initialValue: AuditionContext(.ends, target.defaults).source == .standard ? 250 : -1)
+    }
 
     var body: some View {
         let selection = target.selection
@@ -118,6 +125,7 @@ struct SelectionEndsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(Self.scope).font(.headline).accessibilityAddTraits(.isHeader)
             Picker("Context on Each Side", selection: $contextMilliseconds) {
+                Text("Settings").tag(-1)
                 Text("10 ms").tag(10)
                 Text("50 ms").tag(50)
                 Text("250 ms").tag(250)
@@ -146,7 +154,9 @@ struct SelectionEndsView: View {
     }
 
     private func panel(start: Bool, boundary: Int, selection: Range<Int>, source: SelectionEndWaveform.Source) -> some View {
-        let context = target.context(around: boundary, seconds: Double(contextMilliseconds) / 1_000)
+        let span = AuditionContext(.ends, target.defaults).span(around: boundary..<boundary, in: 0..<target.frames,
+            rate: target.rate, override: contextMilliseconds < 0 ? nil : Double(contextMilliseconds) / 1_000)
+        let context = span.range
         let earlier: EditorCommand = start ? .nudgeStartEarlier : .nudgeFinishEarlier
         let later: EditorCommand = start ? .nudgeStartLater : .nudgeFinishLater
         let prefix = start ? "Start" : "Finish"
@@ -157,6 +167,7 @@ struct SelectionEndsView: View {
                 .font(.caption.monospacedDigit())
                 .accessibilityLabel("\(prefix), \(EditorTime.spoken(boundary, rate: target.rate, units: "seconds", precision: 6)), frame \(boundary.formatted())")
             SelectionEndWaveform(source: source, context: context, selection: selection, boundary: boundary, start: start)
+            if let message = span.message { Text(message).font(.caption).foregroundStyle(.secondary) }
             HStack(spacing: 6) {
                 // A boundary control is useful only if that movement changes the current
                 // selection. Compare the simulated nudge with the live range.

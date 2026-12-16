@@ -393,7 +393,7 @@ extension TrackHeaderInterfaceTests {
             ClipInspector(session: session, trackID: track.id, region: track.regions[0])))
         clip.isReleasedWhenClosed = false
         defer { clip.close() }
-        clip.setContentSize(.init(width: 450, height: 435))
+        clip.setContentSize(.init(width: 498, height: 490))
         try captureQualityWindow(clip, name: "clip-inspector", appearance: .aqua)
         try captureQualityWindow(clip, name: "clip-inspector-dark", appearance: .darkAqua)
         session.selectedRegion = track.regions[0].id

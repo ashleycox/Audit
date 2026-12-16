@@ -21,6 +21,7 @@ extension EditorCommand {
         case .playAfterPlayhead: "Audition up to one second of audio starting at the playhead."
         case .previewCut: "Audition the proposed deletion with the current gap setting."
         case .compareEdit: "See both selection edges, compare the original and proposed edit, and check timing and levels."
+        case .restoreVisibleControls: "Show transport, selection, meters, overview and track header controls in the editor."
         case .toggleSelectionControls: "Show or hide the selection controls in document windows."
         case .toggleTransportControls: "Show or hide transport controls in document windows."
         case .configureTimelineTrackHeaders: "Choose the buttons and meter that appear beside each track."

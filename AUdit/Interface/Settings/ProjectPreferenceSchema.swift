@@ -57,7 +57,7 @@ import Foundation
         for key in ["documentLayouts", "projectTemplates", "builtInChains"] { types[key] = .data }
         for key in ["showSelectionControls", "showEditorTransport", "trackHeader.mute", "trackHeader.solo",
                     "trackHeader.arm", "trackHeader.settings", "trackHeader.meter"] { types[key] = .flag }
-        types["commandPalettePinned"] = .text
+        types[CommandHistory.projectKey] = .text
         for effect in EffectDefinition.all {
             types["effect.last." + effect.title] = .effectValues
             types["effect.presets." + effect.title] = .effectPresets

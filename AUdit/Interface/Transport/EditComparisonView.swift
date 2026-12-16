@@ -40,7 +40,7 @@ extension SelectionEndsTarget {
     }
 
     func comparisonRequest(ripple: Bool) -> EditComparison.Request {
-        let context = TransportPreferences.cutPreviewFrames(rate: rate, defaults: defaults)
+        let context = AuditionContext(.comparison, defaults).frames(rate: rate)
         let source: EditComparison.Source
         let unavailable: Set<PluginDescriptor>
         switch self {
@@ -127,18 +127,34 @@ struct EditComparisonView: View {
         let enabled: Bool
     }
 
-    private enum Mode: Equatable { case original, proposed }
+    private enum Mode: String {
+        case original = "Original", proposed = "Proposed", left = "Left context", right = "Right context"
+        case difference = "Difference"
+    }
     private struct RequestKey: Hashable { let edit: Key; let ripple: Bool }
     nonisolated static let scope = "Compare Edit"
     static let shortcutTargets = Set([
         ("ripple", "Close Gap"), ("crossfade", "Use Short Crossfade"), ("original", "Play Original"),
+        ("left", "Left Context"), ("right", "Right Context"), ("difference", "Difference"),
+        ("previous", "Previous Suspect"), ("next", "Next Suspect"), ("undoNudge", "Undo Nudge"),
+        ("startEarlier", "Start Earlier"), ("startLater", "Start Later"),
+        ("finishEarlier", "Finish Earlier"), ("finishLater", "Finish Later"),
         ("proposed", "Play Proposed"), ("stop", "Stop"), ("apply", "Apply Edit"), ("close", "Close")
     ].map { ShortcutTarget(kind: "control", context: scope, name: "compareEdit." + $0.0, action: "Activate", label: $0.1) })
 
     let target: SelectionEndsTarget
     @AppStorage("closeGapAfterDelete") private var closesGap = true
     @State private var gapOverride: Bool?
-    @State private var playback = AuditionPlayback()
+    @State private var playback: AuditionPlayback
+    @State private var original: Key?
+    @State private var edits: [Range<Int>] = []
+    @State private var lastReviewed: Range<Int>?
+    @State private var searching: Task<Void, Never>?
+
+    init(target: SelectionEndsTarget) {
+        self.target = target
+        _playback = State(initialValue: AuditionPlayback(AudioTransport(defaults: target.defaults)))
+    }
     @State private var prepared: (RequestKey, EditComparison.Source, EditComparison)?
     @State private var problem: String?
     @State private var useCrossfade = false
@@ -153,7 +169,7 @@ struct EditComparisonView: View {
             HStack {
                 Text(Self.scope).font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Close", systemImage: "xmark") { target.showsEditComparison = false }
+                Button("Close", systemImage: "xmark") { cancelReview(); target.showsEditComparison = false }
                     .labelStyle(.iconOnly)
                     .accessibilityIdentifier("compareEdit.close")
             }.padding(12)
@@ -163,6 +179,7 @@ struct EditComparisonView: View {
                     Text(target.targetDescription).font(display.font.weight(.medium))
                     if key.edit.enabled {
                         selectionEnds
+                        reviewControls
                         Toggle("Close Gap", isOn: Binding(get: { gapOverride ?? closesGap }, set: { gapOverride = $0 }))
                             .accessibilityIdentifier("compareEdit.ripple")
                         if comparison?.crossfade != nil {
@@ -192,6 +209,7 @@ struct EditComparisonView: View {
                 let action = variant.crossfadeFrames == nil ? (key.ripple ? "Delete" : "Replace with Silence") : "Cut with Crossfade"
                 let frame = key.edit.selection.lowerBound - (variant.shiftedFrames - (key.ripple ? key.edit.selection.count : 0))
                 if target.apply(variant.candidate, preparedFrom: original, at: frame, action: action) {
+                    self.original = nil
                     target.showsEditComparison = false
                 } else {
                     prepared = nil
@@ -214,6 +232,12 @@ struct EditComparisonView: View {
             problem = nil
             prepared = nil
             guard key.edit.enabled else { return }
+            if original?.revision != key.edit.revision || original?.generation != key.edit.generation ||
+                original?.tracks != key.edit.tracks || original?.channels != key.edit.channels || lastReviewed != key.edit.selection {
+                original = key.edit
+                edits.removeAll()
+                lastReviewed = key.edit.selection
+            }
             let request = target.comparisonRequest(ripple: key.ripple)
             do {
                 let result = try await EditComparison.prepare(request)
@@ -231,7 +255,8 @@ struct EditComparisonView: View {
             }
             if !Task.isCancelled { stop() }
         }
-        .onDisappear { stop() }
+        .onChange(of: useCrossfade) { stop() }
+        .onDisappear { cancelReview() }
     }
 
     private var selectionEnds: some View {
@@ -252,7 +277,11 @@ struct EditComparisonView: View {
             Text(EditorTime.string(frame: frame, rate: target.rate)).font(display.timeFont)
             Text("Frame \(frame.formatted())").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             SelectionEndWaveform(source: source, context: target.context(around: frame, seconds: 0.25),
-                                 selection: range, boundary: frame, start: isStart)
+                                 selection: range, boundary: frame, start: isStart, centred: true)
+            HStack {
+                nudge(isStart ? .nudgeStartEarlier : .nudgeFinishEarlier, earlier: true, start: isStart)
+                nudge(isStart ? .nudgeStartLater : .nudgeFinishLater, earlier: false, start: isStart)
+            }
         }.accessibilityElement(children: .contain)
     }
 
@@ -266,12 +295,28 @@ struct EditComparisonView: View {
                     .disabled(variant.preview.audio.frameCount == 0)
                     .accessibilityIdentifier("compareEdit.proposed")
                 Button("Stop") { stop() }
-                    .disabled(mode == nil)
+                    .disabled(mode == nil && searching == nil)
                     .accessibilityIdentifier("compareEdit.stop")
             }
-            if let mode {
-                Text(mode == .original ? "Original audition" : "Proposed audition").foregroundStyle(.secondary)
+            HStack {
+                Button("Left") { play(.left, original: comparison.original, proposed: variant.preview) }
+                    .disabled(variant.preview.entry == 0)
+                    .accessibilityLabel("Left Context").accessibilityIdentifier("compareEdit.left")
+                Button("Right") { play(.right, original: comparison.original, proposed: variant.preview) }
+                    .disabled(variant.preview.exit == variant.preview.audio.frameCount)
+                    .accessibilityLabel("Right Context").accessibilityIdentifier("compareEdit.right")
+                Button("Difference") {
+                    if let difference = variant.difference { listen(.difference, audio: difference) }
+                }.disabled(variant.difference == nil)
+                    .accessibilityIdentifier("compareEdit.difference")
+                    .helpTag("Hear original minus proposed audio when both versions share the same time scale.")
             }
+            if let mode { Text(mode.rawValue + " audition").foregroundStyle(.secondary) }
+            let requested = AuditionContext(.comparison, target.defaults).frames(rate: target.rate)
+            if variant.preview.entry < requested.before || variant.preview.audio.frameCount - variant.preview.exit < requested.after {
+                Text("Context shortened at the file edge.").font(.callout).foregroundStyle(.secondary)
+            }
+            if searching != nil { ProgressView("Checking joins…") }
             if let problem { Text(problem).foregroundStyle(.secondary) }
         }
         .accessibilityElement(children: .contain)
@@ -282,6 +327,7 @@ struct EditComparisonView: View {
         let result = variant.measurements
         let peak = result.joins.flatMap(\.differences).compactMap { $0 }.max()
         return VStack(alignment: .leading, spacing: 6) {
+            LabeledContent("Frames removed", value: variant.shiftedFrames.formatted())
             LabeledContent("Original duration", value: EditorTime.string(frame: originalDuration, rate: target.rate))
             LabeledContent("Proposed duration", value: EditorTime.string(frame: variant.candidate.duration, rate: target.rate))
             if variant.shiftedFrames > 0 {
@@ -314,21 +360,98 @@ struct EditComparisonView: View {
     private func decibels(_ amplitude: Double) -> String { (amplitude > 0 ? level(20 * log10(amplitude)) : "−∞") + " dBFS" }
 
     private func play(_ next: Mode, original: EditComparison.Preview, proposed: EditComparison.Preview) {
-        let preview = next == .original ? original : proposed
-        let previous = mode == .original ? original : proposed
-        let time = playback.position.map {
-            Double(preview.correspondingFrame(from: Int(($0 * previous.audio.sampleRate).rounded()), in: previous)) / preview.audio.sampleRate
+        switch next {
+        case .original: listen(next, audio: original.audio)
+        case .proposed: listen(next, audio: proposed.audio)
+        case .left: listen(next, audio: proposed.audio.sliced(0..<proposed.entry))
+        case .right: listen(next, audio: proposed.audio.sliced(proposed.exit..<proposed.audio.frameCount))
+        case .difference: break
         }
+    }
+
+    private func listen(_ next: Mode, audio: AudioClip) {
+        // Every comparison starts at the same distance from its join and
+        // uses the source gain. Never carry over a timer from another pass.
         stop()
         target.stopPlayback()
         do {
-            try EditAuditions.shared.start(preview.audio, with: playback, for: target.editor, continuingAt: time)
+            try EditAuditions.shared.start(audio, with: playback, for: target.editor,
+                                           context: AuditionContext(.comparison, target.defaults))
             mode = next
             problem = nil
         } catch { problem = error.localizedDescription }
     }
 
+    private var reviewControls: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Button("Previous Suspect") { findSuspect(forward: false) }.accessibilityIdentifier("compareEdit.previous")
+                Button("Next Suspect") { findSuspect(forward: true) }.accessibilityIdentifier("compareEdit.next")
+            }.disabled(searching != nil || !target.canAdjust)
+            Button("Undo Nudge") {
+                if let range = edits.popLast() { visit(range) }
+            }.accessibilityIdentifier("compareEdit.undoNudge").disabled(edits.isEmpty || !target.canAdjust)
+            if let original {
+                let start = target.selection.lowerBound - original.selection.lowerBound
+                let finish = target.selection.upperBound - original.selection.upperBound
+                Text("Start \(start.formatted(.number.sign(strategy: .always()))) · Finish \(finish.formatted(.number.sign(strategy: .always()))) frames")
+                    .font(.caption.monospacedDigit())
+            }
+        }
+    }
+
+    private func nudge(_ command: EditorCommand, earlier: Bool, start: Bool) -> some View {
+        let edge = start ? "start" : "finish"
+        let title = earlier ? "Earlier" : "Later"
+        let visible = target.context(around: start ? target.selection.lowerBound : target.selection.upperBound, seconds: 0.25)
+        let next = target.nudged(using: command, visible: visible)
+        return Button(title, systemImage: earlier ? "chevron.left" : "chevron.right") {
+            edits.append(target.selection)
+            visit(next)
+        }
+        .labelStyle(.iconOnly)
+        .accessibilityLabel(edge.capitalized + " " + title)
+        .accessibilityIdentifier("compareEdit." + edge + title)
+        .disabled(!target.canAdjust || next == target.selection || next.isEmpty || next.count == target.frames)
+    }
+
+    private func visit(_ range: Range<Int>) {
+        stop()
+        lastReviewed = range
+        switch target {
+        case .waveform(let session): session.select(range)
+        case .project(let session): session.selection = range
+        }
+    }
+
+    private func findSuspect(forward: Bool) {
+        stop()
+        let key = target.comparisonKey
+        let request = target.comparisonRequest(ripple: gapOverride ?? closesGap)
+        let prior = edits + [original?.selection].compactMap { $0 }
+        searching = Task {
+            defer { if !Task.isCancelled { searching = nil } }
+            do {
+                let found = try await EditComparison.suspect(request, nearby: prior, forward: forward, crossfade: useCrossfade)
+                try Task.checkCancellation()
+                guard key == target.comparisonKey else { return }
+                if let found { visit(found) }
+                else { problem = "No other abrupt join in named ranges, marker pairs or earlier nudges." }
+            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        }
+    }
+
+    private func cancelReview() {
+        stop()
+        if let original, original.revision == target.comparisonKey.revision, original.generation == target.comparisonKey.generation,
+           lastReviewed == target.selection, target.selection != original.selection { visit(original.selection) }
+        original = nil
+        edits.removeAll()
+    }
+
     private func stop() {
+        searching?.cancel()
+        searching = nil
         EditAuditions.shared.stop(using: playback)
         mode = nil
     }

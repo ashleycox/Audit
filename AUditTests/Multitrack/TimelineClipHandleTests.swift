@@ -458,3 +458,86 @@ struct TimelineClipHandleTests {
         Issue.record("The selected clip waveform did not render.")
     }
 }
+
+extension TimelineClipHandleTests {
+    @Test func linkedRippleMovePreviewsEveryLaneAndRejectsALockedMember() throws {
+        let fixture = try Fixture(withPlacementTargets: true)
+        defer { fixture.close() }
+        let session = fixture.session
+        var project = session.project
+        let group = UUID()
+        project.tracks[0].editGroup = group
+        project.tracks[0].regions[0].overlapBehaviour = ClipOverlap.ripple.rawValue
+        let clip = project.tracks[0].regions[0]
+        let partner = TimelineRegion(asset: clip.asset, name: "Room", start: 190, source: 0..<600)
+        let room = TimelineTrack(name: "Room", regions: [partner], locked: true, editGroup: group)
+        project.tracks.append(room)
+        session.load(project)
+        let owner = project.tracks[0].id
+        #expect(!session.moveClip(to: 280, replacing: clip, on: owner))
+        #expect(session.project.tracks[1].regions == [partner])
+        project.tracks[1].locked = false
+        session.load(project)
+        session.selectedRegion = clip.id
+        session.position = 300
+        session.selection = 270..<500
+        let lane = LaneResponder(session: session, track: project.tracks[0])
+        lane.frame = NSRect(x: 0, y: 0, width: 500, height: 80)
+        let interaction = TimelineLaneInteraction()
+        lane.interaction = interaction
+        let start = try fixture.title(in: lane)
+        let end = CGPoint(x: start.x + 40, y: start.y)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        session.undoManager = undo
+        try send(.leftMouseDown, at: start, to: lane)
+        try send(.leftMouseDragged, at: end, to: lane, modifiers: .option)
+        let plan = try #require(interaction.movePlan)
+        #expect(plan.count == 3)
+        #expect(plan.changed[room.id]?.first?.start == 270)
+        #expect(plan.changed[owner]?.map(\.start) == [280, 980])
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
+                                                  windowNumber: 0, context: nil, characters: "\u{1b}",
+                                                  charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        lane.keyDown(with: escape)
+        try send(.leftMouseUp, at: end, to: lane)
+        #expect(interaction.movePlan == nil && !undo.canUndo)
+        #expect(session.project.tracks[0].regions == project.tracks[0].regions)
+        try send(.leftMouseDown, at: start, to: lane)
+        try send(.leftMouseDragged, at: end, to: lane, modifiers: .option)
+        undo.beginUndoGrouping()
+        try send(.leftMouseUp, at: end, to: lane, modifiers: .option)
+        undo.endUndoGrouping()
+        #expect(session.project.tracks.map(\.regions) == plan.project.tracks.map(\.regions))
+        undo.undo()
+        #expect(session.project.tracks.map(\.regions) == project.tracks.map(\.regions))
+    }
+
+    @Test func overlapPolicyTracksGapAndPreventsNewOverlapsOnlyWhenChosen() throws {
+        let fixture = try Fixture(withPlacementTargets: true)
+        defer { fixture.close() }
+        var project = fixture.session.project
+        let id = fixture.track.id
+        let mixed = try TimelineMovePlan(project, moving: fixture.clip, to: 330, from: id, into: id)
+        #expect(mixed.overlaps == [900..<930])
+        let separated = try TimelineMovePlan(project, moving: fixture.clip, to: 230, from: id, into: id)
+        #expect(separated.gaps == [830..<900])
+        project.tracks[0].regions[0].overlapBehaviour = ClipOverlap.prevent.rawValue
+        let protected = project.tracks[0].regions[0]
+        #expect(throws: TimelineFailure.self) {
+            try TimelineMovePlan(project, moving: protected, to: 330, from: id, into: id)
+        }
+    }
+
+    @Test func onePixelClipsKeepSeparateTrimFadeAndMoveHandles() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let geometry = TimelineClipGeometry(size: CGSize(width: 180, height: 72), visible: 0..<200_000, labelHeight: 18)
+        let grip = try #require(geometry.moveGrip(for: fixture.clip))
+        for adjustment in TimelineClipAdjustment.allCases {
+            let centre = try #require(geometry.handleCenter(adjustment, for: fixture.clip))
+            #expect(geometry.adjustment(at: centre, for: fixture.clip) == adjustment)
+            #expect(!grip.contains(centre))
+        }
+    }
+}

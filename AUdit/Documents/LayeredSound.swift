@@ -98,7 +98,7 @@ extension SoundDocument {
             LayeredSound.project(from: editor.clip, name: name.isEmpty ? "Track 1" : name, defaults: editor.defaults))
         let preferences = ProjectPreferences()
         let timeline = TimelineSession(speech: editor.speech.forAnotherEditor(using: preferences.defaults), preferences: preferences)
-        timeline.load(base)
+        timeline.load(base.disarmingInputs())
         if recovered == nil {
             timeline.selection = editor.selection
             timeline.position = editor.position

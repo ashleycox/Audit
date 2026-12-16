@@ -13,13 +13,14 @@ import SwiftUI
 
     // Comparison clips may have different rates or lengths. Preserve elapsed time when
     // switching versions and fall back to a legal playback position when needed.
-    func start(_ audio: AudioClip, continuing: Bool, loop: Bool, fallbackTime: Double? = nil) throws {
+    func start(_ audio: AudioClip, continuing: Bool, loop: Bool, fallbackTime: Double? = nil, pause: Double = 0) throws {
         let elapsed = continuing ? (position ?? fallbackTime ?? 0) : 0
         let frame = Int(min(Double(Int.max / 2), max(0, elapsed * audio.sampleRate)).rounded())
         let end = audio.frameCount
         guard end > 0 else { throw ToolFailure.problem("There is no audio in this preview.") }
         let start = loop ? frame % end : min(frame, end - 1)
-        let sequence = loop ? try PlaybackSequence([0..<end], repeatBeginningAt: 0).seeking(to: start, after: 0) : nil
+        let sequence = loop ? try PlaybackSequence.repeating([0..<end], count: 0,
+            pauseFrames: Int((audio.sampleRate * pause).rounded())).seeking(to: start, after: 0) : nil
         try player.start(audio, at: start, rate: 1, until: end, selectedChannels: nil, sequence: sequence)
         rate = audio.sampleRate
     }

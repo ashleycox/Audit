@@ -202,8 +202,20 @@ import Testing
                                       target: "Narration, Both channels", lastEdit: "Undid Delete Selection",
                                       warnings: ["Input 2 reached full scale."])
         let audio = try AudioClip(samples: [[0, 0.25, -0.25, 0]], sampleRate: 8_000)
+        let original = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus)
+        defer { (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu, NSApp.servicesMenu, ApplicationActions.auxiliaryMenus) = original }
+        let menus = ApplicationMenus(shortcuts: ShortcutStore(defaults: defaults), keyWindow: { nil })
+        menus.install()
+        #expect(menus.commandLocation(.measureCut) == "Controls → Playback Ranges")
+        #expect(menus.commandLocation(.markStart) == "Edit → Selection")
+        let project = ProjectPreferences(application: defaults, suite: domain)
+        let history = CommandHistory(application: defaults, project: project)
+        history.toggle(.previewCut, inProject: true)
+        history.toggle(.measureCut, inProject: false)
+        history.remember(.markStart, query: "start")
         let palette = CommandPaletteView(commands: [.play, .stop, .markStart, .markFinish, .previewCut, .measureCut, .showEditStatus],
-                                         title: { $0.title }, available: { $0 != .showEditStatus }, execute: { _ in }, close: {})
+                                         title: { $0.title }, available: { $0 != .showEditStatus }, execute: { _ in }, close: {},
+                                         history: history, location: menus.commandLocation, target: { _ in "Interview · Narration" })
         let status = EditStatusView(snapshot: { data }, close: {})
         let measurement = PreviewMeasurementView(title: "Preview Cut Measurements", work: {
             try await PreviewMeasurements.measure(original: audio, processed: audio, includeLoudness: false, joins: [2])
@@ -216,11 +228,51 @@ import Testing
             window.isReleasedWhenClosed = false
             defer { window.close() }
             // Show the readout at its minimum size. The list and measurement panel need more room.
-            window.setContentSize(name == "edit-status" ? NSSize(width: 360, height: 240) : NSSize(width: 490, height: 410))
+            window.setContentSize(name == "edit-status" ? NSSize(width: 360, height: 240) : NSSize(width: name == "run-command" ? 570 : 490, height: 410))
             await Task.yield()
             for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 try captureQualityWindow(window, name: name + "-" + suffix, appearance: appearance)
             }
+        }
+    }
+}
+
+extension AccessibleEditingTests {
+    @Test func personalAndProjectPinsHaveSeparateLifetimes() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let a = ProjectPreferences(application: app, suite: suite)
+        let b = ProjectPreferences(application: app, suite: suite)
+        let waveform = CommandHistory(application: app)
+        waveform.toggle(.trim, inProject: false)
+        var data: Data?
+        a.changed = { data = $0 }
+        let history = CommandHistory(application: app, project: a)
+        history.toggle(.manageTakes, inProject: true)
+        history.remember(.manageTakes, query: "comp")
+        history.remember(.trim, query: "trim")
+        let reopened = ProjectPreferences(application: app, suite: suite)
+        reopened.load(data)
+        let project = CommandHistory(application: app, project: reopened)
+        #expect(project.pinned == [EditorCommand.trim.rawValue, EditorCommand.manageTakes.rawValue])
+        #expect(CommandHistory(application: app, project: b).pinned == [EditorCommand.trim.rawValue])
+        #expect(project.searches == ["trim", "comp"])
+        #expect(reopened.explicitValues.keys.sorted() == [CommandHistory.projectKey])
+        project.clear()
+        #expect(CommandHistory(application: app).searches.isEmpty)
+        #expect(project.pinned == history.pinned)
+        let legacy = try PropertyListSerialization.data(fromPropertyList: [CommandHistory.personalKey: "cut"], format: .binary, options: 0)
+        b.load(legacy)
+        let upgraded = CommandHistory(application: app, project: b)
+        #expect(upgraded.additions == ["cut"])
+        #expect(upgraded.personal == [EditorCommand.trim.rawValue])
+    }
+
+    @Test func taskSearchFindsTheMenuCommandUnderCommonEditingTerms() {
+        for (term, command) in [("trim", EditorCommand.trim), ("close gap", .deleteSelection),
+                                ("ripple", .cut), ("remove click", .sampleEditor), ("comp", .manageTakes), ("render", .exportTracks)] {
+            #expect(command.matchesSearch(term.split(separator: " "), title: command.title, menu: "Edit"))
         }
     }
 }

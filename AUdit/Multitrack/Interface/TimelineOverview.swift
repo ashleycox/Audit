@@ -45,36 +45,39 @@ struct TimelineWorkspaceButtons: View {
         ])
     }
     var body: some View {
-        HStack(spacing: 8) {
-            Button("Automation Lane", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
-                if let id = session.preferredTimelineLane { session.toggleAutomationLane(id) }
-            }
-            .accessibilityIdentifier("envelope.toggle")
-            .accessibilityValue(session.preferredTimelineLane.map(session.panels.envelopes.contains) == true ? "Shown" : "Hidden")
-            .helpTag("Show or hide automation for the current track.")
-            .disabled(!session.timelineNavigationAvailable || session.preferredTimelineLane == nil)
-            Button("Mixer", systemImage: "slider.vertical.3") { session.toggleMixer() }
-                .accessibilityIdentifier("timeline.mixer")
-                .helpTag("Show or close the mixer.")
-                .disabled(!session.timelineNavigationAvailable || session.project.tracks.isEmpty)
-            Button("Project Overview", systemImage: "rectangle.split.3x3") { session.panels.overview.toggle() }
-                .foregroundStyle(session.panels.overview ? Color.accentColor : .primary)
-                .accessibilityIdentifier("timeline.overview")
-                .accessibilityValue(session.panels.overview ? "Shown" : "Hidden")
-                .helpTag("Show or hide a map of all project tracks.")
-                .disabled(!session.canSeekTimelineRuler && !session.panels.overview)
-            Button("Project Inspector", systemImage: "sidebar.right") {
-                session.panels.present(session.panels.inspector == .closed ? .beside : .closed, in: session)
-            }
-            .foregroundStyle(session.panels.inspector == .closed ? Color.primary : .accentColor)
-            .accessibilityIdentifier("timeline.inspector")
-            .accessibilityValue(session.panels.inspector == .closed ? "Hidden" : "Shown")
-            .helpTag("Show or hide the project inspector.")
-            .disabled(!session.timelineNavigationAvailable || session.project.tracks.isEmpty)
-        }
+        HStack(spacing: 8) { actions }
         .buttonStyle(.borderless)
         .labelStyle(.iconOnly)
         .fixedSize()
+    }
+
+    // The overflow menu and the toolbar share the actions and validation.
+    @ViewBuilder var actions: some View {
+        Button("Automation Lane", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+            if let id = session.preferredTimelineLane { session.toggleAutomationLane(id) }
+        }
+        .accessibilityIdentifier("envelope.toggle")
+        .accessibilityValue(session.preferredTimelineLane.map(session.panels.envelopes.contains) == true ? "Shown" : "Hidden")
+        .helpTag("Show or hide automation for the current track.")
+        .disabled(!session.timelineNavigationAvailable || session.preferredTimelineLane == nil)
+        Button("Mixer", systemImage: "slider.vertical.3") { session.toggleMixer() }
+            .accessibilityIdentifier("timeline.mixer")
+            .helpTag("Show or close the mixer.")
+            .disabled(!session.timelineNavigationAvailable || session.project.tracks.isEmpty)
+        Button("Project Overview", systemImage: "rectangle.split.3x3") { session.panels.overview.toggle() }
+            .foregroundStyle(session.panels.overview ? Color.accentColor : .primary)
+            .accessibilityIdentifier("timeline.overview")
+            .accessibilityValue(session.panels.overview ? "Shown" : "Hidden")
+            .helpTag("Show or hide a map of all project tracks.")
+            .disabled(!session.canSeekTimelineRuler && !session.panels.overview)
+        Button("Project Inspector", systemImage: "sidebar.right") {
+            session.panels.present(session.panels.inspector == .closed ? .beside : .closed, in: session)
+        }
+        .foregroundStyle(session.panels.inspector == .closed ? Color.primary : .accentColor)
+        .accessibilityIdentifier("timeline.inspector")
+        .accessibilityValue(session.panels.inspector == .closed ? "Hidden" : "Shown")
+        .helpTag("Show or hide the project inspector.")
+        .disabled(!session.timelineNavigationAvailable || session.project.tracks.isEmpty)
     }
 }
 

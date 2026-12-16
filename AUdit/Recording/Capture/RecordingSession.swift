@@ -3,7 +3,7 @@ import Foundation
 
 struct ArmedInput: Codable, Sendable {
     let track: UUID
-    let route: RecordingRoute
+    var route: RecordingRoute
     var name: String?
     var sourceName: String?
     var monitors = false
@@ -104,7 +104,6 @@ actor RecordingSession {
     private var inputSignals: [RecordingSignalWarnings] = []
     private var inputWarningSources: [Int: [WarningSource]] = [:]
     private var inputWarnings: [String: String] = [:]
-    private var recordingWarningOptions = RecordingWarningOptions()
     private var interruptionReported = false
     func markCaptionCue() {
         guard let recorder, recorder.frameCount > 0 else { return }
@@ -140,7 +139,6 @@ actor RecordingSession {
     private var lastProgress = ContinuousClock.now
     private var folder: URL?
     private var manifest: TakeManifest?
-    private var standaloneCapture = false
     private var readings = RecordingReadings()
     private var recordingStart = ContinuousClock.now
     private var diskCheck = ContinuousClock.now
@@ -153,12 +151,31 @@ actor RecordingSession {
         try WorkingFolders.takes()
     }
 
-    func start(_ inputs: [ArmedInput], projectRate: Double, at frame: Int, checking: Bool = false, mix: MonitorMix = MonitorMix(),
+    func start(_ requested: [ArmedInput], projectRate: Double, at frame: Int, checking: Bool = false, mix: MonitorMix = MonitorMix(),
                maximumDuration: Double? = nil, cue: AudioClip? = nil, captionLocale: Locale? = nil, soundConfidence: Double = 0.6,
                captionTrack: UUID? = nil, standalone: Bool = false, warningOptions: RecordingWarningOptions = .init(),
                projectDomain: ProjectPreferences.Domain? = nil, takeFolder: Data? = nil,
                leadIn: RecordingLeadIn? = nil, cueStarted: RecordingLeadIn.CueStarted? = nil, armedPlan: CapturePlan? = nil) async throws {
         try Task.checkCancellation()
+        let defaults = projectDomain?.open() ?? .standard
+        let selected = try EquipmentRole.inputs(requested, defaults: defaults, available: CaptureHardware.sources(),
+            maySkip: projectDomain != nil && defaults.bool(forKey: "recordAvailableInputs"))
+        var inputs = selected.connected
+        var notices = [String]()
+        if !selected.omitted.isEmpty { notices.append("Skipped unavailable inputs: " + selected.omitted.joined(separator: ", ")) }
+        var liveOutput: OutputRouting.Route?
+        var backingOnly = false
+        if inputs.contains(where: \.monitors) {
+            do {
+                liveOutput = try OutputRouting.liveRoute(defaults: defaults, devices: OutputRouting.devices(),
+                    system: CaptureHardware.uint32(CaptureHardware.system, kAudioHardwarePropertyDefaultOutputDevice))
+            } catch {
+                guard defaults.bool(forKey: "recordWithoutMonitor") else { throw error }
+                for index in inputs.indices { inputs[index].monitors = false }
+                backingOnly = true
+                notices.append("Software monitoring is off. " + error.localizedDescription)
+            }
+        }
         if let armedPlan {
             try armedPlan.validate()
             guard standalone, inputs.count == 1, cue == nil, !checking else { throw AudioEditError.invalidParameter }
@@ -173,8 +190,8 @@ actor RecordingSession {
         inputSignals = []
         inputWarningSources = [:]
         inputWarnings = [:]
+        for (index, notice) in notices.enumerated() { inputWarnings["route.\(index)"] = notice }
         interruptionReported = false
-        recordingWarningOptions = warningOptions
         defer { if pendingStart == request { pendingStart = nil } }
         let needsInput = inputs.contains { if case .device = $0.route.source { true } else { false } }
         if needsInput {
@@ -187,7 +204,6 @@ actor RecordingSession {
         try Task.checkCancellation()
         guard pendingStart == request else { throw CancellationError() }
         let hardware = try CaptureAggregate(routes: inputs.map(\.route), preferredRate: projectRate)
-        let defaults = projectDomain?.open() ?? .standard
         let monitor = InputMonitor()
         var armedRecorder: HardwareRecorder?
         var newFolder: URL?
@@ -195,31 +211,42 @@ actor RecordingSession {
         var stagedCaptionTask: Task<Void, Never>?
         do {
             let bookmark = takeFolder ?? defaults.data(forKey: "takesFolder")
-            let destination = checking ? nil : try WorkingFolders.takes(bookmark: bookmark, create: true)
-                .appending(path: RecordingPreferences.takeName(in: defaults), directoryHint: .isDirectory)
+            let policy = TakeFilePolicy(defaults)
+            let parent = checking ? nil : try WorkingFolders.takes(bookmark: bookmark, create: true)
             let offsets = try inputs.map { item in
                 guard let base = hardware.offsets[item.route.source] else { throw TimelineFailure.invalid("A recording input disappeared.") }
                 return base + item.route.firstChannel
             }
             // Standalone recordings use their own zero. Preserve the placement correction for
             // every project input in the manifest.
-            let corrections = inputs.map { standalone ? 0 : RecordingPreferences.offset(for: $0.route, rate: projectRate, defaults: defaults) }
+            let hardwareInputs = try CaptureHardware.hardwareInputs()
+            let outputs = (try? OutputRouting.devices()) ?? []
+            let system = (try? CaptureHardware.uint32(CaptureHardware.system, kAudioHardwarePropertyDefaultOutputDevice)) ?? 0
+            let corrections = inputs.map { input in
+                guard !standalone else { return 0 }
+                let path = InputCalibration.path(input.route, rate: projectRate, defaults: defaults,
+                                                 inputs: hardwareInputs, outputs: outputs, system: system)
+                return InputCalibration.correction(for: input.route, rate: projectRate, path: path, defaults: defaults,
+                                                   inProject: projectDomain != nil).total
+            }
             let savedInputs = inputs.map { input in
                 var saved = input
                 let fallback: String = switch input.route.source {
                 case .system: "Mac audio"
+                case .role: "Project input"
                 case .application(let identifier), .device(let identifier): identifier
                 }
                 saved.sourceName = hardware.names[input.route.source] ?? fallback
                 return saved
             }
             let manifest = TakeManifest(sampleRate: projectRate, routes: savedInputs, offsets: offsets, startFrame: frame, timingCorrections: corrections)
-            if let destination {
-                try WorkingFolders.checkSpace(destination.deletingLastPathComponent(), defaults: defaults)
-                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-                newFolder = destination
-                try JSONEncoder().encode(manifest).write(to: destination.appending(path: "Routes.json"), options: .atomic)
+            if let parent {
+                try WorkingFolders.checkSpace(parent, defaults: defaults)
+                let folder = try policy.reserve(in: parent, tracks: savedInputs.map { $0.name ?? $0.sourceName ?? "Audio" })
+                newFolder = folder
+                try JSONEncoder().encode(manifest).write(to: folder.appending(path: "Routes.json"), options: .atomic)
             }
+            let destination = newFolder
             let hardwareRate = try CaptureHardware.rate(hardware.device)
             let channels = try CaptureHardware.channelCount(hardware.device)
             guard (1...768_000).contains(hardwareRate), (1...256).contains(channels),
@@ -246,7 +273,7 @@ actor RecordingSession {
                 let tap = profile.style == .peak ? nil : InputMeterTap(channels: input.route.channels, rate: hardwareRate, profile: profile)
                 return MonitorPipe(track: input.track, first: offset, count: input.route.channels, monitored: input.monitors, meter: tap)
             }
-            try await monitor.prepare(inputs, pipes: pipes, rate: hardwareRate, mix: mix, cue: cue, projectDomain: projectDomain)
+            try await monitor.prepare(inputs, pipes: pipes, rate: hardwareRate, mix: mix, cue: cue, projectDomain: projectDomain, liveOutput: liveOutput, backingOnly: backingOnly)
             try Task.checkCancellation()
             guard pendingStart == request else { throw CancellationError() }
             let captions: RecordingCaptionFeed?
@@ -266,11 +293,12 @@ actor RecordingSession {
                                                output: destination?.appending(path: "Take.caf"), pipes: pipes,
                                                maximumDuration: maximumDuration.map { $0 + Double(max(0, corrections.max() ?? 0)) / projectRate },
                                                waitsForCue: cue != nil, captions: captions, signals: signals, plan: armedPlan,
-                                               triggerRoute: offsets[0]..<(offsets[0] + inputs[0].route.channels))
+                                               triggerRoute: offsets[0]..<(offsets[0] + inputs[0].route.channels),
+                                               splitFrames: checking ? nil : policy.frames(rate: hardwareRate, channels: channels))
             armedRecorder = capture
             if let captions, let captionLocale {
                 stagedCaptionTask = Task { await captions.recognize(locale: captionLocale, soundConfidence: soundConfidence) }
-            } else if !checking, (standalone || warningOptions.enabled), let input = savedInputs.first, let offset = offsets.first {
+            } else if !checking, let input = savedInputs.first, let offset = offsets.first {
                 stagedHistory = RecordingHistoryLog(source: Self.captionSource(input), channels: offset..<(offset + input.route.channels),
                                                     rate: capture.sampleRate)
                 stagedHistory?.cue("Recording started", at: 0)
@@ -313,6 +341,10 @@ actor RecordingSession {
             guard pendingStart == request else { throw CancellationError() }
             captionFeed = captions
             cueHistory = stagedHistory
+            for notice in notices {
+                (captions?.history ?? stagedHistory)?.warning(.init(kind: .warning, range: 0..<1, text: notice,
+                    source: "Recording setup", channelRange: 0..<1))
+            }
             captionTask = stagedCaptionTask
             captionTrackID = stagedCaptionTrack
             captionLanguage = captions == nil ? nil : captionLocale?.identifier(.bcp47)
@@ -327,9 +359,18 @@ actor RecordingSession {
             self.aggregate = hardware
             self.folder = destination
             self.manifest = manifest
-            self.standaloneCapture = standalone
             self.recorder = capture
             readings = RecordingReadings(profile: profile)
+            readings.lines = zip(savedInputs, corrections).map { input, adjustment in
+                Self.captionSource(input) + " · \(adjustment) frames"
+            }
+            readings.lines.append("\(hardwareRate.formatted()) Hz input · \(projectRate.formatted()) Hz destination")
+            if let liveOutput, let output = outputs.first(where: { $0.device == liveOutput.device }) {
+                readings.lines.append("Monitor → " + output.name + " · " + liveOutput.channels)
+            } else { readings.lines.append("Software monitoring off") }
+            if let destination { readings.lines.append(destination.appending(path: "Take.caf").path(percentEncoded: false)) }
+            readings.lines.append(contentsOf: notices)
+            readings.headline = "\(savedInputs.count) inputs · \(hardwareRate.formatted()) Hz"
             recordingStart = .now
             diskCheck = recordingStart
             fileChannels = channels
@@ -389,7 +430,7 @@ actor RecordingSession {
         readings.measure(pipes, peaks: levels)
         let elapsed = recordingStart.duration(to: .now).components
         readings.elapsed = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        readings.written = Double(frames) / recorder.sampleRate
+        readings.written = Double(recorder.storedFrames) / recorder.sampleRate
         // Keep filesystem work away from the writer. Check at most once per
         // second and use actual aggregate channels, including unused channels.
         if let folder, ContinuousClock.now >= diskCheck {
@@ -405,6 +446,9 @@ actor RecordingSession {
         }
         if recorder.status != noErr { readings.interruption = "The recording device or file writer reported an error." }
         if !alive || stalled { readings.interruption = "The recording input stopped delivering audio." }
+        let space = readings.remaining.map { " · \(RecordingPathSummary.time($0)) left" } ?? ""
+        let first = manifest?.routes.first.map(Self.captionSource) ?? "Input"
+        readings.headline = "\(first) · \(recorder.sampleRate.formatted()) Hz · Written \(RecordingPathSummary.time(readings.written))" + space
         let failed = readings.interruption != nil
         if failed { reportInputInterruption(at: Int(frames)) }
         return (Double(frames) / recorder.sampleRate, levels.values.max() ?? 0, levels, failed, reachedLimit)
@@ -472,7 +516,6 @@ actor RecordingSession {
         if status != noErr || interrupted { reportInputInterruption(at: frameCount) }
         let captions = captionFeed, finishingCaptions = captionTask
         let log = captions?.history ?? cueHistory
-        let standalone = standaloneCapture
         let capturedTrackID = captions == nil ? manifest.routes.first?.track : captionTrackID
         let language = captions == nil ? nil : captionLanguage
         captionFeed = nil
@@ -497,7 +540,9 @@ actor RecordingSession {
                                          origin: nil, masterInserts: [])
                 }
             }
-            let captured = try TimelinePCM.read(folder.appending(path: "Take.caf"), at: manifest.sampleRate)
+            let parts = try TakeSegments(folder.appending(path: "Take.caf"))
+            let captured = try parts.audio(at: manifest.sampleRate)
+            let damaged = parts.incomplete || parts.frames < frameCount
             let tracks = try manifest.capturedTracks(from: captured, inserts: inserts.tracks)
             let stopped = status == noErr ? nil : "Recording stopped early (Core Audio \(status)). The recovered audio is available in Recorded Takes."
             var historyWarning: String?, history: RecordingHistory?
@@ -513,13 +558,12 @@ actor RecordingSession {
                 do { try JSONEncoder().encode(recorded).write(to: RecordingHistory.location(in: folder), options: .atomic) }
                 catch { historyWarning = "The audio was recorded, but its recording history could not be saved. " + error.localizedDescription }
             }
-            let completion = status == noErr && !interrupted ? "Finished" : standalone ? "Interrupted" : nil
+            let completion = status == noErr && !interrupted && readings.interruption == nil && !damaged ? "Finished" : "Interrupted"
             var completionWarning: String?
-            if let completion {
-                do { try Data().write(to: folder.appending(path: completion), options: .atomic) }
-                catch { completionWarning = "AUdit could not mark the take as finished. The audio is in Recorded Takes." }
-            }
-            let warnings = [stopped, clockWarning, historyWarning, completionWarning].compactMap { $0 }
+            do { try Data().write(to: folder.appending(path: completion), options: .atomic) }
+            catch { completionWarning = "AUdit could not mark the take as finished. The audio is in Recorded Takes." }
+            let recovered = damaged ? "A take part is missing or unreadable. Only the continuous audio before it was restored." : nil
+            let warnings = [stopped, readings.interruption, recovered, clockWarning, historyWarning, completionWarning].compactMap { $0 }
             return CaptureResult(takes: tracks, warning: warnings.isEmpty ? nil : warnings.joined(separator: " "),
                                  recoveryFolder: folder, origin: origin, masterInserts: inserts.master, history: history)
         } catch {

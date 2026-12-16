@@ -90,7 +90,16 @@ private final class CaptureBuffers {
         let hostTime = timestamp.mFlags.contains(.hostTimeValid) ? timestamp.mHostTime : nil
         if let hostTime { latestHostTime.store(hostTime, ordering: .releasing) }
         if let armed {
-            let result = armed.receive(UnsafePointer(values), frames: Int(frames), paused: gate.isPaused)
+            // For split takes the worker receives exactly the same punched
+            // interval as the ordinary async writer. Keep the host-time origin
+            // of the first accepted frame for overdub alignment.
+            let prefix = gate.prefixBeforePunch(frames, hostTime: hostTime)
+            let paused = gate.isPaused
+            if armed.immediate, armed.frameCount == 0, prefix < frames, !paused, let hostTime {
+                firstHostTime.store(gate.hostTime(atOffset: prefix, from: hostTime), ordering: .releasing)
+            }
+            let start = values.advanced(by: Int(prefix) * channelCount)
+            let result = armed.receive(UnsafePointer(start), frames: Int(frames - prefix), paused: paused)
             if result != noErr { failure.store(result, ordering: .releasing) }
             for pipe in pipes { pipe.receive(values, frames: Int(frames), inputChannels: channelCount) }
             return result
@@ -130,6 +139,7 @@ private let captureCallback: AURenderCallback = { context, flags, time, bus, fra
 final class HardwareRecorder {
     private var unit: AudioUnit?
     private var file: ExtAudioFileRef?
+    private var segments: TakeSegmentWriter?
     private var buffers: CaptureBuffers?
     private var initialized = false
     private var started = false
@@ -155,7 +165,8 @@ final class HardwareRecorder {
     var latestHostTime: UInt64 { buffers?.latestHostTime.load(ordering: .acquiring) ?? 0 }
     var firstHostTime: UInt64 { buffers?.firstHostTime.load(ordering: .acquiring) ?? 0 }
     private var completedFrames: Int64 = 0
-    var waitingForTrigger: Bool { buffers?.armed?.frameCount == 0 }
+    var waitingForTrigger: Bool { buffers?.armed?.immediate == false && buffers?.armed?.frameCount == 0 }
+    var storedFrames: Int64 { buffers?.armed?.storedFrames ?? frameCount }
     var receivedFrames: Int64 { buffers?.armed?.received ?? frameCount }
     func trigger() { buffers?.armed?.trigger() }
     var frameCount: Int64 { buffers?.armed?.frameCount ?? buffers?.written.load(ordering: .acquiring) ?? completedFrames }
@@ -166,7 +177,8 @@ final class HardwareRecorder {
 
     init(device: AudioDeviceID, channels: Int, output: URL?, pipes: [MonitorPipe], maximumDuration: Double? = nil,
          waitsForCue: Bool = false, captions: RecordingCaptionFeed? = nil, signals: [RecordingSignalWarnings] = [],
-         sampleSink: HardwareSampleSink? = nil, plan: CapturePlan? = nil, triggerRoute: Range<Int>? = nil) throws {
+         sampleSink: HardwareSampleSink? = nil, plan: CapturePlan? = nil, triggerRoute: Range<Int>? = nil,
+         splitFrames: Int? = nil) throws {
         sampleRate = try CaptureHardware.rate(device)
         gate = try CaptureWriteGate(maximumDuration: maximumDuration, sampleRate: sampleRate, waitsForCue: waitsForCue)
         guard sampleRate.isFinite, sampleRate > 0, (1...256).contains(channels) else {
@@ -189,7 +201,10 @@ final class HardwareRecorder {
                 mBytesPerFrame: UInt32(channels * 4), mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 32, mReserved: 0)
             let formatSize = UInt32(MemoryLayout.size(ofValue: stream))
             try TimelinePCM.check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &stream, formatSize))
-            if let output {
+            if let output, let splitFrames {
+                segments = try TakeSegmentWriter(folder: output.deletingLastPathComponent(), frames: splitFrames,
+                                                 rate: sampleRate, channels: channels)
+            } else if let output {
                 try TimelinePCM.check(ExtAudioFileCreateWithURL(output as CFURL, kAudioFileCAFType, &stream, nil, 0, &file))
                 guard let file else { throw TimelineFailure.invalid("Cannot create the recording file.") }
                 try TimelinePCM.check(ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, formatSize, &stream))
@@ -202,8 +217,11 @@ final class HardwareRecorder {
             let storage = CaptureBuffers(unit: unit, file: file, capacity: Int(maxFrames), channels: channels, pipes: pipes,
                                          gate: gate, captions: captions, signals: signals, sampleSink: sampleSink)
             buffers = storage
-            if let plan {
-                guard let file, let triggerRoute, !waitsForCue, sampleSink == nil else { throw AudioEditError.invalidParameter }
+            if plan != nil || segments != nil {
+                let file = file, segments = segments
+                let plan = plan ?? CapturePlan()
+                guard file != nil || segments != nil, let triggerRoute, !waitsForCue || plan.trigger == .immediate,
+                      sampleSink == nil else { throw AudioEditError.invalidParameter }
                 // Only the serial writer touches this file. Signal and caption
                 // timestamps follow the accepted frames, including pre-roll.
                 let armed = try ArmedCapture(plan: plan, rate: sampleRate, channels: channels, route: triggerRoute,
@@ -211,7 +229,10 @@ final class HardwareRecorder {
                     var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
                         mNumberChannels: UInt32(channels), mDataByteSize: UInt32(count * channels * MemoryLayout<Float>.stride),
                         mData: UnsafeMutableRawPointer(mutating: samples)))
-                    let result = ExtAudioFileWrite(file, UInt32(count), &list)
+                    let result: OSStatus
+                    if let segments { result = segments.write(samples, count: count) }
+                    else if let file { result = ExtAudioFileWrite(file, UInt32(count), &list) }
+                    else { return kAudio_ParamError }
                     guard result == noErr else { return result }
                     for signal in signals { signal.measure(samples, frames: count, stride: channels, at: position) }
                     captions?.receive(samples, frames: count, channels: channels)
@@ -242,12 +263,13 @@ final class HardwareRecorder {
         }
         unit = nil
         buffers?.armed?.finish()
-        completedFrames = buffers?.armed.map { Int64($0.written) } ?? frameCount
+        completedFrames = segments.map { Int64($0.written) } ?? buffers?.armed.map { Int64($0.written) } ?? frameCount
         let renderStatus = status
         buffers = nil
         // Close the writer only after stopping the HAL unit so it can flush accepted frames without
         // racing a final callback.
-        let writeStatus = file.map(ExtAudioFileDispose) ?? noErr
+        let writeStatus = segments?.close() ?? file.map(ExtAudioFileDispose) ?? noErr
+        segments = nil
         file = nil
         return renderStatus == noErr ? writeStatus : renderStatus
     }

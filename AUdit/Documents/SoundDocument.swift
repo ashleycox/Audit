@@ -719,7 +719,9 @@ final class DocumentWindow: NSWindow {
 
     override func becomeKey() {
         super.becomeKey()
-        applyInitialFocus(in: (windowController?.document as? NSDocument)?.activeTimeline?.defaults ?? .standard)
+        let defaults = (windowController?.document as? NSDocument)?.activeTimeline?.defaults ?? .standard
+        if !initialFocusSet { WaveformWindowLayout.applyPanels(in: self, defaults: defaults) }
+        applyInitialFocus(in: defaults)
         ApplicationActions.lastEditorWindow = self
     }
 

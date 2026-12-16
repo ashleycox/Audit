@@ -10,10 +10,13 @@ import Observation
         owner == ObjectIdentifier(editor) && player != nil
     }
 
-    func start(_ audio: AudioClip, with player: AuditionPlayback, for editor: AnyObject, continuingAt time: Double? = nil) throws {
+    func start(_ audio: AudioClip, with player: AuditionPlayback, for editor: AnyObject, continuingAt time: Double? = nil,
+               context: AuditionContext? = nil) throws {
         AnalysisWindows.stopAuditions()
         UndoHistoryWindows.stopAuditions()
-        try player.start(audio, continuing: time != nil, loop: false, fallbackTime: time)
+        if self.player !== player { stop() }
+        try player.start(audio, continuing: time != nil, loop: context?.loop ?? false, fallbackTime: time,
+                         pause: context?.pause ?? 0)
         self.player = player
         owner = ObjectIdentifier(editor)
     }

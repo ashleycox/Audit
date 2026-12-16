@@ -5,12 +5,26 @@ struct QuickRecordingPreset: Codable, Equatable, Identifiable, Sendable {
     var name: String
     var route: RecordingRoute
     var rate: Int
+    var suggestion: Suggestion?
 
-    init(id: UUID = UUID(), name: String, route: RecordingRoute, rate: Int) {
+    /// Intentionally incapable of representing dates, armed state or stop
+    /// limits. The window has to load a suggestion before it can take effect.
+    struct Suggestion: Codable, Equatable, Sendable {
+        var trigger: CapturePlan.Trigger
+        var thresholdDB: Double
+        var historySeconds: Double
+
+        var plan: CapturePlan {
+            CapturePlan(trigger: trigger, thresholdDB: thresholdDB, historySeconds: historySeconds)
+        }
+    }
+
+    init(id: UUID = UUID(), name: String, route: RecordingRoute, rate: Int, suggestion: Suggestion? = nil) {
         self.id = id
         self.name = name
         self.route = route
         self.rate = rate
+        self.suggestion = suggestion
     }
 }
 
@@ -45,6 +59,7 @@ struct QuickRecordingPreset: Codable, Equatable, Identifiable, Sendable {
               preset.route.firstChannel >= 0, preset.route.firstChannel <= Int.max - preset.route.channels else {
             throw TimelineFailure.invalid("Choose a recording input, channel range and sample rate.")
         }
+        try preset.suggestion?.plan.validate()
         if editing {
             guard let index = entries.firstIndex(where: { $0.id == preset.id }) else {
                 throw TimelineFailure.invalid("This preset has been deleted.")

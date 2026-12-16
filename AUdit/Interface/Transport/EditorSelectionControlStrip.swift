@@ -16,6 +16,12 @@ extension SelectionEndsTarget {
     func toggleWindowControl(_ command: EditorCommand) {
         let show = !windowControlIsVisible(command)
         switch command {
+        case .restoreVisibleControls:
+            WaveformWindowLayout.restoreControls(in: defaults)
+            if case .project(let timeline) = self {
+                timeline.trackHeadersVisible = true
+                timeline.panels.overview = true
+            }
         case .toggleSelectionControls:
             defaults.set(show, forKey: "showSelectionControls")
         case .toggleTransportControls:

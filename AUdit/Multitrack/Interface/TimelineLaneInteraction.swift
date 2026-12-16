@@ -12,6 +12,8 @@ final class TimelineLaneInteraction {
     }
 
     var clipPlacement: (UUID, TimelineClipDragPreview)?
+    var movePlan: TimelineMovePlan?
+    var blockedMove: String?
     var filePlacement: Placement?
     @ObservationIgnored private let responders = NSHashTable<LaneResponder>.weakObjects()
 

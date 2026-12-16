@@ -29,6 +29,7 @@ final class CaptureAggregate {
                 }
                 hardware.append((source, uid, device))
             case .system, .application: tapSources.append(source)
+            case .role: throw TimelineFailure.invalid("Map the project input role to an interface on this Mac.")
             }
         }
         let hardwareInputs = hardware.map(\.device)
@@ -64,7 +65,7 @@ final class CaptureAggregate {
                         guard !targets.isEmpty else { throw TimelineFailure.invalid("The selected application “\(bundle)” has no available audio process.") }
                         processGroups.append(targets)
                         description = CATapDescription(stereoMixdownOfProcesses: targets)
-                    case .device: continue
+                    case .device, .role: continue
                     }
                     description.isPrivate = true
                     description.name = "AUdit recording"

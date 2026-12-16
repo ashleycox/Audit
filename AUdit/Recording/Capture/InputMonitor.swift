@@ -129,13 +129,21 @@ final class InputMonitor {
     private var backingStart = 0
 
     func prepare(_ inputs: [ArmedInput], pipes: [MonitorPipe], rate: Double, mix: MonitorMix = MonitorMix(), cue: AudioClip? = nil,
-                 projectDomain: ProjectPreferences.Domain? = nil, isolation: isolated (any Actor)? = #isolation) async throws {
+                 projectDomain: ProjectPreferences.Domain? = nil, liveOutput: OutputRouting.Route? = nil, backingOnly: Bool = false,
+                 isolation: isolated (any Actor)? = #isolation) async throws {
         let backing = mix.backingSource ?? mix.backing.map(MonitorAudioSource.clip)
         guard pipes.contains(where: \.monitored) || backing != nil || cue != nil else { return }
         guard let inputFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2),
               let format = AVAudioFormat(standardFormatWithSampleRate: mix.sampleRate ?? rate, channels: 2) else { throw AudioEditError.invalidFormat }
         if !engine.isInManualRenderingMode {
-            try OutputRouting.apply(OutputRouting.route(monitoring: true, defaults: projectDomain?.open() ?? .standard), to: engine)
+            let defaults = projectDomain?.open() ?? .standard
+            if pipes.contains(where: \.monitored), liveOutput == nil {
+                throw TimelineFailure.invalid("Confirm the output before monitoring live inputs.")
+            }
+            // The user may allow recording without a missing monitor. Only
+            // cue and backing audio may use playback in that situation.
+            let route = try liveOutput ?? OutputRouting.route(monitoring: !backingOnly, defaults: defaults)
+            try OutputRouting.apply(route, to: engine)
         }
         if let cue, cue.frameCount > 0 {
             let source = MonitorAudioSource.clip(cue)

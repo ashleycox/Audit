@@ -4,11 +4,41 @@ import UniformTypeIdentifiers
 struct TimelineClipSnap: Equatable {
     let frame: Int
     let name: String
+    var kind = EditSnap.Priority.edge
 }
 
 struct TimelineClipPlacement {
     let clip: TimelineRegion
     let snap: TimelineClipSnap?
+
+    init(_ original: TimelineRegion, delta: Int, targets: [TimelineClipSnap], rule: EditSnap,
+         scale: WaveformTimeScale, rate: Double, bypass: Bool) {
+        var proposed = original
+        proposed.start += max(-original.start, min(Int.max - original.end, delta))
+        func match(_ frame: Int, limits: ClosedRange<Int>) -> EditSnap.Match? {
+            rule.resolve(frame: frame, scale: scale, rate: rate,
+                         markers: targets.filter { $0.kind == .marker }.map(\.frame),
+                         edges: targets.filter { $0.kind == .edge }.map(\.frame),
+                         anchors: targets.filter { $0.kind == .automatic }.map(\.frame),
+                         zero: nil, bypass: bypass, bounds: limits)
+        }
+        let length = original.source.count
+        let leading = match(proposed.start, limits: 0...(Int.max - length))
+        let trailing = match(proposed.end, limits: length...Int.max)
+        let resolved: EditSnap.Match?
+        if let end = trailing, leading.map({ (end.priority, abs(end.frame - proposed.end)) <
+            ($0.priority, abs($0.frame - proposed.start)) }) ?? true {
+            proposed.start = end.frame - length
+            resolved = end
+        } else {
+            if let leading { proposed.start = leading.frame }
+            resolved = leading
+        }
+        snap = resolved.map { item in
+            targets.first { $0.frame == item.frame } ?? TimelineClipSnap(frame: item.frame, name: item.label, kind: .grid)
+        }
+        clip = proposed
+    }
 
     init(_ original: TimelineRegion, delta: Int, targets: [TimelineClipSnap], tolerance: Int) {
         let length = original.source.count
@@ -57,28 +87,24 @@ extension TimelineSession {
     }
 
     func clipSnapTargets(for clip: TimelineRegion, on track: TimelineTrack) -> [TimelineClipSnap] {
-        var names: [Int: String] = [:]
-        func add(_ frame: Int, _ name: String) {
-            if names[frame] == nil { names[frame] = name }
-        }
-        func marker(_ frame: Int, _ name: String) {
-            add(frame, name.isEmpty ? "Marker" : "Marker \(name)")
-        }
+        var targets = [TimelineClipSnap]()
         var stationary = track
-        // Exclude the clip being dragged so its own edges and source markers cannot become snap
-        // targets.
-        stationary.regions.removeAll { $0.id == clip.id }
-        for point in project.cues(in: [stationary]) { marker(point.frame, point.name) }
-        add(currentPosition(), "Playhead")
+        // A moving edge must not become its own target, including when
+        // moving a group or a sequence of later clips.
+        stationary.regions.removeAll { $0.id == clip.id || (clip.overlapBehaviour == ClipOverlap.ripple.rawValue && $0.start >= clip.end) }
+        for point in project.cues(in: [stationary]) {
+            targets.append(.init(frame: point.frame, name: point.name.isEmpty ? "Marker" : "Marker \(point.name)", kind: .marker))
+        }
+        targets.append(.init(frame: currentPosition(), name: "Playhead", kind: .automatic))
         if !selection.isEmpty {
-            add(selection.lowerBound, "Selection start")
-            add(selection.upperBound, "Selection finish")
+            targets.append(.init(frame: selection.lowerBound, name: "Selection start", kind: .automatic))
+            targets.append(.init(frame: selection.upperBound, name: "Selection finish", kind: .automatic))
         }
         for region in stationary.regions {
-            add(region.start, "Start of \(region.name)")
-            add(region.end, "Finish of \(region.name)")
+            targets.append(.init(frame: region.start, name: "Start of \(region.name)"))
+            targets.append(.init(frame: region.end, name: "Finish of \(region.name)"))
         }
-        return names.keys.sorted().compactMap { frame in names[frame].map { TimelineClipSnap(frame: frame, name: $0) } }
+        return targets.sorted { $0.frame < $1.frame }
     }
 
     func clipAlignmentTarget(at frame: Int, on trackID: UUID? = nil) -> (TimelineTrack, TimelineRegion)? {
@@ -103,28 +129,17 @@ extension TimelineSession {
 
     func moveClip(to frame: Int, replacing original: TimelineRegion, from source: UUID, into destination: UUID,
                   action: String = "Move Clip") -> Bool {
-        guard clipPlacementAvailable, source != destination || frame != original.start,
-              (0...(Int.max - original.source.count)).contains(frame), project.assets[original.asset] != nil,
-              let sourceIndex = project.tracks.firstIndex(where: { $0.id == source && !$0.locked }),
-              let destinationIndex = project.tracks.firstIndex(where: { $0.id == destination && !$0.locked }),
-              let index = project.tracks[sourceIndex].regions.firstIndex(of: original) else { return false }
-        var placed = original
-        placed.start = frame
-        if source == destination {
-            guard applyClipEdit(placed, replacing: original, on: source, action: action) else { return false }
-            if !selectedTracks.contains(destination) { selectTrack(destination) }
-        } else {
-            var next = project
-            next.tracks[sourceIndex].regions.remove(at: index)
-            next.tracks[destinationIndex].regions.append(placed)
-            let lastMarker = next.projectCues.map(\.frame).max() ?? 0
-            let lastRange = next.namedRanges.map(\.frames.upperBound).max() ?? 0
-            if max(lastMarker, lastRange) > next.duration { next.tracks[destinationIndex].retainedEnd = max(lastMarker, lastRange) }
-            guard commit(next, action: action) else { return false }
-            selectTrack(destination)
+        guard clipPlacementAvailable, source != destination || frame != original.start, project.assets[original.asset] != nil else { return false }
+        do {
+            let plan = try TimelineMovePlan(project, moving: original, to: frame, from: source, into: destination)
+            guard commit(plan.project, action: action) else { return false }
+            if source != destination || !selectedTracks.contains(destination) { selectTrack(destination) }
+            selectedRegion = original.id
+            return true
+        } catch {
+            speech.speak(error.localizedDescription)
+            return false
         }
-        selectedRegion = placed.id
-        return true
     }
 
     func selectedClipForTrackMove(on id: UUID? = nil) -> (track: TimelineTrack, clip: TimelineRegion)? {

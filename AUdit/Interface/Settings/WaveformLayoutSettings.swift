@@ -12,10 +12,27 @@ struct WaveformLayoutSettings: View {
     @AppStorage("rulerUnits") private var units = "time"
     @AppStorage("amplitudeRuler") private var amplitude = "hidden"
     @AppStorage("markerColour") private var marker = WaveColour.blue
-    @AppStorage("documentLayouts") private var layouts: Data = Data()
+    @AppStorage("showSelectionControls") private var selection = true
+    @AppStorage("showEditorTransport") private var transport = true
+    @AppStorage("layout.projectControls") private var projectControls = true
+    @AppStorage(WaveformWindowLayout.overview) private var projectOverview = false
+    @AppStorage(WaveformWindowLayout.inspector) private var inspector = false
+    @AppStorage(WaveformWindowLayout.analysis) private var analysis = false
     @State private var name = ""
 
-    private var library: [String: WaveformWindowLayout] { (try? JSONDecoder().decode([String: WaveformWindowLayout].self, from: layouts)) ?? [:] }
+    private var libraryStore: UserDefaults { navigation?.project?.local ?? defaults }
+    private var library: [String: WaveformWindowLayout] {
+        _ = navigation?.revision
+        return libraryStore.data(forKey: "documentLayouts").flatMap {
+            try? JSONDecoder().decode([String: WaveformWindowLayout].self, from: $0)
+        } ?? [:]
+    }
+    /// Preserve layouts saved with an older project as a separate source.
+    /// Never copy the project's collection into the Mac library implicitly.
+    private var earlier: [String: WaveformWindowLayout] {
+        guard let data = navigation?.project?.explicitValues["documentLayouts"] as? Data else { return [:] }
+        return (try? JSONDecoder().decode([String: WaveformWindowLayout].self, from: data)) ?? [:]
+    }
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     private var lostOwner: Bool { navigation?.project != nil && navigation?.ownerWindow == nil }
 
@@ -65,13 +82,34 @@ struct WaveformLayoutSettings: View {
             ForEach(WaveColour.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
         }.accessibilityIdentifier("finishMarkerColour")
         MeterProfileSettings()
-        Section("Saved layouts") {
+        Section("Window layout") {
+            Toggle("Show Transport Controls", isOn: $transport).accessibilityIdentifier("showEditorTransport")
+            Toggle("Show Selection Controls", isOn: $selection).accessibilityIdentifier("showSelectionControls")
+            Toggle("Show project controls", isOn: $projectControls).accessibilityIdentifier("layout.projectControls")
+            Toggle("Show project overview", isOn: $projectOverview).accessibilityIdentifier(WaveformWindowLayout.overview)
+            Toggle("Open the project inspector", isOn: $inspector).accessibilityIdentifier(WaveformWindowLayout.inspector)
+            Toggle("Open the Analysis pane", isOn: $analysis).accessibilityIdentifier(WaveformWindowLayout.analysis)
+            Button("Restore Visible Controls") {
+                WaveformWindowLayout.restoreControls(in: defaults)
+                navigation?.owner?.trackHeadersVisible = true
+            }.accessibilityIdentifier("layout.restore")
+        }
+        Section("Saved layouts on this Mac") {
             TextField("Layout name", text: $name)
+            Text("Save a layout for use in any document. Restore it to apply its settings here.")
+                .foregroundStyle(.secondary).font(.callout)
             HStack {
-                Button("Save Layout") { save() }.disabled(cleanName.isEmpty || lostOwner)
+                Button("Save Layout") { save() }.disabled(cleanName.isEmpty || lostOwner || library[cleanName] != nil)
                 Menu("Restore Layout") {
                     ForEach(library.keys.sorted(), id: \.self) { key in Button(key) { restore(key) } }
-                }.disabled(library.isEmpty || lostOwner)
+                    if !earlier.isEmpty {
+                        Section("Saved in this project") {
+                            ForEach(earlier.keys.sorted(), id: \.self) { key in
+                                Button(key) { restore(key, legacy: true) }
+                            }
+                        }
+                    }
+                }.disabled(library.isEmpty && earlier.isEmpty || lostOwner)
                 Button("Remove Layout") { var updated = library; updated.removeValue(forKey: cleanName); store(updated) }
                     .disabled(library[cleanName] == nil)
             }
@@ -79,21 +117,21 @@ struct WaveformLayoutSettings: View {
     }
 
     private func store(_ updated: [String: WaveformWindowLayout]) {
-        if let data = try? JSONEncoder().encode(updated) { layouts = data }
+        if let data = try? JSONEncoder().encode(updated) { libraryStore.set(data, forKey: "documentLayouts") }
     }
     // Capture the current named layout from live preferences. Recalling it uses the same
     // keys that the document views already observe.
     private func save() {
-        guard !lostOwner else { return }
+        guard !lostOwner, library[cleanName] == nil else { return }
         let saved = WaveformWindowLayout(defaults: defaults, window: documentWindow)
         var updated = library
         updated[cleanName] = saved
         store(updated)
     }
-    private func restore(_ key: String) {
+    private func restore(_ key: String, legacy: Bool = false) {
         // A named layout may be removed between listing and recall. Reuse the stored layout
         // to apply both its display settings and window-specific values.
-        guard !lostOwner, let layout = library[key] else { return }
+        guard !lostOwner, let layout = (legacy ? earlier : library)[key] else { return }
         layout.apply(to: defaults, window: documentWindow)
         name = key
     }

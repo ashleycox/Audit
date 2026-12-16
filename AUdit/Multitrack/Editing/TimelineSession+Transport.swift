@@ -266,7 +266,7 @@ extension TimelineSession {
 
     @discardableResult func perform(_ command: EditorCommand, at hostTime: UInt64?, inputEvent: NSEvent? = nil,
                                     holdingSlowPlayback: Bool = false) -> Bool {
-        if command == .toggleSelectionControls || command == .toggleTransportControls {
+        if command == .toggleSelectionControls || command == .toggleTransportControls || command == .restoreVisibleControls {
             SelectionEndsTarget.project(self).toggleWindowControl(command)
             return true
         }

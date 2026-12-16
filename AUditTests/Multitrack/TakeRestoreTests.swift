@@ -223,3 +223,56 @@ import Testing
         }
     }
 }
+
+extension TakeRestoreTests {
+    @Test func concurrentTracksRemainSampleAccurateAcrossSeveralRolloverBoundaries() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let routes = [ArmedInput(track: UUID(), route: .init(source: .device("Interface"), firstChannel: 0, channels: 1)),
+                      ArmedInput(track: UUID(), route: .init(source: .device("Interface"), firstChannel: 1, channels: 1))]
+        let manifest = RecordingSession.TakeManifest(sampleRate: 48_000, routes: routes, offsets: [0, 1], startFrame: 0)
+        try JSONEncoder().encode(manifest).write(to: folder.appending(path: "Routes.json"))
+        let writer = try TakeSegmentWriter(folder: folder, frames: 97, rate: 48_000, channels: 2)
+        let queue = try ArmedCapture(plan: CapturePlan(), rate: 48_000, channels: 2, route: 0..<1, limit: nil) { data, n, _ in
+            writer.write(data, count: n)
+        }
+        let left = (0..<1021).map { Float($0 + 1) / 1024 }
+        let right = left.map { -$0 }
+        let packed = zip(left, right).flatMap { [$0, $1] }
+        #expect(queue.receive(packed, frames: left.count, paused: false) == noErr)
+        queue.finish()
+        #expect(writer.close() == noErr)
+        #expect(queue.storedFrames == 1021 && writer.written == 1021)
+        let take = RecoverableTake(id: folder, date: .now, seconds: nil, bytes: 0, finished: false)
+        let parts = try TakeSegments(take.audio)
+        #expect(parts.parts.count == 11 && parts.frames == left.count)
+        let clip = try await RestorableTake.read(take).clip
+        #expect(clip.samples(channel: 0, in: 0..<clip.frameCount) == left)
+        #expect(clip.samples(channel: 1, in: 0..<clip.frameCount) == right)
+        let excerpt = try parts.excerpt(88..<203, selecting: 1..<2)
+        #expect(excerpt.samples(channel: 0, in: 0..<115) == Array(right[88..<203]))
+        try FileManager.default.removeItem(at: TakeSegments.url(in: folder, index: 4))
+        let partial = try TakeSegments(take.audio)
+        #expect(partial.incomplete && partial.frames == 291)
+        let recovered = try await RestorableTake.read(take)
+        #expect(recovered.clip.frameCount == 291)
+    }
+
+    @Test func takeNamesAreAllocatedWithoutReplacingAnExistingFolder() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("{track}-{counter}", forKey: "takePattern")
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = TakeFilePolicy(defaults)
+        let first = try policy.reserve(in: root, tracks: ["Interview/Room"])
+        try Data([11]).write(to: first.appending(path: "original"))
+        let second = try policy.reserve(in: root, tracks: ["Interview/Room"])
+        #expect(first.lastPathComponent == "Interview-Room-001" && second.lastPathComponent == "Interview-Room-002")
+        #expect(try Data(contentsOf: first.appending(path: "original")) == Data([11]))
+        #expect(RecordingReadings.remaining(bytes: 4_840_000, reserve: 1_000_000, channels: 2, rate: 48_000) == 10)
+    }
+}

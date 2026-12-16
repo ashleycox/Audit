@@ -70,6 +70,8 @@ struct RecordingReadings: Sendable {
     var available: Int64?
     var remaining: Double?
     var interruption: String?
+    var lines: [String] = []
+    var headline: String?
 
     var loudest: Float { values.values.max() ?? 0 }
 

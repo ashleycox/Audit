@@ -6,6 +6,7 @@ struct QuickRecordingView: View {
     let openLatest: () -> Void
     let managePresets: () -> Void
     let canRecord: () -> Bool
+    var inventory: RecordingPathInventory?
     @AppStorage private var savedLibrary: Data?
     @State private var warningTake: RecoverableTake?
     @State private var trigger = CapturePlan.Trigger.immediate
@@ -60,7 +61,8 @@ struct QuickRecordingView: View {
 
     init(recorder: QuickRecorder, record: @escaping () -> Void, openLatest: @escaping () -> Void,
          managePresets: @escaping () -> Void, trigger: CapturePlan.Trigger = .immediate,
-         canRecord: @escaping () -> Bool = { true }) {
+         inventory: RecordingPathInventory? = nil, canRecord: @escaping () -> Bool = { true }) {
+        self.inventory = inventory
         self.recorder = recorder
         _trigger = State(initialValue: trigger)
         self.record = record
@@ -78,7 +80,12 @@ struct QuickRecordingView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let preset { LabeledContent("Preset", value: preset.name) }
             else { Text("Create a recording preset to choose an input for Quick Record.").foregroundStyle(.secondary) }
-            if let source = recorder.source, recorder.active { LabeledContent("Input", value: source) }
+            if let preset {
+                RecordingPathView(targets: [.init(name: preset.name, route: preset.route)], rate: Double(preset.rate),
+                                  defaults: recorder.defaults, standalone: true,
+                                  active: recorder.active && recorder.phase != .scheduled ? recorder.meters.current : nil,
+                                  preview: inventory)
+            }
             LabeledContent("Status", value: recorder.phase.rawValue)
             if recorder.active {
                 if let date = recorder.plan.start, recorder.phase == .scheduled {
@@ -92,7 +99,18 @@ struct QuickRecordingView: View {
                 RecordingInputPeakView(peak: recorder.peak, meters: recorder.meters)
                 RecordingInputWarningsView(warnings: recorder.liveWarnings)
             }
-            if !recorder.active, preset != nil { configuration }
+            if !recorder.active, preset != nil {
+                if let suggestion = preset?.suggestion {
+                    Button("Load Trigger") {
+                        trigger = suggestion.trigger
+                        level = suggestion.thresholdDB.formatted()
+                        history = suggestion.historySeconds.formatted()
+                    }
+                    .accessibilityIdentifier("quickRecording.loadTrigger")
+                    .helpTag("Load the preset’s suggested trigger and preceding audio for this take.")
+                }
+                configuration
+            }
             if let error = recorder.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             if let message = recorder.message, !message.isEmpty { Text(message).foregroundStyle(.secondary).textSelection(.enabled) }
             if recorder.active {
@@ -130,6 +148,19 @@ struct QuickRecordingView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .defaultAppStorage(recorder.defaults)
         .shortcutScope("Quick Recording")
+        .onDisappear { clearPlan() }
+        .onChange(of: preset?.id) { clearPlan() }
         .sheet(item: $warningTake) { RecordingHistorySheet(take: $0, filter: .warning) }
     }
+
+    private func clearPlan() {
+        scheduled = false
+        limited = false
+        trigger = .immediate
+        level = "-36"
+        history = "2"
+        duration = "60"
+        start = Date.now.addingTimeInterval(3600)
+    }
+
 }

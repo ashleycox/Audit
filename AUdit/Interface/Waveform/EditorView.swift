@@ -90,9 +90,10 @@ struct EditorView: View {
                         if !session.isBusy, recent.revision == session.waveformRevision { session.seek(to: frame) }
                     }.padding(4)
                 }
-                EditorSelectionControlStrip(target: .waveform(session))
-                editReadout(showsDuration: geometry.size.width >= (display.enlarged ? 1060 : 820))
+                EditorTimeReadout(target: .waveform(session), showsDuration: geometry.size.width >= (display.enlarged ? 1060 : 820))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, geometry.size.height < 360 ? 4 : 8)
+                EditorSelectionControlStrip(target: .waveform(session))
             }
         }
         .frame(minWidth: 300, minHeight: 245)
@@ -198,51 +199,11 @@ struct EditorView: View {
     }
 
     private func fields(_ entry: NavigationFields.Entry, focusMarkerName: Bool = false) -> NavigationFields {
-        NavigationFields(rate: session.clip.sampleRate, frameCount: session.clip.frameCount, entry: entry, focusMarkerName: focusMarkerName)
+        NavigationFields(rate: session.clip.sampleRate, frameCount: session.clip.frameCount, origin: "Waveform", clock: session.programmeClock, entry: entry, focusMarkerName: focusMarkerName)
     }
 
     private func icon(_ command: EditorCommand, _ systemImage: String) -> some View {
         Button(command.title, systemImage: systemImage) { session.perform(command) }
             .labelStyle(.iconOnly).helpTag(command.title).disabled(!session.canPerform(command))
     }
-
-    private func time(_ frame: Int) -> String { EditorTime.string(frame: frame, rate: session.clip.sampleRate) }
-
-    private func editReadout(showsDuration: Bool) -> some View {
-        let start = time(session.selection.lowerBound)
-        let finish = time(session.selection.upperBound)
-        let length = time(session.selection.count)
-        let position = time(session.dictation.active ? session.dictation.frame : session.position)
-        return HStack(spacing: 10) {
-            Text(session.transportLabel).fontWeight(.medium).accessibilityIdentifier("transportState")
-            Text(position)
-                .accessibilityLabel(session.dictation.active ? "Recording position" : "Playhead")
-                .accessibilityValue(position)
-                .accessibilityIdentifier("playheadPosition")
-                .helpTag("Playhead position")
-            Divider().frame(height: display.enlarged ? 16 : 12)
-            Button {
-                session.perform(.setSelection)
-            } label: {
-                ViewThatFits(in: .horizontal) {
-                    Text("Start \(start)   Finish \(finish)   Length \(length)").fixedSize()
-                    Text("[ \(start)   \(finish) ]").fixedSize()
-                    Text("\(start)–\(finish)").lineLimit(1)
-                }
-            }
-            .disabled(!session.canPerform(.setSelection))
-            .buttonStyle(.plain)
-            .accessibilityLabel("Edit selection")
-            .accessibilityValue("Start \(start), finish \(finish), length \(length)")
-            .accessibilityIdentifier("selectionReadout")
-            .helpTag("Set the start and finish of the selection.")
-            Spacer(minLength: 0)
-            if showsDuration {
-                Text("Duration  \(time(session.clip.frameCount))")
-                    .foregroundStyle(.secondary).fixedSize()
-            }
-        }
-        .font(display.timeFont)
-    }
 }
-

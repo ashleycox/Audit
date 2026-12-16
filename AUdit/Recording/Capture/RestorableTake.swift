@@ -11,6 +11,7 @@ struct RestorableTake: Sendable {
             let device: String
             switch source.route.source {
             case .system: device = "Mac audio"
+            case .role: device = source.sourceName ?? "Project input"
             case .application(let bundle): device = bundle
             case .device(let uid): device = source.sourceName ?? uid
             }
@@ -41,7 +42,7 @@ struct RestorableTake: Sendable {
               Set(manifest.routes.map(\.track)).count == count else {
             throw TimelineFailure.invalid("The take’s routing information is incomplete.")
         }
-        let clip = try TimelinePCM.read(take.audio, at: manifest.sampleRate)
+        let clip = try TakeSegments(take.audio).audio(at: manifest.sampleRate)
         guard clip.frameCount > 0 else { throw TimelineFailure.invalid("This take contains no readable audio frames.") }
         let inputs = try manifest.routes.enumerated().map { index, source in
             let range = try manifest.channelRange(for: index, in: clip)

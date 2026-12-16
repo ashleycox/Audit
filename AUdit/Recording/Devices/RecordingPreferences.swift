@@ -6,24 +6,16 @@ enum RecordingPreferences {
         defaults.data(forKey: dictation ? "dictationInput" : "recordingInput").flatMap { try? JSONDecoder().decode(RecordingRoute.self, from: $0) }
     }
 
-    static func offset(for route: RecordingRoute, rate: Double, defaults: UserDefaults = .standard) -> Int {
-        // Timing corrections are keyed to hardware device UIDs. App and Mac audio taps have no
-        // device correction in this preference.
-        guard case .device(let id) = route.source else { return 0 }
-        let offsets = defaults.dictionary(forKey: "recordingOffsets") as? [String: Int] ?? [:]
-        return min(768_000, max(-768_000, offsets["\(id)/\(Int(rate.rounded()))"] ?? 0))
-    }
-
     static func applyDefault(to track: inout TimelineTrack, defaults: UserDefaults = .standard) {
-        track.input = route(in: defaults)
-        if case .device = track.input?.source { track.monitorsInput = defaults.bool(forKey: "monitorNewTracks") }
+        if defaults.bool(forKey: "projectRecordingOwnInput") {
+            track.input = defaults.data(forKey: "projectRecordingInput").flatMap { try? JSONDecoder().decode(RecordingRoute.self, from: $0) }
+        } else { track.input = route(in: defaults) }
+        if track.input?.source.isHardware == true { track.monitorsInput = defaults.bool(forKey: "monitorNewTracks") }
         else { track.monitorsInput = false }
     }
 
     static func takeName(in defaults: UserDefaults = .standard, now: Date = Date(), id: UUID = UUID()) -> String {
-        let prefix = (defaults.string(forKey: "takeName") ?? "Take").components(separatedBy: CharacterSet(charactersIn: "/:").union(.controlCharacters)).joined(separator: "-")
-        let stamp = now.ISO8601Format().replacingOccurrences(of: ":", with: "-")
-        return "\(String(prefix.prefix(60)))-\(stamp)-\(id.uuidString)"
+        TakeFilePolicy(defaults).name(tracks: [], now: now, counter: 1, id: id)
     }
 }
 

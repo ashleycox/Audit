@@ -10,6 +10,13 @@ struct DeviceSettings: View {
     @AppStorage("monitorPair") private var monitorPair = 0
     @AppStorage("outputBufferFrames") private var buffer = 0
     @AppStorage("fallbackToSystemOutput") private var fallback = false
+    @AppStorage("recordWithoutMonitor") private var withoutMonitor = false
+    @AppStorage("recordAvailableInputs") private var availableOnly = false
+    @AppStorage("playbackRole") private var playbackRole = ""
+    @AppStorage("monitorRole") private var monitorRole = ""
+    @AppStorage(EquipmentRole.libraryKey) private var roles: Data?
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
+    private var local: UserDefaults { navigation?.project?.local ?? defaults }
     @AppStorage(PlaybackChannelMode.key) private var channelMode = PlaybackChannelMode.stereo
     @State private var outputs: [OutputDevice] = []
     @State private var system: AudioDeviceID = 0
@@ -20,8 +27,9 @@ struct DeviceSettings: View {
 
     var body: some View {
         Form {
-            route("Playback", id: $playback, pair: $playbackPair, monitoring: false)
-            route("Input monitoring", id: $monitor, pair: $monitorPair, monitoring: true)
+            EquipmentRoleSettings(defaults: defaults, outputs: outputs, revision: $refresh)
+            route("Playback", id: $playback, pair: $playbackPair, role: $playbackRole, monitoring: false)
+            route("Input monitoring", id: $monitor, pair: $monitorPair, role: $monitorRole, monitoring: true)
             Section("Output behaviour") {
                 PlaybackChannelModePicker(selection: $channelMode)
                     // Each project observes its own route. Keep changes in
@@ -34,10 +42,14 @@ struct DeviceSettings: View {
                     ForEach([32, 64, 128, 256, 512, 1024, 2048], id: \.self) { Text($0.formatted()).tag($0) }
                 }.accessibilityIdentifier("outputBufferFrames")
                     .onChange(of: buffer) { stopTest() }
-                Toggle("Use the Mac output when the chosen device is missing", isOn: $fallback)
+                Toggle("Use the Mac output if the playback device is missing", isOn: $fallback)
                     .accessibilityIdentifier("fallbackToSystemOutput")
                     .onChange(of: fallback) { stopTest() }
-                Text("Routing and the device buffer apply when playback or monitoring starts. A buffer change affects other applications using the same device.")
+                Toggle("Skip unavailable inputs on armed tracks", isOn: $availableOnly)
+                    .accessibilityIdentifier("recordAvailableInputs")
+                Toggle("Record without software monitoring if the output is unavailable", isOn: $withoutMonitor)
+                    .accessibilityIdentifier("recordWithoutMonitor")
+                Text("Routing and the buffer apply at the next start. Changing a device buffer can affect other apps. Listening controls leave the mix and exported audio unchanged.")
                     .foregroundStyle(.secondary)
                 Button("Refresh Devices") { refresh = UUID() }
             }
@@ -59,45 +71,93 @@ struct DeviceSettings: View {
     @concurrent static func loadInventory() async throws -> ([OutputDevice], AudioDeviceID) {
         (try OutputRouting.devices(), try CaptureHardware.uint32(CaptureHardware.system, kAudioHardwarePropertyDefaultOutputDevice))
     }
-    @ViewBuilder private func route(_ title: String, id: Binding<String>, pair: Binding<Int>, monitoring: Bool) -> some View {
-        let chosen = try? OutputRouting.choose(id.wrappedValue, from: outputs, system: system, fallback: fallback)
-        let disconnected = !id.wrappedValue.isEmpty && !outputs.contains { $0.id == id.wrappedValue }
-        let availablePairs = disconnected ? [] : Array(stride(from: 1, to: chosen?.channels ?? 0, by: 2))
+    @ViewBuilder private func route(_ title: String, id: Binding<String>, pair: Binding<Int>,
+                                    role: Binding<String>, monitoring: Bool) -> some View {
+        let _ = roles
+        let kind: EquipmentRole.Kind = monitoring ? .monitor : .playback
+        let options = EquipmentRole.library(defaults).filter { $0.kind == kind }
+        let request = OutputRouting.Request(monitoring: monitoring, defaults: defaults)
+        let chosen = request.unresolved && !request.fallback ? nil :
+            try? OutputRouting.choose(request.uid, from: outputs, system: system, fallback: request.fallback)
+        let disconnected = request.unresolved || (!request.uid.isEmpty && !outputs.contains { $0.id == request.uid })
+        let valid = disconnected && request.fallback || request.pair == 0 || request.pair < (chosen?.channels ?? 0)
         Section(title) {
-            Picker(title + " device", selection: id) {
-                Text("Follow Mac output").tag("")
-                if disconnected { Text("Disconnected device").tag(id.wrappedValue) }
-                ForEach(outputs) { Text($0.name).tag($0.id) }
-            }.accessibilityIdentifier(monitoring ? "monitorDevice" : "playbackDevice")
-                // Channel-pair indices belong to a particular device. Stop any test on the
-                // previous route and select the first pair on the new device.
-                .onChange(of: id.wrappedValue) { stopTest(); pair.wrappedValue = 0 }
-            Picker(title + " channels", selection: pair) {
-                Text("Device layout").tag(0)
-                if pair.wrappedValue > 0, !availablePairs.contains(pair.wrappedValue) {
-                    Text("Saved pair starting at channel \(pair.wrappedValue)").tag(pair.wrappedValue)
+            if !options.isEmpty || !role.wrappedValue.isEmpty {
+                Picker(title + " role", selection: role) {
+                    Text("Direct device").tag("")
+                    if !role.wrappedValue.isEmpty, !options.contains(where: { $0.id.uuidString == role.wrappedValue }) {
+                        Text("Missing role").tag(role.wrappedValue)
+                    }
+                    ForEach(options) { Text($0.name).tag($0.id.uuidString) }
                 }
-                ForEach(availablePairs, id: \.self) { i in Text("\(i) and \(i + 1)").tag(i) }
-            }.accessibilityIdentifier(monitoring ? "monitorPair" : "playbackPair")
-                .disabled(disconnected)
-                .onChange(of: pair.wrappedValue) { stopTest() }
+                .accessibilityIdentifier(monitoring ? "monitorRole" : "playbackRole")
+                .onChange(of: role.wrappedValue) { stopTest() }
+            }
+            if role.wrappedValue.isEmpty {
+                directRoute(title, id: id, pair: pair, monitoring: monitoring, disconnected: disconnected,
+                            channels: chosen?.channels ?? 0)
+            }
             if disconnected && chosen != nil {
                 Text("Using the Mac output and its device layout until the chosen device reconnects.")
                     .foregroundStyle(.secondary)
             }
             if let chosen {
+                let channels = disconnected ? "Device layout" : OutputRouting.Route(pair: request.pair).channels
                 LabeledContent("Device status", value: "\(chosen.name), \(chosen.rate.formatted(.number.precision(.fractionLength(0...2)))) Hz, \(chosen.buffer) frames")
+                LabeledContent("Hardware channels", value: "\(chosen.channels) · \(channels)")
                 if let latency = chosen.latency, chosen.rate.isFinite, chosen.rate > 0 {
                     let ms = (Double(latency) * 1_000 / chosen.rate).formatted(.number.precision(.fractionLength(0...2)))
                     LabeledContent("Device-reported output latency", value: "\(latency.formatted()) frames (\(ms) ms)")
                 }
+                if buffer > 0 && UInt32(exactly: buffer) != chosen.buffer {
+                    Text("The next start requests \(buffer) frames for all apps using this device.").font(.callout)
+                }
+                if !valid { Text("The selected channels are unavailable.") }
+                if monitoring && valid { confirmation(for: chosen, pair: request.pair) }
+            } else if !outputs.isEmpty {
+                Text(request.description(devices: outputs, system: system)).foregroundStyle(.secondary)
             }
             HStack {
                 Button("Test Left") { test(monitoring, right: false) }.accessibilityIdentifier(title + ".testLeft")
                 Button("Test Right") { test(monitoring, right: true) }.accessibilityIdentifier(title + ".testRight")
-            }.disabled(chosen == nil)
+            }.disabled(chosen == nil || !valid)
         }
     }
+
+    @ViewBuilder private func directRoute(_ title: String, id: Binding<String>, pair: Binding<Int>, monitoring: Bool,
+                                          disconnected: Bool, channels: Int) -> some View {
+        let availablePairs = disconnected ? [] : Array(stride(from: 1, to: channels, by: 2))
+        Picker(title + " device", selection: id) {
+            Text("Follow Mac output").tag("")
+            if disconnected { Text("Disconnected device").tag(id.wrappedValue) }
+            ForEach(outputs) { Text($0.name).tag($0.id) }
+        }.accessibilityIdentifier(monitoring ? "monitorDevice" : "playbackDevice")
+            .onChange(of: id.wrappedValue) { stopTest(); pair.wrappedValue = 0 }
+        Picker(title + " channels", selection: pair) {
+            Text("Device layout").tag(0)
+            if pair.wrappedValue > 0, !availablePairs.contains(pair.wrappedValue) {
+                Text("Saved pair starting at channel \(pair.wrappedValue)").tag(pair.wrappedValue)
+            }
+            ForEach(availablePairs, id: \.self) { i in Text("\(i) and \(i + 1)").tag(i) }
+        }.accessibilityIdentifier(monitoring ? "monitorPair" : "playbackPair")
+            .disabled(disconnected)
+            .onChange(of: pair.wrappedValue) { stopTest() }
+    }
+
+    @ViewBuilder private func confirmation(for device: OutputDevice, pair: Int) -> some View {
+        let choice = EquipmentRole.Binding(uid: device.id, first: pair)
+        let current = EquipmentRole.bindings(local).verifiedMonitor == choice
+        Toggle("Allow live inputs on this output and channel pair", isOn: Binding(get: { current }, set: { enabled in
+            var settings = EquipmentRole.bindings(local)
+            settings.verifiedMonitor = enabled ? choice : nil
+            if let data = try? JSONEncoder().encode(settings) { local.set(data, forKey: EquipmentRole.localKey) }
+            refresh = UUID()
+        }))
+        .accessibilityIdentifier("equipment.verify")
+        Text("Check both sides with headphones first. This Mac remembers one confirmed output. Leave track monitoring off if your interface already returns the input.")
+            .font(.callout).foregroundStyle(.secondary)
+    }
+
     private func stopTest() {
         testCompletion?.cancel()
         testCompletion = nil

@@ -247,7 +247,7 @@ extension ProjectPreferencesTests {
         for key in controls { session.defaults.set(false, forKey: key) }
         let layouts = try JSONEncoder().encode(["Editing": WaveformWindowLayout(defaults: session.defaults)])
         session.defaults.set(layouts, forKey: "documentLayouts")
-        session.defaults.set("cut", forKey: "commandPalettePinned")
+        session.defaults.set("cut", forKey: CommandHistory.projectKey)
         session.defaults.set("ignore", forKey: "shortcutLibrary.v1")
         let effect = EffectDefinition.basic(.gain)
         let presetKey = "effect.presets." + effect.title
@@ -267,7 +267,7 @@ extension ProjectPreferencesTests {
         #expect(DeliverySpecification.saved(for: .wave, in: app) == DeliverySpecification())
         #expect(other.defaults.data(forKey: "documentLayouts") == layouts)
         for key in controls { #expect(other.defaults.object(forKey: key) as? Bool == false) }
-        #expect(other.defaults.string(forKey: "commandPalettePinned") == "cut")
+        #expect(other.defaults.string(forKey: CommandHistory.projectKey) == "cut")
         #expect(other.defaults.string(forKey: "shortcutLibrary.v1") != "ignore")
         #expect(EffectPreferences.initial(effect, channels: 1, defaults: other.defaults)["gain"] == -3)
         #expect(other.defaults.dictionary(forKey: "effect.last." + effect.title) as? [String: Double] == values)

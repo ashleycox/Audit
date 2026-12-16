@@ -6,24 +6,31 @@ struct RecordingSettings: View {
     @AppStorage("recordTempo") private var tempo = 120
     @AppStorage("recordPreRoll") private var preRoll = 0.0
     @AppStorage("takeName") private var takeName = "Take"
+    @AppStorage("takePattern") private var pattern = ""
+    @AppStorage("takeSplitRule") private var split = TakeFilePolicy.Rule.single
+    @AppStorage("takeSplitSeconds") private var splitSeconds = 3600
+    @AppStorage("takeSplitMB") private var splitMB = 1000
     @AppStorage("monitorNewTracks") private var monitor = false
+    @AppStorage("projectRecordingOwnInput") private var independent = false
     @AppStorage(QuickRecordingPresets.menuBarKey) private var showInMenuBar = false
     @AppStorage(RecordingLeadIn.countdownKey) private var showCountdown = true
-    @AppStorage(RecordingWarningOptions.enabledKey) private var collectWarnings = true
     @AppStorage(RecordingWarningOptions.showLiveKey) private var showWarnings = true
-    @AppStorage(RecordingWarningOptions.thresholdKey) private var quietThreshold = -60.0
-    @AppStorage(RecordingWarningOptions.delayKey) private var quietDelay = 2.0
-    @AppStorage(RecordingWarningOptions.dropoutKey) private var dropout = 5.0
-    @State private var devices: [InputChoice] = []
-    @State private var calibrationDevice = ""
-    @State private var rate = 48_000
-    @State private var offset = 0
+    @State private var exampleDate = Date.now
+    @State private var exampleID = UUID()
+    @State private var warningUse = RecordingWarningOptions.Use.waveform
 
     var body: some View {
         Form {
             Section("Preferred inputs") {
-                DefaultInputField(title: "Ordinary recording and new tracks", key: "recordingInput")
+                DefaultInputField(title: "Waveform recording", key: "recordingInput")
                 DefaultInputField(title: "Dictation", key: "dictationInput")
+                Toggle("Choose a separate input for new tracks", isOn: $independent)
+                    .accessibilityIdentifier("projectRecordingOwnInput")
+                if independent {
+                    DefaultInputField(title: "New project tracks", key: "projectRecordingInput", defaults: defaults)
+                }
+                Text("Waveform recording and dictation use the sound’s sample rate. Track recordings use the project rate. Quick Recording uses its preset.")
+                    .font(.callout).foregroundStyle(.secondary)
                 Toggle("Monitor hardware input on newly created tracks", isOn: $monitor)
             }
             Section("Quick Recording") {
@@ -41,58 +48,44 @@ struct RecordingSettings: View {
                     .helpTag("Show the count-in and pre-roll in the recording controls when either is set up.")
             }
             Section("Input warnings") {
-                Toggle("Record input warnings", isOn: $collectWarnings).accessibilityIdentifier(RecordingWarningOptions.enabledKey)
-                    .helpTag("Keep input warnings in Recording History, even with live captions turned off.")
-                Toggle("Show live input warnings", isOn: $showWarnings).accessibilityIdentifier(RecordingWarningOptions.showLiveKey)
-                    .helpTag("Show warnings in the recording controls until the take ends.")
-                TextField("Quiet input threshold (dBFS)", value: $quietThreshold, format: .number)
-                    .accessibilityIdentifier(RecordingWarningOptions.thresholdKey)
-                    .helpTag("Set the sample level below which an input channel counts as quiet. Enter a value from minus 100 to minus 20 dBFS.")
-                    .onSubmit { quietThreshold = quietThreshold.isFinite ? min(-20, max(-100, quietThreshold)) : -60 }
-                TextField("Quiet input warning delay (seconds)", value: $quietDelay, format: .number)
-                    .accessibilityIdentifier(RecordingWarningOptions.delayKey)
-                    .helpTag("Set how long an input must remain quiet before showing a warning. Enter 0.25 to 30 seconds.")
-                    .onSubmit { quietDelay = quietDelay.isFinite ? min(30, max(0.25, quietDelay)) : 2 }
-                TextField("Minimum live dropout (milliseconds)", value: $dropout, format: .number)
-                    .accessibilityIdentifier(RecordingWarningOptions.dropoutKey)
-                    .helpTag("Set the shortest stretch of digital silence between active samples that AUdit flags as a possible dropout. Enter 1 to 500 milliseconds.")
-                    .onSubmit { dropout = dropout.isFinite ? min(500, max(1, dropout)) : 5 }
+                Toggle("Show live input warnings", isOn: $showWarnings)
+                    .accessibilityIdentifier(RecordingWarningOptions.showLiveKey)
+                Picker("Recording type", selection: $warningUse) {
+                    ForEach(RecordingWarningOptions.Use.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.accessibilityIdentifier("recording.warningType")
+                WarningFields(use: warningUse).id(warningUse)
+            }
+            .onSettingsReveal { key in
+                if let selected = RecordingWarningOptions.Use.allCases.first(where: { $0 != .waveform && key.hasPrefix($0.key("")) }) {
+                    warningUse = selected
+                } else if [RecordingWarningOptions.enabledKey, RecordingWarningOptions.thresholdKey,
+                           RecordingWarningOptions.delayKey, RecordingWarningOptions.dropoutKey].contains(key) {
+                    warningUse = .waveform
+                }
             }
             Section("Take files") {
                 TextField("Take name prefix", text: $takeName)
+                TextField("Take name pattern", text: $pattern, prompt: Text("{prefix}-{track}-{date}-{counter}"))
+                    .accessibilityIdentifier("takePattern")
+                Text("Use {prefix}, {track}, {date}, {time} and {counter}. Leave blank for the original date and unique ID.")
+                    .font(.callout).foregroundStyle(.secondary)
+                LabeledContent("Example", value: TakeFilePolicy(defaults).name(tracks: ["Interview"], now: exampleDate, counter: 1, id: exampleID))
+                Picker("Split take files", selection: $split) {
+                    ForEach(TakeFilePolicy.Rule.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.accessibilityIdentifier("takeSplitRule")
+                if split == .seconds {
+                    TextField("Seconds per part", value: $splitSeconds, format: .number)
+                        .accessibilityIdentifier("takeSplitSeconds")
+                        .onSubmit { splitSeconds = min(604_800, max(1, splitSeconds)) }
+                } else if split == .megabytes {
+                    TextField("Maximum MB per part", value: $splitMB, format: .number)
+                        .accessibilityIdentifier("takeSplitMB")
+                        .onSubmit { splitMB = min(1_000_000, max(1, splitMB)) }
+                }
                 WorkingFolderField("Recording folder", key: "takesFolder", defaults: defaults)
             }
-            Section("Input timing correction") {
-                Picker("Interface", selection: $calibrationDevice) {
-                    Text("Choose an input interface").tag("")
-                    ForEach(devices) { device in
-                        if case .device(let uid) = device.id { Text(device.name).tag(uid) }
-                    }
-                }
-                Picker("Recording sample rate", selection: $rate) {
-                    ForEach(DocumentDefaults.rates, id: \.self) { Text("\($0) Hz").tag($0) }
-                }
-                TextField("Offset (frames)", value: $offset, format: .number)
-                    .disabled(calibrationDevice.isEmpty)
-                    .onSubmit {
-                        offset = min(768_000, max(-768_000, offset))
-                        var values = defaults.dictionary(forKey: "recordingOffsets") as? [String: Int] ?? [:]
-                        values["\(calibrationDevice)/\(rate)"] = offset
-                        defaults.set(values, forKey: "recordingOffsets")
-                    }
-                Text("Positive values advance the input. Press Return to store the correction for this interface and recording rate.")
-                    .foregroundStyle(.secondary)
-            }
+            InputCalibrationSettings(defaults: defaults)
         }.formStyle(.grouped)
-        // Enumerate hardware off the main actor. Calibration controls remain tied to the
-        // stored device and rate even when the inventory is still loading.
-        .task { devices = (try? await Task.detached { try CaptureHardware.sources() }.value) ?? [] }
-        // The measured offset is scoped to the selected device and rate. Refresh it when
-        // either part of that lookup changes.
-        .onChange(of: calibrationDevice) { readOffset() }.onChange(of: rate) { readOffset() }
-    }
-    private func readOffset() {
-        offset = RecordingPreferences.offset(for: .init(source: .device(calibrationDevice), firstChannel: 0, channels: 1), rate: Double(rate), defaults: defaults)
     }
 }
 
@@ -102,18 +95,66 @@ private struct DefaultInputField: View {
     @AppStorage private var data: Data?
     @State private var expanded = false
     @State private var error: String?
-    init(title: String, key: String) { self.title = title; storageKey = key; _data = AppStorage(key) }
+    let defaults: UserDefaults
+    init(title: String, key: String, defaults: UserDefaults = .standard) {
+        self.title = title
+        storageKey = key
+        self.defaults = defaults
+        _data = AppStorage(key)
+    }
     private var route: RecordingRoute? { data.flatMap { try? JSONDecoder().decode(RecordingRoute.self, from: $0) } }
     var body: some View {
         DisclosureGroup(title, isExpanded: $expanded) {
             RecordingRouteFields(route: Binding(get: { route }, set: { route in
                 data = route.flatMap { try? JSONEncoder().encode($0) }
-            }), error: $error, chooseAutomatically: false, preserveUnavailable: true)
+            }), error: $error, chooseAutomatically: false, preserveUnavailable: true,
+                                 roles: storageKey == "projectRecordingInput" ? EquipmentRole.inputChoices(defaults) : [])
             if let error { Text(error) }
         }
         .accessibilityIdentifier(storageKey)
         .onSettingsReveal { key in
             if key == storageKey { expanded = true }
+        }
+    }
+}
+
+private struct WarningFields: View {
+    let use: RecordingWarningOptions.Use
+    @AppStorage private var separate: Bool
+    @AppStorage private var collectWarnings: Bool
+    @AppStorage private var quietThreshold: Double
+    @AppStorage private var quietDelay: Double
+    @AppStorage private var dropout: Double
+
+    init(use: RecordingWarningOptions.Use) {
+        self.use = use
+        _separate = AppStorage(wrappedValue: false, use.key("separate"))
+        _collectWarnings = AppStorage(wrappedValue: true, use.key(RecordingWarningOptions.enabledKey))
+        _quietThreshold = AppStorage(wrappedValue: -60.0, use.key(RecordingWarningOptions.thresholdKey))
+        _quietDelay = AppStorage(wrappedValue: 2.0, use.key(RecordingWarningOptions.delayKey))
+        _dropout = AppStorage(wrappedValue: 5.0, use.key(RecordingWarningOptions.dropoutKey))
+    }
+
+    var body: some View {
+        if use != .waveform {
+            Toggle("Separate warnings for \(use.rawValue)", isOn: $separate).accessibilityIdentifier(use.key("separate"))
+            if !separate { Text("Uses the waveform warning settings.").foregroundStyle(.secondary) }
+        }
+        if use == .waveform || separate {
+            Toggle("Record input warnings", isOn: $collectWarnings).accessibilityIdentifier(use.key(RecordingWarningOptions.enabledKey))
+                .helpTag("Keep input warnings in Recording History, even with live captions turned off.")
+            TextField("Quiet input threshold (dBFS)", value: $quietThreshold, format: .number)
+                .accessibilityIdentifier(use.key(RecordingWarningOptions.thresholdKey))
+                .helpTag("Set the sample level below which an input channel counts as quiet. Enter a value from minus 100 to minus 20 dBFS.")
+                .onSubmit { quietThreshold = quietThreshold.isFinite ? min(-20, max(-100, quietThreshold)) : -60 }
+            TextField("Quiet input warning delay (seconds)", value: $quietDelay, format: .number)
+                .accessibilityIdentifier(use.key(RecordingWarningOptions.delayKey))
+                .helpTag("Set how long an input must remain quiet before showing a warning. Enter 0.25 to 30 seconds.")
+                .onSubmit { quietDelay = quietDelay.isFinite ? min(30, max(0.25, quietDelay)) : 2 }
+            TextField("Minimum live dropout (milliseconds)", value: $dropout, format: .number)
+                .accessibilityIdentifier(use.key(RecordingWarningOptions.dropoutKey))
+                .helpTag("Set the shortest stretch of digital silence between active samples that AUdit flags as a possible dropout. Enter 1 to 500 milliseconds.")
+                .onSubmit { dropout = dropout.isFinite ? min(500, max(1, dropout)) : 5 }
         }
     }
 }

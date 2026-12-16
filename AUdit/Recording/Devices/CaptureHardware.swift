@@ -5,15 +5,20 @@ import Foundation
 enum CaptureHardware {
     static let system = AudioObjectID(kAudioObjectSystemObject)
 
+    static func hardwareInputs() throws -> [InputChoice] {
+        try objects(system, kAudioHardwarePropertyDevices).compactMap { device in
+            guard let count = try? channelCount(device), count > 0,
+                  let uid = try? string(device, kAudioDevicePropertyDeviceUID),
+                  let name = try? string(device, kAudioObjectPropertyName) else { return nil }
+            return InputChoice(id: .device(uid), name: name, channels: count,
+                               rate: try? rate(device), buffer: try? uint32(device, kAudioDevicePropertyBufferFrameSize),
+                               latency: try? uint32(device, kAudioDevicePropertyLatency, scope: kAudioObjectPropertyScopeInput))
+        }
+    }
+
     static func sources() throws -> [InputChoice] {
         var sources = [InputChoice(id: .system, name: "Mac audio", channels: 2)]
-        let devices = try objects(system, kAudioHardwarePropertyDevices)
-        for device in devices {
-            let count = try channelCount(device)
-            guard count > 0, let uid = try string(device, kAudioDevicePropertyDeviceUID),
-                  let name = try string(device, kAudioObjectPropertyName) else { continue }
-            sources.append(InputChoice(id: .device(uid), name: name, channels: count))
-        }
+        sources += try hardwareInputs()
         let processes = try objects(system, kAudioHardwarePropertyProcessObjectList)
         var bundles = Set<String>()
         for process in processes {

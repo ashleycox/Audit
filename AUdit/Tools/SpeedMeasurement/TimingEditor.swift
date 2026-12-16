@@ -80,6 +80,7 @@ import AppKit
     let waveform: EditorSession?
     let clip: ClipEditTarget?
     let preview: EditPreviewPlayer
+    let auditionContext: AuditionContext
     var title: String { alignment ? "Align Recording" : "Restore Speed" }
     var references = [Reference]()
     var referenceID: UUID?
@@ -166,6 +167,8 @@ import AppKit
         selection = waveform.flatMap { $0.selection.isEmpty ? nil : $0.selection } ?? 0..<source.frameCount
         audio = source.sliced(selection)
         preview = EditPreviewPlayer(defaults: defaults)
+        let context = AuditionContext(.timing, defaults)
+        auditionContext = context
         value = alignment ? 0 : 100
         let requested = defaults.integer(forKey: "timing.channel")
         channel = max(0, min(audio.channelCount - 1, max(1, requested) - 1))
@@ -177,6 +180,7 @@ import AppKit
         search = number("timing.search", 0.001...30, 1)
         interval = number("timing.interval", 0.1...600, 5)
         confidence = number("timing.confidence", 0...1, 0.55)
+        loopPoint = context.loop
         if requested > audio.channelCount { issue = "The saved channel is unavailable. Using channel \(channel + 1)." }
         if !alignment && frequency > audio.sampleRate * 0.45 {
             frequency = max(200, audio.sampleRate * 0.45)
@@ -642,11 +646,12 @@ import AppKit
     /// Audition the same event in each clock domain. The corrected clip may
     /// begin before or after the reference, hence the output origin adjustment.
     func listen(_ sound: AudioClip, at point: Double) {
-        guard loopPoint, selected != nil else { preview.play(sound); return }
-        let radius = max(1, Int(sound.sampleRate * 0.25))
-        let frame = min(sound.frameCount, max(0, Int(point.rounded())))
-        let range = max(0, frame - radius)..<min(sound.frameCount, frame + radius)
-        preview.play(sound, range: range, loop: true)
+        guard selected != nil, loopPoint || auditionContext.source != .standard else { preview.play(sound); return }
+        let frame = min(sound.frameCount, max(0, Int(exactly: point.rounded()) ?? 0))
+        let span = auditionContext.span(around: frame..<frame, in: 0..<sound.frameCount, rate: sound.sampleRate)
+        guard !span.range.isEmpty else { preview.issue = "Increase the audition context to hear this point."; return }
+        preview.play(sound, range: span.range, loop: loopPoint, pause: auditionContext.pause)
+        if preview.issue == nil { preview.issue = span.message }
     }
 
     func listenOriginal() { listen(audio, at: selectedSource) }

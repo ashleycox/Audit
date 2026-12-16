@@ -25,7 +25,8 @@ struct RegionDrawing: Sendable {
         // Use the same dry samples as playback and passage edits.
         let projection = WaveformPeakCache.Projection(fadeIn: region.fadeInRange, fadeOut: region.fadeOutRange,
                                                        mono: format == .mono, layout: media.sourceFormat?.channelLayout,
-                                                       gainDB: region.gainDB)
+                                                       gainDB: region.gainDB, fadeInShape: region.fadeInShape,
+                                                       fadeOutShape: region.fadeOutShape)
         return try await WaveformPeakCache.shared.peaks(clip: media, range: source, width: width, projection: projection) { subrange in
             let start = region.start + (subrange.lowerBound - region.source.lowerBound)
             let mix = try TimelineMixer.drySamples(track, in: project, within: start..<(start + subrange.count), regions: [region])
@@ -152,10 +153,11 @@ struct TimelineLane: View {
     }
 
     private func clipLabels(_ clips: [TimelineRegion], joins: [TimelineCrossfadeDraft], layout: TimelineClipGeometry) -> some View {
+        let labels = layout.titleBoxes(for: clips)
         let cutFrames = Set(joins.map(\.join.frame).filter { layout.crossfadeHandle(at: $0) != nil })
         return ZStack(alignment: .topLeading) {
             ForEach(clips) { clip in
-                if let box = layout.labelBox(for: clip) {
+                if let box = labels[clip.id] {
                     Text(clip.name)
                         .font(display.font.weight(.semibold))
                         .lineLimit(1)
@@ -163,6 +165,7 @@ struct TimelineLane: View {
                         .padding(.trailing, cutFrames.contains(clip.end) ? 11 : 5)
                         .frame(width: box.width, height: box.height, alignment: .leading)
                         .background(Color(nsColor: .windowBackgroundColor).opacity(0.94))
+                        .clipped()
                         .position(x: box.midX, y: box.midY)
                 }
             }
@@ -199,6 +202,24 @@ struct TimelineLane: View {
             for join in joins {
                 if let rect = layout.crossfadeHandle(at: join.join.frame) { drawCrossfadeHandle(in: context, rect: rect) }
             }
+            if let plan = interaction?.movePlan, interaction?.clipPlacement?.1.revision == session.revision {
+                for linked in plan.changed[track.id] ?? [] {
+                    if let box = layout.box(for: linked) {
+                        context.fill(Path(box), with: .color(.accentColor.opacity(0.18)))
+                        context.stroke(Path(box), with: .color(.primary), style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    }
+                }
+                if incoming != nil {
+                    for (spans, colour) in [(plan.overlaps, Color.orange), (plan.gaps, Color.secondary)] {
+                        for span in spans where span.overlaps(layout.visible) {
+                            let rect = CGRect(x: layout.x(at: span.lowerBound), y: 0,
+                                              width: layout.x(at: span.upperBound) - layout.x(at: span.lowerBound),
+                                              height: layout.size.height)
+                            context.fill(Path(rect), with: .color(colour.opacity(0.26)))
+                        }
+                    }
+                }
+            }
             if let preview { drawEditPreview(preview.edit, in: context, layout: layout) }
             if let file, session.audioImportTrack(track.id) != nil { drawImportPreview(file, in: context, layout: layout) }
         }
@@ -227,11 +248,15 @@ struct TimelineLane: View {
         case .adjust(let adjustment, let clip):
             guard let bounds = layout.box(for: clip) else { return }
             box = bounds
-            label = adjustment.value(in: clip)
+            let before = track.regions.first { $0.id == clip.id } ?? clip
+            let delta = adjustment.frame(in: clip) - adjustment.frame(in: before)
+            label = "\(adjustment.value(in: clip)) · \(delta >= 0 ? "+" : "")\(delta)"
+            let x = layout.x(at: adjustment.frame(in: clip))
+            context.fill(Path(CGRect(x: x, y: 0, width: 2, height: layout.size.height)), with: .color(.accentColor))
         case .move(let clip, let snap):
             guard let bounds = layout.box(for: clip) else { return }
             box = bounds
-            let start = "\(track.name) · \(clip.start.formatted()) frames"
+            let start = "Move · \(clip.start.formatted()) · \(interaction?.movePlan?.summary ?? track.name)"
             if let snap {
                 let x = layout.x(at: snap.frame)
                 var guide = Path()
@@ -251,7 +276,9 @@ struct TimelineLane: View {
         }
         EditorGuide.previewOutline(in: context, path: Path(roundedRect: box, cornerRadius: 3),
                                    width: display.guideWidth, ink: .primary, backing: Color(nsColor: .windowBackgroundColor))
-        drawDragValue(label, context: context, box: box, layout: layout)
+        let problem = interaction?.blockedMove
+        drawDragValue(problem ?? label, context: context, box: box, layout: layout,
+                      fallback: problem == nil ? interaction?.movePlan?.summary ?? label : "Move blocked")
     }
 
     private func drawImportPreview(_ file: TimelineLaneInteraction.Placement, in context: GraphicsContext,
@@ -286,11 +313,16 @@ struct TimelineLane: View {
             func point(_ frame: Int) -> CGPoint {
                 let progress = CGFloat(frame - ramp.lowerBound) / CGFloat(ramp.count)
                 let x = layout.x(at: clip.start + (frame - clip.source.lowerBound))
-                return CGPoint(x: x, y: top + height * (rising ? 1 - progress : progress))
+                let shape = (rising ? clip.fadeInShape : clip.fadeOutShape) ?? .linear
+                return CGPoint(x: x, y: top + height * (1 - shape.amplitude(rising ? progress : 1 - progress)))
             }
             var line = Path()
             line.move(to: point(span.lowerBound))
-            line.addLine(to: point(span.upperBound))
+            let steps = min(32, span.count)
+            for step in 1...steps {
+                let frame = span.lowerBound + (span.count / steps) * step + ((span.count % steps) * step) / steps
+                line.addLine(to: point(frame))
+            }
             context.stroke(line, with: .color(Color(nsColor: .windowBackgroundColor)), lineWidth: 3)
             context.stroke(line, with: .color(.primary), lineWidth: display.highContrast ? 2 : 1)
         }
@@ -298,6 +330,10 @@ struct TimelineLane: View {
 
     private func drawHandles(for clip: TimelineRegion, active: TimelineClipAdjustment?, in context: GraphicsContext,
                              layout: TimelineClipGeometry) {
+        if let grip = layout.moveGrip(for: clip) {
+            context.fill(Path(roundedRect: grip, cornerRadius: 3), with: .color(Color(nsColor: .windowBackgroundColor)))
+            context.draw(Image(systemName: "arrow.left.and.right"), at: CGPoint(x: grip.midX, y: grip.midY))
+        }
         for adjustment in TimelineClipAdjustment.allCases {
             guard let point = layout.handleCenter(adjustment, for: clip) else { continue }
             var handle = Path()
@@ -412,6 +448,7 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
     private var clipDrag: ClipDrag?
     private var selectionDrag: (anchor: Int, initial: Range<Int>, revision: UUID)?
     private var pointerViewport: TimelineViewportSnapshot?
+    private var movingSelectionFrom: Int?
     private var latestDragPoint: CGPoint?
     private var lastDragModifiers: NSEvent.ModifierFlags = []
     private let edgeScroll = TimeViewportEdgeScroll()
@@ -429,6 +466,9 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         let revision: UUID
         let layout: TimelineClipGeometry
         let initialPoint: CGPoint
+        let pointer: PointerPolicy
+        let snapping: EditSnap
+        let rate: Double
 
         func preview(at point: CGPoint, in currentLayout: TimelineClipGeometry, movingAcrossTracks: Bool = false,
                      targets destinationTargets: [TimelineClipSnap]? = nil, bypassSnap: Bool) -> TimelineClipDragPreview? {
@@ -436,7 +476,7 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
             // Add the viewport shift to the mouse movement so edge scrolling continues to change
             // the edit even if the pointer stays against the window edge.
             let offset = currentLayout.visible.lowerBound - layout.visible.lowerBound
-            guard abs(distance) >= 2 || offset != 0 || movingAcrossTracks else { return nil }
+            guard abs(distance) >= pointer.dragThreshold || offset != 0 || movingAcrossTracks else { return nil }
             let movement = layout.delta(for: distance)
             let (sum, overflow) = movement.addingReportingOverflow(offset)
             let delta = overflow ? (offset > 0 ? Int.max : Int.min) : sum
@@ -446,10 +486,9 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
                 guard let adjusted = adjustment.applying(delta, to: clip, mediaFrames: mediaFrames) else { return nil }
                 edit = .adjust(adjustment, adjusted)
             case .move(let clip, let targets, _, _):
-                // Convert the snap radius from points to frames at the original zoom. Option passes
-                // a disabled tolerance so it can be pressed or released during a move.
                 let placement = TimelineClipPlacement(clip, delta: delta, targets: destinationTargets ?? targets,
-                                                      tolerance: bypassSnap ? -1 : layout.delta(for: 7))
+                                                      rule: snapping, scale: WaveformTimeScale(range: layout.visible, width: layout.size.width),
+                                                      rate: rate, bypass: bypassSnap)
                 edit = .move(placement.clip, placement.snap)
             case .crossfade(let draft):
                 let join = draft.join
@@ -569,7 +608,9 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
                 areas += layout.selectionHandleAreas(session.selection, trackChannel: pointerSelectionChannel(in: session))
             }
             if session.clipPlacementAvailable, let track = editableTrack(in: session) {
-                labels = track.regions.compactMap { session.project.assets[$0.asset] != nil ? layout.labelBox(for: $0) : nil }
+                let boxes = layout.titleBoxes(for: track.regions)
+                labels = track.regions.compactMap { session.project.assets[$0.asset] != nil ? boxes[$0.id] : nil }
+                if let selected = editableSelectedClip(in: session), let grip = layout.moveGrip(for: selected) { labels.append(grip) }
                 areas += session.directCrossfadeTargets(on: track).compactMap { layout.crossfadeHandle(at: $0.join.frame) }
             }
         }
@@ -626,6 +667,7 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         }
         if restoringSelection, let session { pointerViewport?.restore(in: session) }
         pointerViewport = nil
+        movingSelectionFrom = nil
         selectionDrag = nil
         let placed = clipDrag != nil
         clipDrag = nil
@@ -633,6 +675,8 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         if placed {
             previewClip?(nil)
             interaction?.clipPlacement = nil
+            interaction?.movePlan = nil
+            interaction?.blockedMove = nil
         }
     }
 
@@ -652,13 +696,29 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         // Test clip and crossfade handles before selection handles or a waveform click. The same
         // point can be near both kinds of gesture.
         if event.clickCount == 1, let action = dragAction(at: point, layout: layout, modifiers: modifiers, session: session) {
-            clipDrag = ClipDrag(action: action, revision: session.revision, layout: layout, initialPoint: point)
+            clipDrag = ClipDrag(action: action, revision: session.revision, layout: layout, initialPoint: point,
+                                pointer: PointerPolicy(defaults: session.defaults, timeline: true),
+                                snapping: EditSnap(defaults: session.defaults, timeline: true), rate: session.rate)
             return
         }
         if event.clickCount == 1, modifiers.isEmpty, session.selectedTracks.contains(track.id), !session.selection.isEmpty,
            let start = layout.selectionHandle(at: point, in: session.selection, trackChannel: pointerSelectionChannel(in: session)) {
             selectionDrag = (start ? session.selection.upperBound : session.selection.lowerBound, session.selection, session.revision)
             return
+        }
+        if event.clickCount == 1, modifiers.isEmpty, session.selectedTracks.contains(track.id),
+           session.selection.contains(layout.frame(at: point.x)) {
+            switch PointerPolicy(defaults: session.defaults, timeline: true).selectedDrag {
+            case .move:
+                let initial = layout.frame(at: point.x)
+                movingSelectionFrom = initial
+                selectionDrag = (initial, session.selection, session.revision)
+                return
+            case .extend:
+                seekAndSelectClip(at: point, layout: layout, clicks: 1, extending: true, session: session)
+                return
+            case .select: break
+            }
         }
         seekAndSelectClip(at: point, layout: layout, clicks: event.clickCount, extending: modifiers.contains(.shift), session: session)
     }
@@ -675,8 +735,10 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
                 return .adjust(adjustment, clip, mediaFrames: mediaFrames)
             }
         }
-        guard session.clipPlacementAvailable, let lane = editableTrack(in: session),
-              let clip = lane.regions.last(where: { layout.labelBox(for: $0)?.contains(point) == true }),
+        guard session.clipPlacementAvailable, let lane = editableTrack(in: session) else { return nil }
+        let labels = layout.titleBoxes(for: lane.regions)
+        guard let clip = lane.regions.first(where: { $0.id == session.selectedRegion && layout.moveGrip(for: $0)?.contains(point) == true })
+                    ?? lane.regions.last(where: { labels[$0.id]?.contains(point) == true }),
               session.project.assets[clip.asset] != nil else { return nil }
         return .move(clip, targets: session.clipSnapTargets(for: clip, on: lane),
                      playhead: session.currentPosition(), selection: session.selection)
@@ -715,7 +777,9 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
             guard let self, let session, session.canSeekTimelineRuler, let point = latestDragPoint,
                   window == nil || window?.isKeyWindow == true else { self?.cancelPointerDrag(restoringSelection: true); return false }
             let time = WaveformTimeScale(range: session.visibleRange, width: bounds.width)
-            let next = time.panned(by: distance, duration: session.duration, minimumFrameStep: true)
+            let speed = PointerPolicy(defaults: session.defaults, timeline: true).edgeSpeed
+            guard speed > 0 else { return false }
+            let next = time.panned(by: distance * speed, duration: session.duration, minimumFrameStep: true)
             guard next != session.visibleRange else { return false }
             session.setTimelineViewport(next, restoring: pointerViewport?.range)
             updatePointerDrag(in: session, at: point)
@@ -734,6 +798,10 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         defer { cancelPointerDrag() }
         guard let session, session.timelineNavigationAvailable else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if movingSelectionFrom != nil, latestDragPoint == nil {
+            seekAndSelectClip(at: point, layout: clipLayout(in: session), clicks: 1, extending: false, session: session)
+            return
+        }
         if selectionDrag != nil, latestDragPoint != nil {
             updatePointerDrag(in: session, at: point)
             return
@@ -773,6 +841,15 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
                                  targets: destination.targets, bypassSnap: bypass)
                         .map { (destination.track.id, $0) }
                 }
+                interaction?.movePlan = nil
+                interaction?.blockedMove = nil
+                if let incoming, case .move(let placed, _) = incoming.1.edit,
+                   case .move(let original, _, _, _) = drag.action {
+                    do {
+                        interaction?.movePlan = try TimelineMovePlan(session.project, moving: original, to: placed.start,
+                                                                    from: track.id, into: incoming.0)
+                    } catch { interaction?.blockedMove = error.localizedDescription }
+                }
                 interaction?.clipPlacement = incoming
                 previewClip?(incoming.flatMap { $0.0 == track.id ? $0.1 : nil })
             } else {
@@ -781,7 +858,13 @@ final class LaneResponder: TimelineNavigationResponder, EditorKeyTarget {
         } else if let selectionDrag {
             guard session.revision == selectionDrag.revision else { cancelPointerDrag(); return }
             let frame = clipLayout(in: session).frame(at: point.x)
-            session.selection = min(selectionDrag.anchor, frame)..<max(selectionDrag.anchor, frame)
+            if let initial = movingSelectionFrom {
+                let interval = selectionDrag.initial
+                let delta = max(-interval.lowerBound, min(session.duration - interval.upperBound, frame - initial))
+                session.selection = (interval.lowerBound + delta)..<(interval.upperBound + delta)
+            } else {
+                session.selection = min(selectionDrag.anchor, frame)..<max(selectionDrag.anchor, frame)
+            }
         }
     }
 

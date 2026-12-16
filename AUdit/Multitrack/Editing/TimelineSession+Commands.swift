@@ -9,7 +9,7 @@ extension TimelineSession {
             return preferredTimelineLane.map { canPerformTrackMenuCommand(command, trackID: $0) } == true
         }
         if command == .splitAtPlayhead { return canSplit(at: frame ?? currentPosition(), on: selectedTracks) }
-        if command == .toggleSelectionControls || command == .toggleTransportControls { return true }
+        if command == .toggleSelectionControls || command == .toggleTransportControls || command == .restoreVisibleControls { return true }
         if command == .audioClipboards { return editingAvailable && !captureStarting }
         if command == .compareEdit { return showsEditComparison || SelectionEndsTarget.project(self).canCompareCurrentSelection }
         if command == .stop, EditAuditions.shared.isActive(for: self) { return true }
