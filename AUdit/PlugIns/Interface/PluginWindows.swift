@@ -243,8 +243,10 @@ struct PluginAudition: Sendable {
         }
         let range = options.range(count: audio.frameCount, rate: audio.sampleRate, playhead: playhead)
         let slice = audio.sliced(range)
-        let input = try await ChannelEditing.selected(slice, channels: channels)
-        let result = original ? input : try await PluginRenderer.render(input, inserts: chain, includeTails: tail == .include && range.upperBound == audio.frameCount)
+        // A later preview must hear the same filter history and delay returns as Apply.
+        // The unprocessed comparison only needs the requested frames.
+        let input = try await ChannelEditing.selected(original ? slice : audio, channels: channels)
+        let result = original ? input : try await PluginRenderer.render(input, inserts: chain, includeTails: tail == .include, within: range)
         return try await ChannelEditing.audition(result, channels: channels, sourceCount: audio.channelCount, alongside: context ? slice : nil)
     }
 

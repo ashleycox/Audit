@@ -30,6 +30,11 @@ struct PluginInsert: Codable, Sendable, Hashable, Identifiable {
 
 enum PluginError: LocalizedError {
     case unavailable(String), failed(String)
+
+    var recoverySuggestion: String? {
+        guard case .unavailable = self else { return nil }
+        return "Check that the plug-in is installed and enabled. Recheck the plug-ins or bypass the effect."
+    }
     var errorDescription: String? {
         switch self {
         case .unavailable(let name): "The plug-in “\(name)” is unavailable."

@@ -218,11 +218,7 @@ import SwiftUI
         guard canPerform(command) else { return false }
         switch command {
         case .quickRecord:
-            guard let preset = QuickRecordingPresets(in: defaults).defaultPreset else {
-                showPresets()
-                return true
-            }
-            if let task = recorder.start(preset) {
+            if let task = recorder.startImmediate() {
                 Task { [weak self] in if !(await task.value) { self?.showControls() } }
             }
         case .openLatestTake:

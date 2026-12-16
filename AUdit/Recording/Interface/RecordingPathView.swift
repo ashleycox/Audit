@@ -44,6 +44,7 @@ struct RecordingPathSummary: Sendable {
     var problem: String?
     var warning: String?
     var duration: Double?
+    var awaitingInventory = false
 
     static func inspect(_ targets: [Target], rate: Double, project: Bool, standalone: Bool,
                         defaults: UserDefaults, inventory: RecordingPathInventory) -> Self {
@@ -58,9 +59,7 @@ struct RecordingPathSummary: Sendable {
             do {
                 guard let requested = target.route else { throw TimelineFailure.invalid("Choose an input.") }
                 let route = try EquipmentRole.resolved(requested, defaults: defaults)
-                guard let device = inventory.inputs.first(where: { $0.id == route.source }),
-                      route.channels > 0, route.channels <= device.channels,
-                      (0...(device.channels - route.channels)).contains(route.firstChannel) else {
+                guard let device = inventory.inputs.first(where: { route.isAvailable(in: $0) }) else {
                     throw TimelineFailure.invalid("Reconnect the input or choose available channels.")
                 }
                 if case .device = route.source, inventory.denied {
@@ -140,31 +139,33 @@ struct RecordingPathView: View {
     var session: TimelineSession?
     var active: RecordingReadings?
     var preview: RecordingPathInventory?
+    var check: RecordingLevelCheck?
+    var canCheckInput = true
+    var checkSetup: (() -> Void)?
     @State private var expanded = false
     @State private var inventory: RecordingPathInventory?
     @State private var issue: String?
     @State private var refresh = UUID()
-    @State private var checking: Task<Void, Never>?
-    @State private var checked = RecordingMeters()
-    @State private var testIssue: String?
+    @State private var localCheck = RecordingLevelCheck()
 
     private var summary: RecordingPathSummary {
         guard let inventory = preview ?? inventory else {
-            return RecordingPathSummary(headline: "Checking recording path…", problem: issue)
+            return RecordingPathSummary(headline: "Checking recording path…", problem: issue, awaitingInventory: true)
         }
         return .inspect(targets, rate: rate, project: session != nil, standalone: standalone, defaults: defaults, inventory: inventory)
     }
 
     var body: some View {
         let path = active == nil ? summary : RecordingPathSummary()
-        let title = active?.headline ?? path.problem ?? path.warning ?? path.headline
+        let title = headline(path)
         let symbol = active == nil && path.problem != nil ? "exclamationmark.triangle" : "waveform.path"
         Button {
             expanded = true
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                Text(title).lineLimit(1).truncationMode(.middle)
+                Text(title).lineLimit(check == nil ? 1 : nil).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.down").font(.caption)
             }
         }
@@ -174,7 +175,17 @@ struct RecordingPathView: View {
         .accessibilityValue(title)
         .accessibilityIdentifier("recordPath.open")
         .helpTag("Check input channels, timing, monitoring, destination and free space.")
-        .popover(isPresented: $expanded) { details(path) }
+        .popover(isPresented: $expanded) {
+            RecordingPathDetails(path: path, session: check == nil ? session : nil, active: active,
+                                 hasInput: canCheckInput && targets.first?.route != nil,
+                                 meters: localCheck.running ? localCheck.meters : nil, issue: localCheck.error,
+                                 checkInput: {
+                                     if let checkSetup { expanded = false; checkSetup() }
+                                     else if !localCheck.running { startCheck() }
+                                     else { stop() }
+                                 },
+                                 refresh: { refresh = UUID() }, done: { expanded = false })
+        }
         .task(id: refresh) {
             // A system output switch or a reconnected interface can change
             // readiness without changing any of the selected routes.
@@ -199,7 +210,47 @@ struct RecordingPathView: View {
         .onDisappear { stop() }
     }
 
-    func details(_ path: RecordingPathSummary) -> some View {
+    /// Once a track is armed, the editor needs warnings and running time.
+    /// Keep the full device, channel and timing report a single click away.
+    func headline(_ path: RecordingPathSummary) -> String {
+        if let problem = active?.interruption ?? path.problem ?? path.warning { return problem }
+        guard session != nil else {
+            // A take becomes active before the first hardware reading.
+            // Keep the button legible and named during that handoff.
+            let title = active?.headline ?? path.headline
+            return title.isEmpty ? "Recording path" : title
+        }
+        if let active {
+            let time = session?.checkingInputs == true || check?.running == true ? "Checking inputs" : "Written " + RecordingPathSummary.time(active.written)
+            return time + (active.remaining.map { " · \(RecordingPathSummary.time($0)) left" } ?? "")
+        }
+        if path.awaitingInventory { return path.headline }
+        return "Recording path" + (path.duration.map { " · \(RecordingPathSummary.time($0)) left" } ?? "")
+    }
+
+    private func startCheck() {
+        guard let route = targets.first?.route else { return }
+        localCheck.start([ArmedInput(track: UUID(), route: route)], rate: rate)
+    }
+
+    private func stop() { localCheck.stop() }
+}
+
+/// Render the same controls in the popover and in an offscreen host. The
+/// presenting view owns the input check so closing or refreshing the popover
+/// cannot leave a second copy of its capture state running.
+struct RecordingPathDetails: View {
+    let path: RecordingPathSummary
+    var session: TimelineSession?
+    var active: RecordingReadings?
+    let hasInput: Bool
+    let meters: RecordingMeters?
+    let issue: String?
+    let checkInput: () -> Void
+    let refresh: () -> Void
+    let done: () -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Recording path").font(.headline)
             ScrollView {
@@ -214,50 +265,26 @@ struct RecordingPathView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }.frame(minHeight: 142, idealHeight: 210, maxHeight: 250)
-            if checking != nil { RecordingInputPeakView(peak: 0, meters: checked) }
-            if let testIssue { Text(testIssue) }
+            if let meters { RecordingInputPeakView(peak: 0, meters: meters) }
+            if let issue { Text(issue) }
             HStack {
                 if let session {
                     Button(session.checkingInputs ? "Finish Input Check" : "Check Armed Inputs") {
                         if session.checkingInputs { session.endInputCheck() }
-                        else { expanded = false; session.startRecording(checking: true) }
-                    }.disabled(session.recording || !session.checkingInputs && !session.canPerform(.record))
+                        else { done(); session.startRecording(checking: true) }
+                    }.disabled(session.recording || !session.checkingInputs && !session.canCheckArmedInputs)
                         .accessibilityIdentifier("recordPath.check")
                 } else if active == nil {
-                    Button(checking == nil ? "Check Input" : "Finish Input Check") {
-                        if checking == nil { startCheck() } else { stop() }
-                    }.disabled(targets.first?.route == nil).accessibilityIdentifier("recordPath.check")
+                    Button(meters == nil ? "Check Input" : "Finish Input Check", action: checkInput)
+                        .disabled(!hasInput).accessibilityIdentifier("recordPath.check")
                 }
                 if active == nil {
-                    Button("Refresh") { refresh = UUID() }.accessibilityIdentifier("recordPath.refresh")
+                    Button("Refresh", action: refresh).accessibilityIdentifier("recordPath.refresh")
                 }
                 Spacer()
-                Button("Done") { expanded = false }.keyboardShortcut(.cancelAction).accessibilityIdentifier("recordPath.done")
+                Button("Done", action: done).keyboardShortcut(.cancelAction).accessibilityIdentifier("recordPath.done")
             }
         }
         .frame(width: 410).padding(16).shortcutScope("Recording Path")
     }
-
-    private func startCheck() {
-        guard let route = targets.first?.route else { return }
-        let input = ArmedInput(track: UUID(), route: route)
-        checked = RecordingMeters()
-        testIssue = nil
-        checking = Task {
-            let capture = RecordingSession()
-            do {
-                try await capture.start([input], projectRate: rate, at: 0, checking: true)
-                while !Task.isCancelled {
-                    let progress = await capture.progress()
-                    if let readings = await capture.meterReadings() { checked.update(readings) }
-                    if progress.failed { testIssue = checked.current.interruption; break }
-                    try await Task.sleep(for: .milliseconds(100))
-                }
-            } catch is CancellationError {} catch { testIssue = error.localizedDescription }
-            await capture.discardActiveResources()
-            if !Task.isCancelled { checking = nil }
-        }
-    }
-
-    private func stop() { checking?.cancel(); checking = nil }
 }

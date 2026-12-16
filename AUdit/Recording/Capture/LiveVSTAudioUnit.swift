@@ -43,7 +43,7 @@ final class LiveVSTAudioUnit: AUAudioUnit, @unchecked Sendable {
     override var outputBusses: AUAudioUnitBusArray { outputBus }
     override var latency: TimeInterval {
         guard case .plugin(let bridge) = kernel else { return 0 }
-        return (Double(bridge.latency) + 512) / max(1, outputBus[0].format.sampleRate)
+        return bridge.latencySeconds
     }
 
     override func shouldChange(to format: AVAudioFormat, for bus: AUAudioUnitBus) -> Bool {
@@ -64,7 +64,11 @@ final class LiveVSTAudioUnit: AUAudioUnit, @unchecked Sendable {
             let status = pullInput(flags, timestamp, frames, 0, data)
             guard status == noErr else { return status }
             let buffers = UnsafeMutableAudioBufferListPointer(data)
-            guard buffers.count == 2,
+            // A failed or truncated pull cannot be treated as two full
+            // Float32 planes. Validate both before any in-place processing.
+            guard buffers.count == 2, buffers[0].mNumberChannels == 1, buffers[1].mNumberChannels == 1,
+                  Int(frames) <= Int(buffers[0].mDataByteSize) / MemoryLayout<Float>.stride,
+                  Int(frames) <= Int(buffers[1].mDataByteSize) / MemoryLayout<Float>.stride,
                   let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
                   let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return kAudioUnitErr_FormatNotSupported }
             switch kernel {

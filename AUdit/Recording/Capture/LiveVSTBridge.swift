@@ -5,13 +5,15 @@ import Synchronization
 /// Only the service queue communicates with the helper or waits for it. The
 /// render callback uses two SPSC rings and atomic counters, even after a crash.
 final class LiveVSTBridge: @unchecked Sendable {
-    let input = LiveVSTRing(capacity: 4096)
-    let output = LiveVSTRing(capacity: 4096)
+    let input: LiveVSTRing
+    let output: LiveVSTRing
     let missing = Atomic<Int>(0)
     let failed = Atomic<Bool>(false)
-    let primed = Atomic<Bool>(false)
     let lastRoundTripNanoseconds = Atomic<UInt64>(0)
-    let latency: Int
+    /// Total latency at the negotiated processing rate. The worker
+    /// already delays its output by the plug-in's own reported latency.
+    let latencySeconds: Double
+    private var buffering: LiveVSTDelay
     private let blockSize: Int
     let original: PluginInsert
     private let stopRequested = Atomic<Bool>(false)
@@ -24,17 +26,18 @@ final class LiveVSTBridge: @unchecked Sendable {
     private let socket: Int32
     private let stateURL: URL
 
-    @concurrent static func open(_ insert: PluginInsert, rate: Double) async throws -> LiveVSTBridge {
+    @concurrent static func open(_ insert: PluginInsert, rate: Double, renderFrames: Int = 256) async throws -> LiveVSTBridge {
         try await PluginHealth.shared.require(insert.descriptor)
         guard let executable = Bundle.main.url(forAuxiliaryExecutable: "AUditPlugInHost") else {
             throw PluginError.unavailable("VST3 host")
         }
         guard let path = insert.descriptor.vstPath else { throw PluginError.unavailable(insert.descriptor.name) }
         let location = try await PluginFolders.shared.workerLocation(for: path)
-        return try LiveVSTBridge(insert: insert, rate: rate, executable: executable, location: location)
+        return try LiveVSTBridge(insert: insert, rate: rate, renderFrames: renderFrames, executable: executable, location: location)
     }
 
-    init(insert: PluginInsert, rate: Double, executable: URL, location: PluginFolders.WorkerLocation? = nil) throws {
+    init(insert: PluginInsert, rate: Double, renderFrames: Int, executable: URL, location: PluginFolders.WorkerLocation? = nil) throws {
+        guard (1_000...768_000).contains(rate) else { throw AudioEditError.invalidFormat }
         guard let path = insert.descriptor.vstPath, let id = insert.descriptor.vstClass else {
             throw PluginError.unavailable(insert.descriptor.name)
         }
@@ -76,7 +79,12 @@ final class LiveVSTBridge: @unchecked Sendable {
             try greeting.withUnsafeMutableBytes { try VSTWorker.transfer(connection, data: $0, writing: false, timeout: 8_000) }
             guard greeting[0] == 0x41554C31, (32...512).contains(greeting[1]) else { throw PluginError.failed("The live VST3 worker could not initialize.") }
             blockSize = Int(greeting[1])
-            latency = Int(greeting[2])
+            let delay = try LiveVSTDelay(renderFrames: renderFrames, packetFrames: blockSize)
+            buffering = delay
+            latencySeconds = (Double(greeting[2]) + Double(delay.frames)) / rate
+            let capacity = max(4096, 2 * delay.frames)
+            input = LiveVSTRing(capacity: capacity)
+            output = LiveVSTRing(capacity: capacity)
             keep = true
         } catch {
             VSTWorker.terminate(helper)
@@ -91,20 +99,26 @@ final class LiveVSTBridge: @unchecked Sendable {
 
     /// This method is called only by the custom AU's render block.
     func process(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int) {
+        guard frames > 0 else { return }
+        guard !failed.load(ordering: .acquiring), !stopRequested.load(ordering: .acquiring) else {
+            left.update(repeating: 0, count: frames)
+            right.update(repeating: 0, count: frames)
+            return
+        }
         let accepted = input.push(left, right, frames: frames)
-        if accepted < frames { missing.wrappingAdd(frames - accepted, ordering: .relaxed) }
-        // Let a small amount of wet output accumulate before rendering it. After priming, zero-fill
-        // a short block and count the missing frames.
-        if !primed.load(ordering: .relaxed), output.available >= min(4096, max(512, frames)) {
-            primed.store(true, ordering: .relaxed)
+        guard accepted == frames else {
+            // A gap in the worker's input would move every subsequent wet
+            // sample onto a different frame. End that monitor path and
+            // report the failure. The independent dry take keeps recording.
+            missing.wrappingAdd(frames - accepted, ordering: .relaxed)
+            failed.store(true, ordering: .releasing)
+            requestStop()
+            left.update(repeating: 0, count: frames)
+            right.update(repeating: 0, count: frames)
+            return
         }
-        let ready = primed.load(ordering: .relaxed)
-        let received = ready ? output.pop(left, right, frames: frames) : 0
-        if received < frames {
-            left.advanced(by: received).update(repeating: 0, count: frames - received)
-            right.advanced(by: received).update(repeating: 0, count: frames - received)
-            if ready { missing.wrappingAdd(frames - received, ordering: .relaxed) }
-        }
+        let late = buffering.render(output, left: left, right: right, count: frames)
+        if late > 0 { missing.wrappingAdd(late, ordering: .relaxed) }
         if input.available >= blockSize, output.capacity - output.available >= blockSize { wakeService() }
     }
 

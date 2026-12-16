@@ -41,6 +41,7 @@ extension RecordingSession: QuickRecordingCapture {
     let defaults: UserDefaults
     private(set) var phase = Phase.idle
     private(set) var preset: QuickRecordingPreset?
+    private(set) var usingMacInput = false
     private(set) var source: String?
     private(set) var seconds = 0.0
     private(set) var peak: Float = 0
@@ -60,25 +61,50 @@ extension RecordingSession: QuickRecordingCapture {
     @ObservationIgnored private let input: any QuickRecordingCapture
     @ObservationIgnored private let speech: EditorSpeech
     @ObservationIgnored private let open: @MainActor (AudioClip, String) throws -> Void
-    @ObservationIgnored private var transition: Task<Bool, Never>?
+    @ObservationIgnored private let defaultInput: @Sendable () async throws -> InputChoice
+    @ObservationIgnored private(set) var transition: Task<Bool, Never>?
     @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored private var control: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard, input: any QuickRecordingCapture = RecordingSession(),
-         speech: EditorSpeech? = nil, open: @escaping @MainActor (AudioClip, String) throws -> Void = {
+         defaultInput: @escaping @Sendable () async throws -> InputChoice = CaptureHardware.defaultRecordingInput,
+         speech: EditorSpeech? = nil,
+         open: @escaping @MainActor (AudioClip, String) throws -> Void = {
              NSApp.activate()
              try ToolDocuments.open($0, name: $1)
          }) {
         self.defaults = defaults
         self.input = input
+        self.defaultInput = defaultInput
         self.speech = speech ?? EditorSpeech(defaults: defaults)
         self.open = open
     }
 
     @discardableResult func start(_ preset: QuickRecordingPreset, plan: CapturePlan = CapturePlan()) -> Task<Bool, Never>? {
+        prepare(preset, plan: plan)
+    }
+
+    /// Reserve the recorder synchronously, before querying Core Audio. A
+    /// second command, Stop or Quit must see a pending start, just as for a
+    /// stored preset. A damaged library must never redirect a saved take to
+    /// another microphone.
+    func startImmediate() -> Task<Bool, Never>? {
+        guard !active, transition == nil else { return nil }
+        if defaults.object(forKey: QuickRecordingPresets.libraryKey) != nil {
+            guard let data = defaults.data(forKey: QuickRecordingPresets.libraryKey),
+                  QuickRecordingPresets.valid(data) else {
+                error = "The recording presets could not be read. Check Recording Presets before starting a take."
+                return Task { false }
+            }
+        }
+        return prepare(QuickRecordingPresets(in: defaults).defaultPreset, plan: CapturePlan())
+    }
+
+    private func prepare(_ preset: QuickRecordingPreset?, plan: CapturePlan) -> Task<Bool, Never>? {
         guard !active, transition == nil else { return nil }
         self.plan = plan
         phase = plan.start == nil ? .preparing : .scheduled
+        usingMacInput = preset == nil
         self.preset = preset
         source = nil
         error = nil
@@ -107,7 +133,15 @@ extension RecordingSession: QuickRecordingCapture {
                 }
                 try Task.checkCancellation()
                 phase = .preparing
-                source = try await input.startQuick(preset, plan: plan, captionLocale: captionLocale, confidence: confidence, warnings: warnings)
+                let selected: QuickRecordingPreset
+                if let preset {
+                    selected = preset
+                } else {
+                    selected = try await QuickRecordingPreset.immediate(input: defaultInput())
+                    try Task.checkCancellation()
+                    self.preset = selected
+                }
+                source = try await input.startQuick(selected, plan: plan, captionLocale: captionLocale, confidence: confidence, warnings: warnings)
                 if Task.isCancelled {
                     // Stop may arrive after the device has already started writing. Flush that prefix.
                     let finalise = Task { try await input.finishQuick(interrupted: true) }
@@ -126,7 +160,7 @@ extension RecordingSession: QuickRecordingCapture {
                 return true
             } catch {
                 if phase != .scheduled { await input.discardActiveResources() }
-                if !(error is CancellationError) { self.error = error.localizedDescription }
+                if !(error is CancellationError) { self.error = OperationIssue(error, context: .recording).explanation }
                 phase = .idle
                 return error is CancellationError
             }
@@ -235,7 +269,7 @@ extension RecordingSession: QuickRecordingCapture {
                 }
                 return true
             } catch {
-                self.error = error.localizedDescription
+                self.error = OperationIssue(error, context: .recording).explanation
                 return false
             }
         }
@@ -261,7 +295,7 @@ extension RecordingSession: QuickRecordingCapture {
                 let history = found.hasHistory ? try? await RecordingHistory.read(found) : nil
                 let name = restored.inputs.count == 1 ? restored.inputs.first?.source.name : nil
                 try open(Self.addingCues(from: history, to: audio), name ?? found.id.lastPathComponent)
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = OperationIssue(error, context: .recording).explanation }
         }
     }
 

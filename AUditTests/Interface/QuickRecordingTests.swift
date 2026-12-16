@@ -152,14 +152,27 @@ import Testing
         disconnected.inputs = []
         #expect(RecordingPathSummary.inspect(targets, rate: 44_100, project: false, standalone: false,
                                              defaults: defaults, inventory: disconnected).problem != nil)
-        let view = RecordingPathView(targets: targets, rate: 44_100, defaults: defaults, preview: inventory)
-        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view.details(details)))
+        // Exercise the actual popover content without starting a hardware check.
+        var actions: [String] = []
+        let view = RecordingPathDetails(path: details, hasInput: true, meters: nil, issue: nil,
+                                        checkInput: { actions.append("check") },
+                                        refresh: { actions.append("refresh") },
+                                        done: { actions.append("done") })
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
         window.setContentSize(NSSize(width: 442, height: 302))
         window.isReleasedWhenClosed = false
         defer { window.close() }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             try captureQualityWindow(window, name: "recording-path-\(appearance.rawValue)", appearance: appearance)
         }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let controls = InterfaceShortcuts().controls(in: window)
+        for name in ["check", "refresh", "done"] {
+            let target = ShortcutTarget(kind: "control", context: "Recording Path", name: "recordPath." + name, action: "Activate")
+            let action = try #require(controls.first { $0.target == target })
+            #expect(action.perform())
+        }
+        #expect(actions == ["check", "refresh", "done"])
     }
 
     @Test func renderPresetEditorAndRecordingControlsOffscreen() async throws {
@@ -171,6 +184,15 @@ import Testing
         let draft = preset(channel: 2)
         let editor = QuickRecordingPresetEditor(preset: draft, defaults: defaults, loadSources: { ([choice], choice.id) })
         let recorder = QuickRecorder(defaults: defaults, input: QuickCaptureFixture(), speech: silentSpeech(defaults), open: { _, _ in })
+        let initial = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {}, inventory: inventory)
+        let firstRun = NSWindow(contentViewController: ShortcutSurface.hosting(initial))
+        firstRun.isReleasedWhenClosed = false
+        let root = try #require(firstRun.contentView)
+        root.layoutSubtreeIfNeeded()
+        firstRun.setContentSize(root.fittingSize)
+        try captureQualityWindow(firstRun, name: "quick-recording-first", appearance: .aqua)
+        try captureQualityWindow(firstRun, name: "quick-recording-first-dark", appearance: .darkAqua)
+        firstRun.close()
         let start = try #require(recorder.start(draft))
         try #require(await start.value)
         let controls = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {}, inventory: inventory)
@@ -275,28 +297,35 @@ extension QuickRecordingTests {
         await Task.yield()
         try press("limit")
         await Task.yield()
+        // The offscreen window has no ordering pass. Resolve the fit after
+        // each phase change before capturing the controls at their real size.
+        let content = try #require(window.contentView)
+        func fit() {
+            content.layoutSubtreeIfNeeded()
+            window.setContentSize(content.fittingSize)
+            content.layoutSubtreeIfNeeded()
+        }
+        fit()
         try captureQualityWindow(window, name: "armed-recording", appearance: .aqua)
         try captureQualityWindow(window, name: "armed-recording-dark", appearance: .darkAqua)
         try press("record")
-        let deadline = ContinuousClock.now + .seconds(3)
-        while recorder.phase != .waiting, ContinuousClock.now < deadline { await Task.yield() }
+        let start = try #require(recorder.transition)
+        try #require(await start.value)
         try #require(recorder.phase == .waiting)
         #expect(recorder.plan.duration == 60)
         #expect(!recorder.canPause && recorder.canStop)
         await Task.yield()
-        // The waiting phase adds the input meter and Write Now. Size this
-        // offscreen window to its new contents before AppKit's resize completes.
-        let content = try #require(window.contentView)
-        content.layoutSubtreeIfNeeded()
-        window.setContentSize(content.fittingSize)
+        fit()
         try captureQualityWindow(window, name: "recording-waiting", appearance: .aqua)
         try press("write")
+        let deadline = ContinuousClock.now + .seconds(3)
         while recorder.phase != .recording, ContinuousClock.now < deadline { await Task.yield() }
         #expect(recorder.phase == .recording)
         let stop = try #require(recorder.stop())
         #expect(await stop.value)
         #expect(QuickRecordingPresets(in: defaults).defaultPreset == configured)
         await Task.yield()
+        fit()
         try captureQualityWindow(window, name: "quick-recording-ready", appearance: .aqua)
     }
 }
@@ -340,5 +369,131 @@ extension QuickRecordingTests {
         #expect(track.input == project && !track.armed && !track.monitorsInput)
         #expect(RecordingPreferences.route(in: defaults) == nil)
         #expect(RecordingPreferences.route(dictation: true, in: defaults) == nil)
+    }
+}
+
+extension QuickRecordingTests {
+    /// Route the Dock item to a silent capture with a synthetic default
+    /// device. A second start must be refused even during device lookup.
+    @Test func firstQuickRecordCreatesANewSoundWithoutWritingAPreset() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let capture = QuickCaptureFixture()
+        var take: AudioClip?
+        let recorder = QuickRecorder(defaults: defaults, input: capture, defaultInput: {
+            InputChoice(id: .device("USB"), name: "Interface", channels: 4, rate: 48_000)
+        }, speech: silentSpeech(defaults)) { audio, _ in take = audio }
+        let controller = RecordingMenuController(defaults: defaults, recorder: recorder, documents: { [] })
+        let menu = controller.dockMenu()
+        let item = try #require(menu.item(withTitle: EditorCommand.quickRecord.title))
+        #expect(item.isEnabled)
+        menu.performActionForItem(at: menu.index(of: item))
+        #expect(recorder.phase == .preparing)
+        #expect(!controller.perform(.quickRecord))
+        let start = try #require(recorder.transition)
+        #expect(await start.value)
+        let actual = try #require(await capture.preset)
+        #expect(actual.route == RecordingRoute(source: .device("USB"), firstChannel: 0, channels: 2))
+        #expect(actual.rate == 48_000)
+        #expect(recorder.phase == .recording)
+        let stop = try #require(recorder.stop())
+        #expect(await stop.value)
+        #expect(take?.frameCount == 5)
+        #expect(defaults.object(forKey: QuickRecordingPresets.libraryKey) == nil)
+    }
+
+    @Test func onlyAUsableDefaultDeviceCanSupplyAnImmediateTake() throws {
+        let mono = InputChoice(id: .device("Mic"), name: "Mic", channels: 1, rate: 44_100)
+        let automatic = try QuickRecordingPreset.immediate(input: mono)
+        #expect(automatic.route.channels == 1)
+        #expect(automatic.rate == 44_100)
+        for invalid in [InputChoice(id: .system, name: "Mac audio", channels: 2, rate: 44_100),
+                        InputChoice(id: mono.id, name: mono.name, channels: 0, rate: 44_100),
+                        InputChoice(id: mono.id, name: mono.name, channels: 2, rate: .nan)] {
+            #expect(throws: TimelineFailure.self) { try QuickRecordingPreset.immediate(input: invalid) }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func quickRecordNeverSubstitutesTheMacInputForASavedPreset(damaged: Bool) async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let capture = QuickCaptureFixture()
+        let recorder = QuickRecorder(defaults: defaults, input: capture, defaultInput: {
+            Issue.record("Tried to replace a saved input.")
+            throw CancellationError()
+        }, speech: silentSpeech(defaults), open: { _, _ in })
+        var library = QuickRecordingPresets(in: defaults)
+        let saved = preset(channel: 2)
+        try library.save(saved, editing: false, in: defaults)
+        if damaged { defaults.set(Data([0]), forKey: QuickRecordingPresets.libraryKey) }
+        let start = try #require(recorder.startImmediate())
+        let started = await start.value
+        if damaged {
+            #expect(!started)
+            #expect(await capture.preset == nil)
+            #expect(recorder.error != nil)
+            #expect(!recorder.active)
+        } else {
+            #expect(started)
+            #expect(await capture.preset == saved)
+            let stop = try #require(recorder.stop())
+            #expect(await stop.value)
+        }
+    }
+}
+
+extension QuickRecordingTests {
+    @Test func invalidLimitKeepsTheRecordingIdleAndTheFieldEditable() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let recorder = QuickRecorder(defaults: defaults, input: QuickCaptureFixture(), speech: silentSpeech(defaults))
+        var library = QuickRecordingPresets(in: defaults)
+        try library.save(preset(), editing: false, in: defaults)
+        let view = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {}, inventory: inventory)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let router = InterfaceShortcuts()
+        let host = try #require(window.contentView)
+        func action(_ name: String, _ verb: String = "Activate") throws -> InterfaceShortcuts.Action {
+            host.layoutSubtreeIfNeeded()
+            return try #require(router.controls(in: window).first {
+                $0.target.controlName == "quickRecording." + name && $0.target.controlAction == verb
+            }, "\(name)")
+        }
+        host.layoutSubtreeIfNeeded()
+        window.setContentSize(host.fittingSize)
+        try captureQualityWindow(window, name: "quick-recording", appearance: .aqua)
+        try captureQualityWindow(window, name: "quick-recording-dark", appearance: .darkAqua)
+        let inactive = ["quickRecording.date", "quickRecording.duration", "quickRecording.level", "recordSetup.seconds"]
+        #expect(!router.controls(in: window).contains { inactive.contains($0.target.controlName ?? "") && $0.enabled })
+        #expect(try action("limit").perform())
+        await ShortcutDisclosure.pending(in: window)?.value
+        _ = try action("duration", "Focus").perform()
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.insertText("0", replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+        await Task.yield()
+        #expect(try !action("record").enabled)
+        #expect(recorder.phase == .idle)
+        #expect(field.string == "0")
+        window.setContentSize(host.fittingSize)
+        try captureQualityWindow(window, name: "quick-recording-limit", appearance: .aqua)
+        try captureQualityWindow(window, name: "quick-recording-limit-dark", appearance: .darkAqua)
+        field.insertText("1", replacementRange: NSRange(location: 0, length: 1))
+        await Task.yield()
+        #expect(try action("record").enabled)
+        #expect(recorder.phase == .idle)
+    }
+
+    @Test func pathHasALabelWhileWaitingForTheFirstInputReading() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let path = RecordingPathView(targets: [], rate: 48_000, defaults: defaults, active: RecordingReadings())
+        #expect(path.headline(RecordingPathSummary()) == "Recording path")
     }
 }

@@ -7,18 +7,17 @@ extension TimelineProject {
 
     func unavailableInsertNames(_ unavailable: Set<PluginDescriptor>, forExport: Bool = false) -> [String] {
         guard !unavailable.isEmpty else { return [] }
-        let soloing = tracks.contains(where: \.solo)
+        let labels = TrackNames(tracks: tracks)
         func names(_ inserts: [PluginInsert], owner: String) -> [String] {
             inserts.enumerated().compactMap { index, insert in
                 guard unavailable.contains(insert.descriptor), !forExport || !insert.bypassed else { return nil }
                 return "\(owner), insert \(index + 1), \(insert.descriptor.name)" + (insert.bypassed ? " (bypassed)" : "")
             }
         }
-        let trackNames = tracks.flatMap { track -> [String] in
-            // | (soloing && !track.solo))|Export warnings describe the audible mix. Muted tracks
-            // and tracks excluded by solo do not contribute their inserts.
-            if forExport && (track.muted || (soloing && !track.solo)) { return [] }
-            return names(track.inserts, owner: track.name)
+        // Soloed sources can still feed returns, and a soloed bus
+        // includes its sources. Match the exact set the mixer will hear.
+        let trackNames = (forExport ? audibleTracks : tracks).flatMap { track in
+            names(track.inserts, owner: labels[track])
         }
         return trackNames + names(masterInserts, owner: "Master")
     }
@@ -37,7 +36,7 @@ extension TimelineProject {
     func requireExportPlugins(_ unavailable: Set<PluginDescriptor>) throws {
         let names = unavailableInsertNames(unavailable, forExport: true)
         guard names.isEmpty else {
-            throw TimelineFailure.invalid("These effects are unavailable. Restore them, or bypass them in their chains before exporting.\n\n" + names.joined(separator: "\n"))
+            throw TimelineFailure.invalid("These effects are unavailable. Their settings are still in the project. Restore them or bypass them in their chains before exporting.\n\n" + names.joined(separator: "\n"))
         }
     }
 }

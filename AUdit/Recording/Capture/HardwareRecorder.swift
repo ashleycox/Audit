@@ -25,7 +25,7 @@ private final class CaptureBuffers {
     let firstHostTime = Atomic<UInt64>(0)
     let latestHostTime = Atomic<UInt64>(0)
     // Accessed exclusively by the serial HAL input callback.
-    private var expectedSampleTime: Double?
+    private var clock = CaptureInputClock()
     let failure = Atomic<Int32>(0)
 
     init(unit: AudioUnit, file: ExtAudioFileRef?, capacity: Int, channels: Int, pipes: [MonitorPipe], gate: CaptureWriteGate,
@@ -62,18 +62,6 @@ private final class CaptureBuffers {
             return kAudioUnitErr_TooManyFramesToProcess
         }
         let timestamp = time.pointee
-        if sampleSink != nil {
-            if timestamp.mFlags.contains(.sampleTimeValid) {
-                let expected = expectedSampleTime ?? timestamp.mSampleTime
-                guard abs(timestamp.mSampleTime - expected) <= 0.5 else {
-                    failure.store(kAudioUnitErr_CannotDoInCurrentContext, ordering: .relaxed)
-                    return kAudioUnitErr_CannotDoInCurrentContext
-                }
-                expectedSampleTime = timestamp.mSampleTime + Double(frames)
-            } else {
-                expectedSampleTime = expectedSampleTime.map { $0 + Double(frames) }
-            }
-        }
         let byteCount = frames * UInt32(channelCount * MemoryLayout<Float>.size)
         buffers[0] = AudioBuffer(mNumberChannels: UInt32(channelCount), mDataByteSize: byteCount, mData: storage)
         let renderStatus = AudioUnitRender(unit, flags, time, bus, frames, buffers.unsafeMutablePointer)
@@ -86,28 +74,35 @@ private final class CaptureBuffers {
             failure.store(kAudio_ParamError, ordering: .relaxed)
             return kAudio_ParamError
         }
-        let prior = written.load(ordering: .relaxed)
+        // Apply the same continuity rule to the async file, the segmented
+        // writer, calibration and signal analysis. Never submit a block
+        // that skips or overlaps samples already committed to a take.
+        let prior = armed?.frameCount ?? written.load(ordering: .relaxed)
+        guard let block = clock.next(timestamp, frames: frames, written: prior, gate: gate) else {
+            failure.store(kAudioUnitErr_CannotDoInCurrentContext, ordering: .releasing)
+            return kAudioUnitErr_CannotDoInCurrentContext
+        }
+        let prefix = block.prefix
         let hostTime = timestamp.mFlags.contains(.hostTimeValid) ? timestamp.mHostTime : nil
         if let hostTime { latestHostTime.store(hostTime, ordering: .releasing) }
         if let armed {
             // For split takes the worker receives exactly the same punched
             // interval as the ordinary async writer. Keep the host-time origin
             // of the first accepted frame for overdub alignment.
-            let prefix = gate.prefixBeforePunch(frames, hostTime: hostTime)
-            let paused = gate.isPaused
-            if armed.immediate, armed.frameCount == 0, prefix < frames, !paused, let hostTime {
+            if armed.immediate, prior == 0, block.accepted > 0, let hostTime {
                 firstHostTime.store(gate.hostTime(atOffset: prefix, from: hostTime), ordering: .releasing)
             }
             let start = values.advanced(by: Int(prefix) * channelCount)
-            let result = armed.receive(UnsafePointer(start), frames: Int(frames - prefix), paused: paused)
+            // The rolling history may precede the trigger inside this block.
+            // Its writer applies the duration limit to the retained audio.
+            let result = armed.receive(UnsafePointer(start), frames: Int(frames - prefix), paused: block.paused)
             if result != noErr { failure.store(result, ordering: .releasing) }
             for pipe in pipes { pipe.receive(values, frames: Int(frames), inputChannels: channelCount) }
             return result
         }
-        let prefix = gate.prefixBeforePunch(frames, hostTime: hostTime)
         // Apply both punch and duration limits to take audio. The monitor still consumes the full
         // callback, including input heard during a pause or count-in.
-        let accepted = gate.accepted(frames - prefix, written: prior)
+        let accepted = block.accepted
         if accepted > 0 {
             if let file {
                 let status = HardwareRecorder.write(buffers, from: prefix, count: accepted, to: file)
@@ -124,7 +119,7 @@ private final class CaptureBuffers {
             captions?.receive(start, frames: Int(accepted), channels: channelCount)
             sampleSink?(start, Int(accepted), channelCount)
             written.wrappingAdd(Int64(accepted), ordering: .releasing)
-        } else if gate.isPaused {
+        } else if block.paused {
             for signal in signals { signal.resetRun() }
         }
         for pipe in pipes { pipe.receive(values, frames: Int(frames), inputChannels: channelCount) }
@@ -225,7 +220,7 @@ final class HardwareRecorder {
                 // Only the serial writer touches this file. Signal and caption
                 // timestamps follow the accepted frames, including pre-roll.
                 let armed = try ArmedCapture(plan: plan, rate: sampleRate, channels: channels, route: triggerRoute,
-                                             limit: gate.frameLimit) { samples, count, position in
+                                             limit: gate.frameLimit, signals: signals) { samples, count, _ in
                     var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
                         mNumberChannels: UInt32(channels), mDataByteSize: UInt32(count * channels * MemoryLayout<Float>.stride),
                         mData: UnsafeMutableRawPointer(mutating: samples)))
@@ -234,7 +229,6 @@ final class HardwareRecorder {
                     else if let file { result = ExtAudioFileWrite(file, UInt32(count), &list) }
                     else { return kAudio_ParamError }
                     guard result == noErr else { return result }
-                    for signal in signals { signal.measure(samples, frames: count, stride: channels, at: position) }
                     captions?.receive(samples, frames: count, channels: channels)
                     return noErr
                 }

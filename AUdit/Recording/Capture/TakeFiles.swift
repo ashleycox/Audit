@@ -149,6 +149,16 @@ struct TakeSegments {
     struct Part {
         let url: URL
         let range: Range<Int>
+        let revision: SaveDestination.Revision
+
+        /// Restoring a split recording can take long enough for another
+        /// process to change a later part. Never concatenate revisions or
+        /// use a reviewed channel offset against a different file.
+        func requireUnchanged() throws {
+            guard revision == SaveDestination.Revision(at: url) else {
+                throw TimelineFailure.invalid("“\(url.lastPathComponent)” changed. Open Recorded Takes again to check the recording.")
+            }
+        }
     }
 
     let parts: [Part]
@@ -173,15 +183,15 @@ struct TakeSegments {
         for index in 1...expected {
             try Task.checkCancellation()
             let source = index == 1 ? first : Self.url(in: folder, index: index)
-            guard let info = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                  info.isRegularFile == true, info.isSymbolicLink != true,
+            guard let revision = SaveDestination.Revision(at: source), let bytes = Int(exactly: revision.bytes), bytes > 0,
                   let audio = try? AVAudioFile(forReading: source), let length = Int(exactly: audio.length), length > 0,
-                  count <= Int.max - length, size <= Int.max - (info.fileSize ?? 0) else { break }
+                  count <= Int.max - length, size <= Int.max - bytes,
+                  revision == SaveDestination.Revision(at: source) else { break }
             if index == 1 { hz = audio.fileFormat.sampleRate; width = Int(audio.fileFormat.channelCount) }
             guard audio.fileFormat.sampleRate == hz, audio.fileFormat.channelCount == width else { break }
-            loaded.append(Part(url: source, range: count..<(count + length)))
+            loaded.append(Part(url: source, range: count..<(count + length), revision: revision))
             count += length
-            size += info.fileSize ?? 0
+            size += bytes
         }
         guard !loaded.isEmpty else { throw AudioEditError.unreadableAudio }
         parts = loaded
@@ -195,7 +205,18 @@ struct TakeSegments {
     func audio(at targetRate: Double? = nil) throws -> AudioClip {
         // Preserve packed sample precision for unsplit takes. Convert only
         // after joining the raw clock so no resampler resets at a boundary.
-        let joined = parts.count == 1 ? try AudioFiles.read(parts[0].url) : try excerpt(0..<frames, selecting: 0..<channels)
+        let joined: AudioClip
+        if parts.count == 1 {
+            let part = parts[0]
+            try part.requireUnchanged()
+            joined = try AudioFiles.read(part.url)
+            try part.requireUnchanged()
+            guard joined.channelCount == channels, joined.sampleRate == rate, joined.frameCount == frames else {
+                throw AudioEditError.unreadableAudio
+            }
+        } else {
+            joined = try excerpt(0..<frames, selecting: 0..<channels)
+        }
         guard let targetRate, targetRate != joined.sampleRate else { return joined }
         return try joined.converted(toSampleRate: targetRate, channels: joined.channelCount)
     }
@@ -217,14 +238,19 @@ struct TakeSegments {
                 guard cursor < parts.count else { throw AudioEditError.unreadableAudio }
                 let part = parts[cursor]
                 if reader == nil {
-                    reader = try AVAudioFile(forReading: part.url, commonFormat: .pcmFormatFloat32, interleaved: false)
-                    reader?.framePosition = AVAudioFramePosition(position - part.range.lowerBound)
+                    try part.requireUnchanged()
+                    let next = try AVAudioFile(forReading: part.url, commonFormat: .pcmFormatFloat32, interleaved: false)
+                    guard next.processingFormat.channelCount == self.channels, next.processingFormat.sampleRate == rate,
+                          next.length == part.range.count else { throw AudioEditError.unreadableAudio }
+                    next.framePosition = AVAudioFramePosition(position - part.range.lowerBound)
+                    reader = next
                 }
                 let n = min(part.range.upperBound - position, block.count - offset)
                 guard let reader, let pcm = AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: UInt32(n)) else {
                     throw AudioEditError.invalidFormat
                 }
                 try reader.read(into: pcm, frameCount: UInt32(n))
+                if position + n == min(part.range.upperBound, range.upperBound) { try part.requireUnchanged() }
                 guard Int(pcm.frameLength) == n, let planes = pcm.floatChannelData else { throw AudioEditError.unreadableAudio }
                 for (side, channel) in channels.enumerated() {
                     result[side].replaceSubrange(offset..<(offset + n), with: UnsafeBufferPointer(start: planes[channel], count: n))

@@ -8,6 +8,7 @@ final class WaveRecorderModel {
     private let capture = RecordingSession()
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var stopTask: Task<Bool, Never>?
+    @ObservationIgnored var reportWarning: ((String) -> Void)?
     @ObservationIgnored var waitForEdit: (() async -> Bool)?
     private let prepareLead: RecordingLeadIn.Preparation
     let defaults: UserDefaults
@@ -47,7 +48,7 @@ final class WaveRecorderModel {
     var busy: Bool { phase == .starting || phase == .finishing }
     var finishing: Bool { phase == .finishing }
 
-    func start(route: RecordingRoute) async {
+    func start(route: RecordingRoute, monitor: Bool = false, afterCheck: Task<Void, Never>? = nil) async {
         guard phase == .ready else { return }
         phase = .starting
         activeSource = nil
@@ -55,20 +56,28 @@ final class WaveRecorderModel {
         liveWarnings = []
         liveCaption = nil
         cueSchedule = nil
-        let task = Task { await openInput(route) }
+        let task = Task {
+            await afterCheck?.value
+            guard phase == .starting else { return }
+            await openInput(route, monitor: monitor && route.source.isHardware)
+        }
         startTask = task
         await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
         startTask = nil
     }
 
-    private func openInput(_ route: RecordingRoute) async {
+    private func openInput(_ route: RecordingRoute, monitor: Bool) async {
         do {
+            try Task.checkCancellation()
+            // The user can change pre-roll while this sheet is open. Slice
+            // the source at Start rather than reusing the old preference.
             let lead = RecordingLeadIn(defaults: defaults)
-            let cue = try await prepareLead(lead, leadIn)
+            let preceding = leadIn.map { $0.sliced(lead.range(before: min(startFrame, $0.frameCount), rate: sampleRate)) }
+            let cue = try await prepareLead(lead, preceding)
             try Task.checkCancellation()
             let preferences = SpeechAnalysisPreferences(defaults: defaults)
             let captionLocale = defaults.bool(forKey: SpeechAnalysisPreferences.Key.live) ? preferences.locale : nil
-            try await capture.start([ArmedInput(track: UUID(), route: route)], projectRate: sampleRate, at: startFrame,
+            try await capture.start([ArmedInput(track: UUID(), route: route, monitors: monitor)], projectRate: sampleRate, at: startFrame,
                                     maximumDuration: maximumDuration, cue: cue, captionLocale: captionLocale,
                                     soundConfidence: preferences.minimumConfidence, warningOptions: .init(defaults: defaults), leadIn: lead) { [weak self] schedule in
                 if self?.starting == true { self?.cueSchedule = schedule }
@@ -85,7 +94,7 @@ final class WaveRecorderModel {
             speech.report(.transport, state: .recording, text: "Recording")
         } catch {
             guard phase != .dismissed else { return }
-            if !(error is CancellationError) { self.error = error.localizedDescription }
+            if !(error is CancellationError) { self.error = OperationIssue(error, context: .recording).explanation }
             phase = .ready
         }
     }
@@ -170,13 +179,15 @@ final class WaveRecorderModel {
                 return false
             }
             if let message = result.warning ?? warning {
-                let alert = NSAlert()
-                alert.messageText = message
-                alert.runModal()
+                // The panel has closed after placement. Keep the document
+                // open if Close initiated this stop, so an interrupted take
+                // cannot disappear along with its recovery warning.
+                reportWarning?(message)
+                return false
             }
             return true
         } catch {
-            self.error = error.localizedDescription
+            self.error = OperationIssue(error, context: .recording).explanation
             phase = .ready
             return false
         }

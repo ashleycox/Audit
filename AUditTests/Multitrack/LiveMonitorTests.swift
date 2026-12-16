@@ -106,3 +106,83 @@ extension LiveVSTBridge {
         }
     }
 }
+
+extension LiveMonitorTests {
+    func testFailedMonitorWorkerSilencesItsOutputAndTheDryTakeContinues() async throws {
+        let effect = try await TestVST.interrupted.insert()
+        let bridge = try await LiveVSTBridge.open(effect, rate: 48_000)
+        defer { _ = bridge.stop() }
+        var actual: [Float] = []
+        let capture = try ArmedCapture(plan: .init(), rate: 48_000, channels: 2, route: 0..<2, limit: nil) { samples, count, _ in
+            actual.append(contentsOf: UnsafeBufferPointer(start: samples, count: count * 2))
+            return noErr
+        }
+        // The fixture deliberately fails on its second 256-frame packet.
+        // Feed the dry writer the same source as the monitor on both sides
+        // of that failure, then check every sample the writer delivered.
+        let source = (0..<1_536).map { Float($0 - 768) / 2048 }
+        func process(_ range: Range<Int>) -> Bool {
+            let samples = Array(source[(range.lowerBound * 2)..<(range.upperBound * 2)])
+            XCTAssertEqual(capture.receive(samples, frames: range.count, paused: false), noErr)
+            var left = range.map { source[2 * $0] }
+            var right = range.map { source[2 * $0 + 1] }
+            bridge.process(&left, &right, frames: range.count)
+            return left.allSatisfy { $0 == 0 } && right.allSatisfy { $0 == 0 }
+        }
+        XCTAssertTrue(process(0..<512))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !bridge.failed.load(ordering: .acquiring) {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { return XCTFail("The failed worker did not report a disconnect.") }
+            await Task.yield()
+        }
+        XCTAssertTrue(process(512..<768))
+        capture.finish()
+        XCTAssertEqual(capture.status, noErr)
+        XCTAssertEqual(capture.written, 768)
+        XCTAssertTrue(actual.elementsEqual(source))
+    }
+
+    func testLateRepliesCannotMoveTheProcessedChannelBehindTheDryChannel() throws {
+        var delay = try LiveVSTDelay(renderFrames: 256, packetFrames: 256)
+        let ring = LiveVSTRing(capacity: 16)
+        var left = [Float](repeating: 1, count: delay.frames)
+        var right = left
+        let lead = delay.frames
+        XCTAssertEqual(delay.render(ring, left: &left, right: &right, count: lead), 0)
+        XCTAssertTrue(left.allSatisfy { $0 == 0 } && right.allSatisfy { $0 == 0 })
+
+        // The worker misses two deadlines. Frame 3 arrives a whole block
+        // late, and frame 4 is still pending on the following render.
+        XCTAssertEqual(ring.push([1, -1, 2, -2], frames: 2), 2)
+        XCTAssertEqual(delay.render(ring, left: &left, right: &right, count: 4), 2)
+        XCTAssertEqual(Array(left.prefix(4)), [1, 2, 0, 0])
+        XCTAssertEqual(ring.push([3, -3], frames: 1), 1)
+        XCTAssertEqual(delay.render(ring, left: &left, right: &right, count: 2), 2)
+        XCTAssertEqual(Array(left.prefix(2)), [0, 0])
+        XCTAssertEqual(ring.push([4, -4, 5, -5, 6, -6, 7, -7, 8, -8], frames: 5), 5)
+        XCTAssertEqual(delay.render(ring, left: &left, right: &right, count: 2), 0)
+        XCTAssertEqual(Array(left.prefix(2)), [7, 8])
+        XCTAssertEqual(Array(right.prefix(2)), [-7, -8])
+    }
+
+    func testShortUpstreamBufferCannotBeProcessedInPlace() async throws {
+        let unit = try await LiveVSTAudioUnit.balance(gainDB: -6, pan: 0)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 64))
+        buffer.frameLength = 64
+        let planes = try XCTUnwrap(buffer.floatChannelData)
+        for side in 0..<2 { planes[side].update(repeating: 0.5, count: 64) }
+        var flags = AudioUnitRenderActionFlags()
+        var stamp = AudioTimeStamp()
+        let status = unit.auAudioUnit.internalRenderBlock(&flags, &stamp, 64, 0, buffer.mutableAudioBufferList, nil) {
+            _, _, _, _, data in
+            let buffers = UnsafeMutableAudioBufferListPointer(data)
+            buffers[1].mDataByteSize = 4
+            return noErr
+        }
+        XCTAssertEqual(status, kAudioUnitErr_FormatNotSupported)
+        XCTAssertEqual(planes[0][0], 0.5)
+        XCTAssertEqual(planes[1][0], 0.5)
+    }
+}

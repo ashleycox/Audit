@@ -443,3 +443,87 @@ extension TakeRestoreTests {
         #expect(await cache.usage.bytes == 0)
     }
 }
+
+extension TakeRestoreTests {
+    @Test(arguments: [false, true])
+    func replacementAfterInspectionCannotSubstituteDifferentAudio(split: Bool) throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let take = try fixture(in: folder, first: UUID(), second: UUID())
+        let target = TakeSegments.url(in: folder, index: split ? 2 : 1)
+        if split { try FileManager.default.copyItem(at: take.audio, to: target) }
+        let checked = try TakeSegments(take.audio)
+        // Match rate, duration and channel count. Shape alone cannot
+        // identify a part that was replaced after the review opened.
+        try FileManager.default.removeItem(at: target)
+        try TimelinePCM.write(.silence(frames: 240, sampleRate: 48_000, channels: 2), to: target)
+        #expect(throws: (any Error).self) { try checked.audio() }
+        #expect(throws: (any Error).self) { try checked.excerpt((checked.frames - 1)..<checked.frames, selecting: 1..<2) }
+    }
+
+    @Test func damagedCompletionRecordCannotQualifyForAutomaticRemoval() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let take = folder.appending(path: "Interview")
+        _ = try fixture(in: take, first: UUID(), second: UUID())
+        let marker = take.appending(path: "Finished")
+        try Data("{\"frames\":".utf8).write(to: marker)
+        let damaged = try #require(TakeRecovery.list(in: folder).first)
+        #expect(!damaged.finished)
+        #expect(try TakeSegments(damaged.audio).audio().frameCount == 240)
+        // Legacy recordings used an empty marker. That deliberate format
+        // must remain distinct from a truncated modern health record.
+        try Data().write(to: marker)
+        #expect(try TakeRecovery.list(in: folder).first?.finished == true)
+    }
+
+    @Test(arguments: ["Take-000002.caf", "Interrupted"])
+    func extraRecordingPartOrInterruptionInvalidatesArchiveVerification(extra: String) throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let take = try fixture(in: folder.appending(path: "Interview"), first: UUID(), second: UUID())
+        try Data().write(to: take.id.appending(path: "Finished"))
+        let copy = folder.appending(path: "Copy")
+        try FileManager.default.copyItem(at: take.id, to: copy)
+        try TakeRecovery.verify(take.id, copy: copy)
+        try FileManager.default.copyItem(at: take.audio, to: copy.appending(path: extra))
+        #expect(throws: (any Error).self) { try TakeRecovery.verify(take.id, copy: copy) }
+    }
+}
+
+extension TakeRestoreTests {
+    @Test func archiveCannotDependOnAnotherNameForTheSameRecording() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let take = try fixture(in: root.appending(path: "Interview"), first: UUID(), second: UUID())
+        try Data().write(to: take.id.appending(path: "Finished"))
+        let archive = root.appending(path: "Archive")
+        try FileManager.default.copyItem(at: take.id, to: archive)
+        let member = archive.appending(path: "Take.caf")
+        try FileManager.default.removeItem(at: member)
+        // Although the bytes compare equal, editing the local recording
+        // would edit this supposed archive too.
+        try FileManager.default.linkItem(at: take.audio, to: member)
+        #expect(throws: CocoaError.self) { try TakeRecovery.verify(take.id, copy: archive) }
+    }
+
+    @Test func identicalButUnrestorableRoutingCannotAuthoriseTakeRemoval() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let take = try fixture(in: root.appending(path: "Interview"), first: UUID(), second: UUID())
+        try Data().write(to: take.id.appending(path: "Finished"))
+        let routes = take.id.appending(path: "Routes.json")
+        // Two real channels exist. An apparently valid manifest asks for a
+        // third, which makes both the original and its exact copy unusable.
+        var manifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: routes)) as? [String: Any])
+        manifest["offsets"] = [0, 2]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: routes)
+        let copy = root.appending(path: "Archive")
+        try FileManager.default.copyItem(at: take.id, to: copy)
+        await #expect(throws: TimelineFailure.self) { try await RestorableTake.read(take) }
+        #expect(throws: TimelineFailure.self) { try TakeRecovery.verify(take.id, copy: copy) }
+        // Keep raw audio available for a manual recovery even when routing
+        // information is damaged.
+        #expect(try await TakeRecovery.audition(take).interleaved(0..<1) == [0.25, -0.5])
+    }
+}

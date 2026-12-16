@@ -12,7 +12,7 @@ struct MonitorMixTests {
         try await Fixture().checkSparseBacking()
     }
 
-    private actor Fixture {
+    fileprivate actor Fixture {
         func checkSparseBacking() async throws {
             // Place a small backing clip one day into a sparse project. Silent lead-in and a distinct later
             // signal reveal frame truncation or a seek to the wrong position without storing a day's worth of
@@ -91,5 +91,65 @@ struct MonitorMixTests {
         #expect(mix.samples(channel: 0, in: count..<mix.frameCount).contains { abs($0) > 0.001 })
         let range = try await TimelineMixer.render(project, within: 0..<count)
         #expect(range.frameCount == count)
+    }
+}
+
+extension MonitorMixTests {
+    @Test(arguments: [127, 480, 1024, 2048], [false, true])
+    func vstMonitorKeepsTheDrySideInPhaseAcrossRenderSizes(_ quantum: Int, reportsLatency: Bool) async throws {
+        try await Fixture().checkVSTAlignment(quantum: quantum, reportsLatency: reportsLatency)
+    }
+}
+
+extension MonitorMixTests.Fixture {
+    func checkVSTAlignment(quantum: Int, reportsLatency: Bool) async throws {
+        let monitor = InputMonitor()
+        defer { monitor.stop() }
+        let rate = 44_100.0
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        try monitor.engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: UInt32(quantum))
+        let fixture = reportsLatency ? TestVST.latency : .gain(percent: 50)
+        var insert = try await fixture.insert()
+        insert.channelTarget = .right
+        let route = RecordingRoute(source: .system, firstChannel: 0, channels: 2)
+        let input = ArmedInput(track: UUID(), route: route, monitors: true, inserts: [insert])
+        let pipe = MonitorPipe(track: input.track, first: 0, count: 2, monitored: true)
+        try await monitor.prepare([input], pipes: [pipe], rate: rate)
+        let bridge = try #require(monitor.vst[insert.id])
+        try monitor.start()
+        let output = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(quantum)))
+        let latency = try #require(monitor.pluginLatencyMS)
+        let delay = Int((latency * rate / 1000).rounded())
+        // The latency fixture delays its input by 317 samples. Its output
+        // packets arrive at the same cadence as the zero-latency gain.
+        let buffering = delay - (reportsLatency ? 317 : 0)
+        let gain: Float = reportsLatency ? 1 : 0.5
+        // Use a nonrepeating ramp across the buffer boundary so a delayed
+        // channel cannot masquerade as a periodic signal in phase.
+        func sample(_ index: Int) -> Float { index < 0 ? 0 : Float((index % 4093) - 2046) / 4096 }
+        let iterations = 12
+        try #require((0..<(iterations * quantum)).contains(delay))
+        var played = 0
+        for _ in 0..<iterations {
+            let dry = (played..<(played + quantum)).flatMap { [sample($0), -sample($0)] }
+            pipe.receive(dry, frames: quantum, inputChannels: 2)
+            try #require(try monitor.engine.renderOffline(UInt32(quantum), to: output) == .success)
+            try #require(output.frameLength == UInt32(quantum))
+            let planes = try #require(output.floatChannelData)
+            for i in 0..<quantum {
+                let expected = sample(played + i - delay)
+                guard abs(planes[0][i] - expected) < 0.000001, abs(planes[1][i] + gain * expected) < 0.000001 else {
+                    Issue.record("Mismatch at frame \(played + i), declared delay \(delay), output \(planes[0][i]), \(planes[1][i]).")
+                    return
+                }
+            }
+            played += quantum
+            // The bundled worker processes 256-frame packets. Wait for the
+            // frames actually available rather than relying on wall time.
+            let returned = (played / 256) * 256
+            try await bridge.waitForOutput(returned - max(0, played - buffering))
+        }
+        #expect(bridge.missing.load(ordering: .acquiring) == 0)
+        #expect(pipe.dropped.load(ordering: .acquiring) == 0)
     }
 }

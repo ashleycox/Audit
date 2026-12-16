@@ -94,6 +94,7 @@ struct RecordingReadings: Sendable {
 }
 
 struct RecordingMeters {
+    static let speechName = "Recording input"
     private(set) var current = RecordingReadings()
     private(set) var held: [UUID: MeterHold] = [:]
     var hold: Float { held.values.map(\.peak).max() ?? 0 }
@@ -111,7 +112,7 @@ struct RecordingMeters {
     mutating func reset(track: UUID) { held[track] = nil }
 
     @MainActor func announce(to speech: EditorSpeech) {
-        speech.reportMeter(peak: current.overloads.isEmpty ? 0 : 1, name: "Recording input", state: .recording,
+        speech.reportMeter(peak: current.overloads.isEmpty ? 0 : 1, name: Self.speechName, state: .recording,
                            reading: current.profile.label(current.loudest))
     }
 }

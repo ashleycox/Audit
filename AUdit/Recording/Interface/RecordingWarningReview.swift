@@ -49,7 +49,7 @@ struct ReviewRecordingWarningsButton: View {
     @State private var presented = false
 
     var body: some View {
-        Button("Review Recording Warnings", systemImage: "exclamationmark.triangle") { presented = true }
+        Button("Recording Problems", systemImage: "exclamationmark.triangle") { presented = true }
             .accessibilityIdentifier("recording.reviewWarnings")
             .helpTag("Review warnings from the latest take and go to their position in the editor.")
             .sheet(isPresented: $presented) {
@@ -76,7 +76,7 @@ struct RecordingWarningReviewSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Recording Warnings").font(.title2.bold())
+            Text("Recording Problems").font(.title2.bold())
             List(review.warnings, selection: $selection) { warning in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(warning.event.text)

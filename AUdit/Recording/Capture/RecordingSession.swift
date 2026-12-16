@@ -5,6 +5,11 @@ struct ArmedInput: Codable, Sendable {
     let track: UUID
     var route: RecordingRoute
     var name: String?
+    // An optional spoken label preserves the original project number
+    // even when only the second of two same-named tracks is armed. The
+    // editable name still determines filenames and restored track names.
+    var numberedName: String?
+    var displayName: String? { numberedName ?? name }
     var sourceName: String?
     var monitors = false
     var gainDB = 0.0
@@ -161,14 +166,23 @@ actor RecordingSession {
                maximumDuration: Double? = nil, cue: AudioClip? = nil, captionLocale: Locale? = nil, soundConfidence: Double = 0.6,
                captionTrack: UUID? = nil, standalone: Bool = false, warningOptions: RecordingWarningOptions = .init(),
                projectDomain: ProjectPreferences.Domain? = nil, takeFolder: Data? = nil,
-               leadIn: RecordingLeadIn? = nil, cueStarted: RecordingLeadIn.CueStarted? = nil, armedPlan: CapturePlan? = nil) async throws {
+               leadIn: RecordingLeadIn? = nil, cueStarted: RecordingLeadIn.CueStarted? = nil, armedPlan: CapturePlan? = nil,
+               projectPlan: ProjectRecordingPlan? = nil) async throws {
         try Task.checkCancellation()
         let defaults = projectDomain?.open() ?? .standard
-        let selected = try EquipmentRole.inputs(requested, defaults: defaults, available: CaptureHardware.sources(),
-            maySkip: projectDomain != nil && defaults.bool(forKey: "recordAvailableInputs"))
-        var inputs = selected.connected
+        let sources = try CaptureHardware.sources()
+        try Task.checkCancellation()
+        var inputs: [ArmedInput]
         var notices = [String]()
-        if !selected.omitted.isEmpty { notices.append("Skipped unavailable inputs: " + selected.omitted.joined(separator: ", ")) }
+        if let projectPlan {
+            inputs = try projectPlan.confirm(requested, defaults: defaults, available: sources)
+            if projectPlan.skipsTracks {
+                notices.append("Skipped unavailable inputs: " + projectPlan.unavailable.joined(separator: ", "))
+            }
+        } else {
+            // Quick Recording and sound capture never drop an input.
+            inputs = try EquipmentRole.inputs(requested, defaults: defaults, available: sources, maySkip: false).connected
+        }
         var liveOutput: OutputRouting.Route?
         var backingOnly = false
         if inputs.contains(where: \.monitors) {
@@ -508,11 +522,11 @@ actor RecordingSession {
     }
 
     private static func signalSource(_ input: ArmedInput, index: Int) -> String {
-        [input.name, input.sourceName, "Channel \(input.route.firstChannel + index + 1)"].compactMap { $0 }.joined(separator: " · ")
+        [input.displayName, input.sourceName, "Channel \(input.route.firstChannel + index + 1)"].compactMap { $0 }.joined(separator: " · ")
     }
 
     private static func captionSource(_ input: ArmedInput) -> String {
-        let source = [input.name, input.sourceName].compactMap { $0 }.joined(separator: " · ")
+        let source = [input.displayName, input.sourceName].compactMap { $0 }.joined(separator: " · ")
         let first = input.route.firstChannel + 1, count = input.route.channels
         let channels = count == 1 ? "Channel \(first)" : "Channels \(first)–\(first + count - 1)"
         return source.isEmpty ? channels : source + " · " + channels

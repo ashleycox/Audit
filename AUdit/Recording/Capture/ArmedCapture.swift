@@ -15,11 +15,27 @@ struct CapturePlan: Sendable, Equatable {
     var start: Date?
     var duration: Double?
 
+    // Keep the bounds shared by the inline hints, saved suggestions and
+    // capture setup. A partially typed number arrives here as NaN.
+    var thresholdProblem: String? {
+        (-96...0).contains(thresholdDB) ? nil : "Enter a threshold from −96 to 0 dBFS."
+    }
+
+    var historyProblem: String? {
+        (0...10).contains(historySeconds) ? nil : "Keep between 0 and 10 seconds of preceding audio."
+    }
+
+    var durationProblem: String? {
+        guard let duration else { return nil }
+        return (0.01...604800).contains(duration) ? nil : "Enter a limit from 0.01 to 604800 seconds."
+    }
+
     func validate() throws {
-        guard (-96...0).contains(thresholdDB), (0...10).contains(historySeconds),
-              start?.timeIntervalSinceReferenceDate.isFinite != false,
-              duration.map({ (0.01...604800).contains($0) }) != false else {
-            throw TimelineFailure.invalid("Use a level from −96 to 0 dBFS, a buffer from 0 to 10 seconds and a duration from 0.01 to 604800 seconds.")
+        if let problem = thresholdProblem ?? historyProblem ?? durationProblem {
+            throw TimelineFailure.invalid(problem)
+        }
+        if start?.timeIntervalSinceReferenceDate.isFinite == false {
+            throw TimelineFailure.invalid("Choose a valid start date and time.")
         }
     }
 }
@@ -31,6 +47,11 @@ struct CapturePlan: Sendable, Equatable {
 /// After HAL stops, close() joins the queue before disposing the file or PCM.
 final class ArmedCapture: @unchecked Sendable {
     private let storage: UnsafeMutablePointer<Float>
+    // The writer may still be processing pre-pause audio when input resumes.
+    // Carry a marker alongside the first resumed frame so warning detectors
+    // reset in sample order, never concurrently with a writer measurement.
+    private let resumes: UnsafeMutablePointer<UInt8>?
+    private let signals: [RecordingSignalWarnings]
     private let channels: Int
     private let route: Range<Int>
     private let capacity: Int
@@ -50,12 +71,14 @@ final class ArmedCapture: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     // Written solely by the producer.
     private var cursor = 0
+    private var resumePending = false
     private var origin: Int?
     // Read on the file queue and only after joining it during close.
     private(set) var written = 0
     private let consume: (UnsafePointer<Float>, Int, Int) -> OSStatus
 
     init(plan: CapturePlan, rate: Double, channels: Int, route: Range<Int>, limit: Int64?,
+         signals: [RecordingSignalWarnings] = [],
          consume: @escaping (UnsafePointer<Float>, Int, Int) -> OSStatus) throws {
         try plan.validate()
         guard (1...768_000).contains(rate), (1...256).contains(channels),
@@ -65,6 +88,7 @@ final class ArmedCapture: @unchecked Sendable {
         self.channels = channels
         self.route = route
         self.consume = consume
+        self.signals = signals
         self.limit = Int(limit ?? Int64.max)
         immediate = plan.trigger == .immediate
         history = immediate ? 0 : min(Int((plan.historySeconds * rate).rounded()), self.limit - 1)
@@ -74,17 +98,22 @@ final class ArmedCapture: @unchecked Sendable {
         // history. Reject very large aggregate devices before allocating.
         capacity = history + max(4096, Int(rate.rounded(.up)))
         let count = capacity * channels
-        guard count <= 64 * 1024 * 1024 else {
+        let bytesPerFrame = channels * MemoryLayout<Float>.stride + (signals.isEmpty ? 0 : 1)
+        guard capacity <= 256 * 1024 * 1024 / bytesPerFrame else {
             throw TimelineFailure.invalid("This input needs more than 256 MB of recording buffer. Use a shorter buffer or fewer hardware channels.")
         }
         storage = .allocate(capacity: count)
         storage.initialize(repeating: 0, count: count)
+        resumes = signals.isEmpty ? nil : .allocate(capacity: capacity)
+        resumes?.initialize(repeating: 0, count: capacity)
     }
 
     deinit {
         timer?.cancel()
         storage.deinitialize(count: capacity * channels)
         storage.deallocate()
+        resumes?.deinitialize(count: capacity)
+        resumes?.deallocate()
     }
 
     var status: OSStatus { failure.load(ordering: .acquiring) }
@@ -96,7 +125,8 @@ final class ArmedCapture: @unchecked Sendable {
     /// Crossing the threshold never makes it copy the entire pre-trigger tail.
     func receive(_ samples: UnsafePointer<Float>, frames: Int, paused: Bool) -> OSStatus {
         inputFrames.wrappingAdd(Int64(frames), ordering: .releasing)
-        guard !paused, frames > 0, status == noErr else { return status }
+        guard frames > 0, status == noErr else { return status }
+        if paused { resumePending = true; return noErr }
         guard frames <= capacity, cursor <= Int.max - frames else { return overflow() }
         var count = frames
         if origin == nil {
@@ -124,6 +154,13 @@ final class ArmedCapture: @unchecked Sendable {
         let prefix = min(count, capacity - index)
         storage.advanced(by: index * channels).update(from: samples, count: prefix * channels)
         if prefix < count { storage.update(from: samples.advanced(by: prefix * channels), count: (count - prefix) * channels) }
+        if let resumes {
+            // Clear old markers as the producer reuses ring slots. Publish
+            // them with the samples via the same release store below.
+            (resumes + index).update(repeating: 0, count: prefix)
+            if prefix < count { resumes.update(repeating: 0, count: count - prefix) }
+            if resumePending { resumes[index] = 1; resumePending = false }
+        }
         cursor += count
         if let origin {
             published.store(cursor, ordering: .releasing)
@@ -153,12 +190,22 @@ final class ArmedCapture: @unchecked Sendable {
         var start = returned.load(ordering: .acquiring)
         while start < end {
             let offset = start % capacity
-            let count = min(4096, end - start, capacity - offset)
-            let result = consume(UnsafePointer(storage.advanced(by: offset * channels)), count, written)
+            var count = min(4096, end - start, capacity - offset)
+            if let resumes {
+                // One drain can span several pause/resume operations. Split
+                // at each boundary without inserting silence in the file.
+                if resumes[offset] != 0 { for signal in signals { signal.resetRun() } }
+                if count > 1, let next = memchr(resumes + offset + 1, 1, count - 1) {
+                    count = UnsafeMutableRawPointer(resumes + offset).distance(to: next)
+                }
+            }
+            let samples = UnsafePointer(storage.advanced(by: offset * channels))
+            let result = consume(samples, count, written)
             guard result == noErr else {
                 failure.store(result, ordering: .releasing)
                 return
             }
+            for signal in signals { signal.measure(samples, frames: count, stride: channels, at: written) }
             written += count
             persisted.store(Int64(written), ordering: .releasing)
             start += count

@@ -37,11 +37,66 @@ import Foundation
     ]
 
     static func isStable(_ id: String) -> Bool {
-        id.hasPrefix("activity.") || id.hasPrefix("analysisRun.") || id.hasPrefix("analysisRecipe.") || id.hasPrefix("captionCheck.") || ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
+        id.hasPrefix("recordSetup.") || id.hasPrefix("activity.") || id.hasPrefix("analysisRun.") || id.hasPrefix("analysisRecipe.") || id.hasPrefix("captionCheck.") || ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
          "generator.length", "generator.toneChannels", "generator.relativePhase"].contains(id) ||
             id == "meter.example" || id.hasPrefix("storage.") || ["history.restore", "history.archive", "history.reveal", "recording.reviewTake"].contains(id) ||
             id.hasPrefix("recordPath.") || id == "recording.warningType" || id.hasPrefix("equipment.") || id.hasPrefix("calibration.") ||
             id.hasPrefix("quickRecording.suggest") || id == "quickRecording.loadTrigger"
+    }
+
+    static func optionTargets(scope: String) -> Set<ShortcutTarget> {
+        var rows = [("split", "Split take files", "Activate"),
+                    ("seconds", "Seconds per part", "Focus"), ("megabytes", "Maximum MB per part", "Focus")]
+        if scope == "Record Audio" || scope == "Record in Selection" {
+            rows.append(("monitor", "Monitor input", "Activate"))
+        }
+        if scope != "Quick Recording" {
+            rows += [("countdown", "Show countdown", "Activate"), ("warnings", "Show live input warnings", "Activate"),
+                     ("quick", "Quick Recording…", "Activate")]
+            for (id, label) in [("beats", "Count-in"), ("tempo", "Tempo"), ("preRoll", "Pre-roll")] {
+                for verb in ["Increase", "Decrease"] { rows.append((id, label, verb)) }
+            }
+        }
+        return Set(rows.map { ShortcutTarget(kind: "control", context: scope, name: "recordSetup." + $0.0, action: $0.2, label: $0.1) })
+    }
+
+    /// Route only controls which would be available after disclosure.
+    /// Unavailable fields must never consume another command's key.
+    static func availableOptions(scope: String, split: TakeFilePolicy.Rule, beats: Int = 0, monitor: Bool = false) -> [ShortcutTarget] {
+        Array(optionTargets(scope: scope).filter { target in
+            switch target.controlName {
+            case "recordSetup.tempo": beats > 0
+            case "recordSetup.seconds": split == .seconds
+            case "recordSetup.megabytes": split == .megabytes
+            case "recordSetup.monitor": monitor
+            default: true
+            }
+        })
+    }
+
+    private static var setupTargets: Set<ShortcutTarget> {
+        var result = Set<ShortcutTarget>()
+        for scope in ["Quick Recording", "Record Audio", "Record in Selection"] {
+            func add(_ id: String, _ label: String, _ verb: String = "Activate") {
+                result.insert(.init(kind: "control", context: scope, name: id, action: verb, label: label))
+            }
+            add("recordSetup.options", "Recording Options")
+            result.formUnion(optionTargets(scope: scope))
+            guard scope != "Quick Recording" else { continue }
+            add("Input", "Input")
+            add("First channel", "Channels")
+            add("recordSetup.monitor", "Monitor input")
+            add("recordSetup.refresh", "Refresh Inputs")
+            add("recordSetup.check", "Check or finish checking inputs")
+            add("recordPath.open", "Recording path")
+            add("Cancel", "Cancel")
+            add("Record stereo pair", "Record stereo pair")
+            add("Start Recording", "Start Recording")
+            add("recording.pauseResume", "Pause or Resume")
+            let stop = scope == "Record Audio" ? "Stop and Insert" : "Stop and Replace"
+            add(stop, stop)
+        }
+        return result
     }
 
     static var targets: Set<ShortcutTarget> {
@@ -82,6 +137,6 @@ import Foundation
             result.insert(.init(kind: "control", context: scope, name: "generator.toneChannels", action: "Activate", label: "Channel signals"))
             result.insert(.init(kind: "control", context: scope, name: "generator.relativePhase", action: "Focus", label: "Phase per channel (degrees)"))
         }
-        return result.union(CaptionCheckView.targets).union(AnalysisRunView.targets).union(ActivityView.targets)
+        return result.union(setupTargets).union(CaptionCheckView.targets).union(AnalysisRunView.targets).union(ActivityView.targets)
     }
 }

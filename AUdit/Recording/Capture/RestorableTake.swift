@@ -7,6 +7,7 @@ struct RestorableTake: Sendable {
         let channels: Range<Int>
         let correction: Int
         var id: UUID { source.track }
+        var displayName: String { source.numberedName ?? name }
         var routeDescription: String {
             let device: String
             switch source.route.source {
@@ -16,7 +17,8 @@ struct RestorableTake: Sendable {
             case .device(let uid): device = source.sourceName ?? uid
             }
             let first = source.route.firstChannel + 1
-            return source.route.channels == 1 ? "\(device), channel \(first)" : "\(device), channels \(first)–\(first + source.route.channels - 1)"
+            let last = source.route.firstChannel + source.route.channels
+            return source.route.channels == 1 ? "\(device), channel \(first)" : "\(device), channels \(first)–\(last)"
         }
     }
 
@@ -34,15 +36,28 @@ struct RestorableTake: Sendable {
     let inputs: [Input]
     let startFrame: Int
 
-    @concurrent static func read(_ take: RecoverableTake) async throws -> Self {
-        let manifest = try JSONDecoder().decode(RecordingSession.TakeManifest.self, from: Data(contentsOf: take.id.appending(path: "Routes.json")))
+    /// Automatic removal needs the same routing checks as a restore.
+    /// A zero-length clip verifies offsets against the recorded channel
+    /// count without decoding an entire multi-hour take a second time.
+    static func validatedManifest(in folder: URL, for parts: TakeSegments) throws -> RecordingSession.TakeManifest {
+        let data = try LocalAudioPackage.readManifest(at: folder.appending(path: "Routes.json"))
+        let manifest = try JSONDecoder().decode(RecordingSession.TakeManifest.self, from: data)
         let count = manifest.routes.count
         guard manifest.sampleRate.isFinite, (1...768_000).contains(manifest.sampleRate), count > 0,
               manifest.offsets.count == count, manifest.timingCorrections.map({ $0.count == count }) ?? true,
+              manifest.routes.allSatisfy({ $0.route.validProjectConfiguration }),
               Set(manifest.routes.map(\.track)).count == count else {
             throw TimelineFailure.invalid("The take’s routing information is incomplete.")
         }
-        let clip = try TakeSegments(take.audio).audio(at: manifest.sampleRate)
+        let layout = try AudioClip.silence(frames: 0, sampleRate: manifest.sampleRate, channels: parts.channels)
+        for index in manifest.routes.indices { _ = try manifest.channelRange(for: index, in: layout) }
+        return manifest
+    }
+
+    @concurrent static func read(_ take: RecoverableTake) async throws -> Self {
+        let parts = try TakeSegments(take.audio)
+        let manifest = try validatedManifest(in: take.id, for: parts)
+        let clip = try parts.audio(at: manifest.sampleRate)
         guard clip.frameCount > 0 else { throw TimelineFailure.invalid("This take contains no readable audio frames.") }
         let inputs = try manifest.routes.enumerated().map { index, source in
             let range = try manifest.channelRange(for: index, in: clip)

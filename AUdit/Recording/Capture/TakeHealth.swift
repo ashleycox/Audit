@@ -13,6 +13,14 @@ struct TakeHealth: Codable, Sendable {
     let overloads: Int
     let interruption: String?
 
+    /// Empty completion markers predate health records. A non-empty
+    /// damaged record cannot prove completion for automatic removal.
+    static func completed(in folder: URL, health: Self?) -> Bool {
+        guard let marker = SaveDestination.Revision(at: folder.appending(path: "Finished")),
+              !FileManager.default.fileExists(atPath: folder.appending(path: "Interrupted").path) else { return false }
+        return marker.bytes == 0 || (health != nil && health?.interruption == nil)
+    }
+
     static func read(in folder: URL) -> Self? {
         for name in ["Interrupted", "Finished"] {
             let url = folder.appending(path: name)

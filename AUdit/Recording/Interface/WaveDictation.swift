@@ -50,7 +50,7 @@ extension RecordingSession: DictationCapture {
     private(set) var peak: Float = 0
     var meters = RecordingMeters()
     private let input: any DictationCapture
-    private let presentError: @MainActor (Error) -> Void
+    private let presentError: (@MainActor (Error) -> Void)?
     private let prepareLead: RecordingLeadIn.Preparation
     @ObservationIgnored private var anchor = 0
     @ObservationIgnored private var channels: [Int] = []
@@ -61,11 +61,16 @@ extension RecordingSession: DictationCapture {
     var active: Bool { phase != .idle }
 
     init(input: any DictationCapture = RecordingSession(),
-         presentError: @escaping @MainActor (Error) -> Void = { NSApp.presentError($0) },
+         presentError: (@MainActor (Error) -> Void)? = nil,
          prepareLead: @escaping RecordingLeadIn.Preparation = RecordingLeadIn.preparation) {
         self.input = input
         self.presentError = presentError
         self.prepareLead = prepareLead
+    }
+
+    private func report(_ error: any Error, in editor: EditorSession) {
+        if let presentError { presentError(error) }
+        else { editor.present(error) }
     }
 
     static let audition: Set<EditorCommand> = [.play, .playPause, .playOne, .playTwo, .playThree, .playSelection,
@@ -147,7 +152,7 @@ extension RecordingSession: DictationCapture {
                 editor.dictationStatus("Stopped")
                 if !(error is CancellationError) {
                     self.route = nil
-                    presentError(error)
+                    report(error, in: editor)
                 }
                 return false
             }
@@ -218,14 +223,17 @@ extension RecordingSession: DictationCapture {
                 }
                 if let audition { editor.perform(audition) }
                 afterTake?(editor)
-                if let message = recorded.warning ?? warning { presentError(TimelineFailure.invalid(message)) }
+                if let message = recorded.warning ?? warning {
+                    report(TimelineFailure.invalid(message), in: editor)
+                    return false
+                }
                 return true
             } catch {
                 guard !Task.isCancelled else { return false }
                 editor.dictationStatus("Stopped")
                 if let recoveryFolder {
-                    presentError(TimelineFailure.invalid(error.localizedDescription + " The original take is in " + recoveryFolder.path(percentEncoded: false) + "."))
-                } else { presentError(error) }
+                    report(TimelineFailure.invalid(error.localizedDescription + " The original take is in " + recoveryFolder.path(percentEncoded: false) + "."), in: editor)
+                } else { report(error, in: editor) }
                 phase = .idle
                 return false
             }

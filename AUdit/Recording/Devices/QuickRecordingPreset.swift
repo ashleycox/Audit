@@ -7,6 +7,18 @@ struct QuickRecordingPreset: Codable, Equatable, Identifiable, Sendable {
     var rate: Int
     var suggestion: Suggestion?
 
+    /// A one-off take has no saved settings. Use mono for one input and
+    /// the first pair for a stereo or multichannel device. Keep the device
+    /// rate so an immediate take does not request a clock change.
+    static func immediate(input: InputChoice) throws -> Self {
+        let route = RecordingRoute(source: input.id, firstChannel: 0, channels: min(2, input.channels))
+        guard case .device = input.id, route.validConfiguration,
+              let value = input.rate, let rate = Int(exactly: value), DocumentDefaults.rates.contains(rate) else {
+            throw TimelineFailure.invalid("The Mac’s input has no usable channels or sample rate. Choose a device and rate in Recording Presets.")
+        }
+        return Self(name: "Quick Recording", route: route, rate: rate)
+    }
+
     /// Intentionally incapable of representing dates, armed state or stop
     /// limits. The window has to load a suggestion before it can take effect.
     struct Suggestion: Codable, Equatable, Sendable {

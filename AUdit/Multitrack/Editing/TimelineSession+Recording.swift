@@ -19,6 +19,18 @@ extension TimelineSession {
         }
     }
 
+    /// Publish the same poll in one pass. A specific recording warning
+    /// takes precedence over the generic level or clipping announcement.
+    func applyInputReadings(_ readings: RecordingReadings?, warnings: [String]) {
+        liveWarnings = warnings
+        speech.inputWarnings(warnings)
+        if let readings {
+            playbackPeakHold.input.update(readings)
+            playbackPeakHold.input.announce(to: speech)
+        }
+        trackLevels = playbackPeakHold.input.current.values
+    }
+
     func refreshInputs() async {
         do {
             let choices = try await Task.detached { try CaptureHardware.sources() }.value
@@ -63,10 +75,7 @@ extension TimelineSession {
         // Arm tracks for capture independently of the monitor mix. A muted or unsoloed armed track
         // can write a take without feeding the listening output.
         let monitored = Set(project.monitoredTracks.map(\.id))
-        let inputs = armed.compactMap { track in track.input.map { input in
-            ArmedInput(track: track.id, route: input, name: track.name, monitors: monitored.contains(track.id), gainDB: track.gainDB, pan: track.pan,
-                       stereoPanning: track.usesStereoPan, depth: track.depth, format: track.format, inserts: track.inserts)
-        } }
+        let inputs = Self.recordingInputs(armed, monitoring: monitored)
         halt()
         anchor = position
         recordOrigin = anchor
@@ -165,17 +174,13 @@ extension TimelineSession {
                         let progress = await capture.progress()
                         guard let self else { await capture.discardActiveResources(); return }
                         guard !Task.isCancelled, self.recording || self.checkingInputs else { return }
-                        if let readings = await capture.meterReadings() {
-                            self.playbackPeakHold.input.update(readings)
-                            self.playbackPeakHold.input.announce(to: self.speech)
-                        }
-                        self.liveCaption = await capture.liveCaptionText()
+                        let readings = await capture.meterReadings()
+                        let caption = await capture.liveCaptionText()
                         let warnings = await capture.liveInputWarnings()
                         guard !Task.isCancelled, self.recording || self.checkingInputs else { return }
-                        self.liveWarnings = warnings
-                        self.speech.inputWarnings(warnings)
+                        self.liveCaption = caption
+                        self.applyInputReadings(readings, warnings: warnings)
                         self.inputPeak = progress.peak
-                        self.trackLevels = self.playbackPeakHold.input.current.values
                         self.recordingSeconds = progress.seconds
                         let health = await capture.monitorHealth()
                         guard !Task.isCancelled else { return }
@@ -415,5 +420,70 @@ extension TimelineSession {
             try await AudioExport.write(mix, url: url, codec: codec)
             return [url]
         }
+    }
+}
+
+extension TimelineSession {
+    /// Setting up a track and starting a take are distinct operations.
+    /// Check Armed Inputs and Record Take must never open a setup sheet or
+    /// start with incomplete routes just because Record is now available.
+    var canSetUpRecording: Bool { editingAvailable && !project.tracks.isEmpty }
+
+    enum ArmedInputs {
+        case unconfigured, unavailable, ready, partial
+
+        var canRecord: Bool { self == .ready || self == .partial }
+    }
+
+    /// Use the last inventory only to decide whether to open setup. A take
+    /// always validates its own fresh inventory before opening any device.
+    /// Never substitute another microphone for a missing input or role.
+    func armedInputs(in tracks: [TimelineTrack], available: [InputChoice]) -> ArmedInputs {
+        let armed = tracks.filter(\.armed)
+        guard !armed.isEmpty, armed.allSatisfy({ !$0.locked && $0.input != nil }) else { return .unconfigured }
+        guard !available.isEmpty else { return .ready }
+        let connected = armed.count { track in
+            guard let input = track.input, let route = try? EquipmentRole.resolved(input, defaults: defaults) else { return false }
+            return available.contains { route.isAvailable(in: $0) }
+        }
+        if connected == armed.count { return .ready }
+        return connected > 0 && preferences != nil && defaults.bool(forKey: "recordAvailableInputs") ? .partial : .unavailable
+    }
+
+    /// Keep monitoring, panning and plug-in routing identical between
+    /// checking a draft in setup and recording its committed tracks.
+    static func recordingInputs(_ armed: [TimelineTrack], monitoring: Set<UUID>) -> [ArmedInput] {
+        armed.compactMap { track in
+            guard let input = track.input else { return nil }
+            return ArmedInput(track: track.id, route: input, name: track.name, monitors: monitoring.contains(track.id),
+                              gainDB: track.gainDB, pan: track.pan, stereoPanning: track.usesStereoPan,
+                              depth: track.depth, format: track.format, inserts: track.inserts)
+        }
+    }
+
+    var canCheckArmedInputs: Bool {
+        canSetUpRecording && armedInputs(in: project.tracks, available: availableInputs).canRecord
+    }
+
+    var recordButtonTitle: String {
+        if recording { return "Finish Recording" }
+        if checkingInputs || canCheckArmedInputs { return "Record Armed Tracks" }
+        return "Record…"
+    }
+
+    var recordButtonHelp: String {
+        if recording { return "Stop recording and keep this take." }
+        if checkingInputs { return "Finish the input check and record the armed tracks." }
+        if captureStarting || finishingRecording { return status }
+        if project.tracks.isEmpty { return "Add a track to set up recording." }
+        if !editingAvailable { return "Finish the current operation before recording." }
+        switch armedInputs(in: project.tracks, available: availableInputs) {
+        case .unconfigured: return "Choose inputs, arm tracks and check recording levels."
+        case .unavailable: return "Reconnect an armed input or change it in recording setup."
+        case .partial: return "Record the connected inputs and skip unavailable armed tracks."
+        case .ready: break
+        }
+        return project.tracks.filter(\.armed).count == 1
+            ? "Start recording on the armed track." : "Start recording on the armed tracks."
     }
 }

@@ -47,6 +47,7 @@ enum TakeRecovery {
         let fm = FileManager.default
         guard fm.fileExists(atPath: root.path) else { return [] }
         return try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: .skipsHiddenFiles).compactMap { folder in
+            try Task.checkCancellation()
             guard let use = TakeUse.claim(folder) else { return nil }
             defer { withExtendedLifetime(use) {} }
             let dir = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .creationDateKey])
@@ -54,12 +55,12 @@ enum TakeRecovery {
             let url = folder.appending(path: "Take.caf")
             guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]), info.isRegularFile == true, info.isSymbolicLink != true else { return nil }
             let segments = try? TakeSegments(url)
+            try Task.checkCancellation()
             let health = TakeHealth.read(in: folder)
             let duration = segments.map { Double($0.frames) / $0.rate }
             return RecoverableTake(id: folder, date: dir.creationDate ?? .distantPast, seconds: duration,
                                    bytes: segments?.bytes ?? info.fileSize ?? 0,
-                                   finished: segments?.incomplete == false && fm.fileExists(atPath: folder.appending(path: "Finished").path)
-                                        && !fm.fileExists(atPath: folder.appending(path: "Interrupted").path),
+                                   finished: segments?.incomplete == false && TakeHealth.completed(in: folder, health: health),
                                    hasHistory: fm.fileExists(atPath: RecordingHistory.location(in: folder).path),
                                    parts: segments?.parts.count ?? 0, incomplete: segments?.incomplete ?? true,
                                    health: health, use: keepingOpen ? use : nil)
@@ -78,12 +79,17 @@ enum TakeRecovery {
             throw TimelineFailure.invalid("This take is still in use. Try again when recording has stopped.")
         }
         defer { withExtendedLifetime(use) {} }
-        let stage = parent.appending(path: ".AUdit-archive-" + UUID().uuidString)
-        defer { try? fm.removeItem(at: stage) }
+        // A force quit in the middle of a long copy should not leave a
+        // second, partial take in the editor's archive folder.
+        try Task.checkCancellation()
+        let temporary = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                   appropriateFor: destination, create: true)
+        defer { try? fm.removeItem(at: temporary) }
+        let stage = temporary.appending(path: "Recording", directoryHint: .isDirectory)
         try fm.copyItem(at: take.id, to: stage)
         try verify(take.id, copy: stage, requireCompletion: false)
         try Task.checkCancellation()
-        try fm.moveItem(at: stage, to: destination)
+        try publishNewAudioFile(stage, to: destination)
         // Interrupted recordings may be copied, but can never enter the
         // automatic removal queue.
         guard take.finished, !take.incomplete else { return }
@@ -92,24 +98,58 @@ enum TakeRecovery {
     }
 
     static func verify(_ take: URL, copy: URL, requireCompletion: Bool = true) throws {
+        try Task.checkCancellation()
         let fm = FileManager.default
         let a = take.standardizedFileURL.resolvingSymlinksInPath(), b = copy.standardizedFileURL.resolvingSymlinksInPath()
         guard a != b, !b.pathComponents.starts(with: a.pathComponents),
-              try b.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw CocoaError(.fileReadCorruptFile) }
-        let items = try fm.contentsOfDirectory(at: a, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+              let source = SaveDestination.Revision(at: a, directory: true),
+              let archive = SaveDestination.Revision(at: b, directory: true),
+              source.content != archive.content else { throw CocoaError(.fileReadCorruptFile) }
+        let items = try fm.contentsOfDirectory(at: a, includingPropertiesForKeys: nil)
         // Require the raw audio, route manifest, and finish marker before verifying the archived
         // files byte for byte. The archive bookmark belongs to the local take.
         let names = Set(items.map(\.lastPathComponent))
+        // The archive must restore the same continuous recording. An
+        // extra part or contradictory completion marker can change the
+        // result even if every file from the source still compares equal.
+        let archived = try fm.contentsOfDirectory(atPath: b.path)
+        let additional = Set(archived).subtracting(names)
         guard Set(["Routes.json", "Take.caf"]).isSubset(of: names),
-              !requireCompletion || names.contains("Finished") && !names.contains("Interrupted") else {
+              additional.isDisjoint(with: ["Finished", "Interrupted"]),
+              !additional.contains(where: { $0.hasPrefix("Take-") && $0.hasSuffix(".caf") }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        // Snapshot every pair before reading any of them. A take can
+        // span hours. If a member is edited while we check another part,
+        // the local take must not become eligible for automatic removal.
+        var revisions: [URL: SaveDestination.Revision] = [:]
         for item in items where item.lastPathComponent != "Archive.bookmark" {
+            try Task.checkCancellation()
             let other = b.appending(path: item.lastPathComponent)
-            let info = try other.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            guard info.isRegularFile == true, info.isSymbolicLink != true,
-                  try item.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
-                  fm.contentsEqual(atPath: item.path, andPath: other.path) else { throw CocoaError(.fileReadCorruptFile) }
+            guard let original = SaveDestination.Revision(at: item),
+                  let duplicate = SaveDestination.Revision(at: other),
+                  original.content != duplicate.content, original.bytes == duplicate.bytes else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            revisions[item] = original
+            revisions[other] = duplicate
+        }
+        if requireCompletion {
+            let parts = try TakeSegments(a.appending(path: "Take.caf"))
+            guard !names.contains("Interrupted"), TakeHealth.completed(in: a, health: TakeHealth.read(in: a)),
+                  !parts.incomplete else { throw CocoaError(.fileReadCorruptFile) }
+            _ = try RestorableTake.validatedManifest(in: a, for: parts)
+        }
+        for item in items where item.lastPathComponent != "Archive.bookmark" {
+            try Task.checkCancellation()
+            let other = b.appending(path: item.lastPathComponent)
+            guard fm.contentsEqual(atPath: item.path, andPath: other.path) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        try Task.checkCancellation()
+        guard source == SaveDestination.Revision(at: a, directory: true),
+              archive == SaveDestination.Revision(at: b, directory: true),
+              revisions.allSatisfy({ SaveDestination.Revision(at: $0.key) == $0.value }) else {
+            throw CocoaError(.fileReadCorruptFile)
         }
     }
 
@@ -122,6 +162,7 @@ enum TakeRecovery {
             guard let data = try? Data(contentsOf: take.id.appending(path: "Archive.bookmark")) else { continue }
             guard let copy = try? WorkingFolders.resolve(data),
                   (try? verify(take.id, copy: copy)) != nil else { continue }
+            try Task.checkCancellation()
             try FileManager.default.trashItem(at: take.id, resultingItemURL: nil)
         }
     }

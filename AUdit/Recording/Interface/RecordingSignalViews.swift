@@ -63,10 +63,10 @@ struct RecordingInputPeakView: View {
         let value = current.values.isEmpty ? peak : current.loudest
         VStack(alignment: .leading, spacing: 4) {
             if !compact {
-                LabeledContent("Input · " + profile.measurementName, value: "Hold " + profile.label(max(value, meters.hold)))
-                    .monospacedDigit().font(.callout)
+                LabeledContent("Recording level · " + profile.measurementName, value: "Hold " + profile.label(max(value, meters.hold)))
+                    .monospacedDigit().font(.callout).accessibilityHidden(true)
             }
-            EditorPeakMeter(name: "Recording input", shortName: compact ? "In" : nil,
+            EditorPeakMeter(name: "Recording level", shortName: compact ? "In" : nil,
                             current: value, held: max(value, meters.hold), showsNumber: true, profile: profile,
                             liveOverload: peak >= 1 || !current.overloads.isEmpty, heldOverload: meters.clipped)
         }

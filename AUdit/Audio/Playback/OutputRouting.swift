@@ -26,8 +26,8 @@ enum OutputRouting {
 
     static func choose(_ uid: String, from devices: [OutputDevice], system: AudioDeviceID, fallback: Bool) throws -> OutputDevice {
         if let preferred = devices.first(where: { $0.id == uid }) { return preferred }
-        guard uid.isEmpty || fallback else { throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio in Settings.") }
-        guard let output = devices.first(where: { $0.device == system }) else { throw TimelineFailure.invalid("The Mac has no available audio output.") }
+        guard uid.isEmpty || fallback else { throw TimelineFailure.invalid("The chosen audio output disconnected. Reconnect it or choose another output in Settings → Audio.") }
+        guard let output = devices.first(where: { $0.device == system }) else { throw TimelineFailure.invalid("No audio output is available. Connect an output device and try again.") }
         return output
     }
 
@@ -81,7 +81,7 @@ enum OutputRouting {
             guard !uid.isEmpty else { return Route(pair: pair, buffer: buffer) }
             if let device = try lookup(uid) { return Route(device: device, pair: pair, buffer: buffer) }
             guard fallback else {
-                throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio in Settings.")
+                throw TimelineFailure.invalid("The chosen audio output disconnected. Reconnect it or choose another output in Settings → Audio.")
             }
             return Route(buffer: buffer)
         }
@@ -149,7 +149,7 @@ enum OutputRouting {
         }
         guard route.pair > 0 else { return }
         let channels = try CaptureHardware.channelCount(device, scope: kAudioObjectPropertyScopeOutput)
-        guard route.pair < channels else { throw TimelineFailure.invalid("The chosen output channel pair is unavailable.") }
+        guard route.pair < channels else { throw TimelineFailure.invalid("The chosen output channels are unavailable. Choose a connected pair in Settings → Audio.") }
         guard let unit = node.audioUnit else { throw AudioEditError.invalidFormat }
         // Unused hardware outputs remain muted. Map only the requested pair back to the engine's
         // left and right channels.

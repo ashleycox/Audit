@@ -37,3 +37,24 @@ struct TimelinePluginTests {
         #expect(intentional.unavailableInsertNames(missing, forExport: true) == ["Master, insert 1, Absent effect"])
     }
 }
+
+extension TimelinePluginTests {
+    @Test func soloedSourceAndReturnRequireEachOthersActiveInserts() throws {
+        let effect = try #require(PluginCatalog.builtInEffects.first)
+        var source = TimelineTrack(name: "Voice")
+        var bus = TimelineTrack(name: "Voice")
+        source.automation = TrackAutomation(output: bus.id)
+        bus.inserts = [PluginInsert(descriptor: effect)]
+        source.solo = true
+        var project = TimelineProject(tracks: [source, bus])
+        #expect(project.unavailableInsertNames([effect], forExport: true) == ["Track 2, Voice, insert 1, " + effect.name])
+        #expect(throws: TimelineFailure.self) { try project.requireExportPlugins([effect]) }
+        project.tracks[0].solo = false
+        project.tracks[1].solo = true
+        project.tracks[1].inserts = []
+        project.tracks[0].inserts = [PluginInsert(descriptor: effect)]
+        #expect(throws: TimelineFailure.self) { try project.requireExportPlugins([effect]) }
+        project.tracks[0].muted = true
+        try project.requireExportPlugins([effect])
+    }
+}

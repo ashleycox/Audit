@@ -189,7 +189,7 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
             throw error
         }
         guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
-            throw AudioEditError.unsupportedEncoding("No audio output device is available.")
+            throw TimelineFailure.invalid("No audio output is available. Connect an output device and try again.")
         }
         let player = AVAudioPlayerNode()
         engine.attach(player)
@@ -375,12 +375,25 @@ final class PlaybackQueue: Sendable {
                 notified = true
                 ready?(result)
             }
+            func fail(_ error: any Error) {
+                // Publish the reason before waking a caller that may inspect
+                // the queue immediately on returning from preparation.
+                message.withLock { $0 = error.localizedDescription }
+                failed.store(true, ordering: .releasing)
+                notify(.failure(error))
+            }
             defer { notify(.failure(CancellationError())) }
+            guard blockSize > 0, total > 0, let capacity = UInt32(exactly: min(blockSize, total)),
+                  direction == 1 || direction == -1, frame >= 0,
+                  sequence || total <= (direction == 1 ? Int.max - frame : frame),
+                  !format.isInterleaved, format.commonFormat == .pcmFormatFloat32 else {
+                fail(AudioEditError.invalidFormat)
+                return
+            }
             var slots: [(buffer: AVAudioPCMBuffer, token: PlaybackSlot)] = []
             for _ in 0..<PlaybackQueue.capacity {
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(min(blockSize, total))) else {
-                    failed.store(true, ordering: .releasing)
-                    notify(.failure(AudioEditError.invalidFormat))
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+                    fail(AudioEditError.invalidFormat)
                     return
                 }
                 slots.append((buffer, PlaybackSlot()))
@@ -400,33 +413,33 @@ final class PlaybackQueue: Sendable {
                 }
                 let buffer = slot.buffer
                 buffer.frameLength = UInt32(count)
+                let filled: Int
                 do {
                     guard try fill(buffer, range, submitted) else { throw AudioEditError.unreadableAudio }
-                    if direction < 0, let planes = buffer.floatChannelData {
-                        for channel in 0..<Int(format.channelCount) { vDSP_vrvrs(planes[channel], 1, vDSP_Length(count)) }
+                    filled = Int(buffer.frameLength)
+                    guard filled <= count else { throw AudioEditError.invalidFormat }
+                    if direction < 0, filled > 0 {
+                        guard let planes = buffer.floatChannelData else { throw AudioEditError.invalidFormat }
+                        // A short final read leaves old data at the end of a
+                        // recycled slot. Reverse only the freshly filled frames.
+                        for channel in 0..<Int(format.channelCount) { vDSP_vrvrs(planes[channel], 1, vDSP_Length(filled)) }
                     }
                 } catch {
-                    notify(.failure(error))
-                    message.withLock { $0 = error.localizedDescription }
-                    failed.store(true, ordering: .releasing)
+                    fail(error)
                     return
                 }
-                let filled = Int(buffer.frameLength)
-                guard filled <= count else { failed.store(true, ordering: .releasing); return }
                 if filled > 0 {
                     guard enqueue(buffer, slot: slot.token) else { return }
                     submitted += filled
                 }
+                if filled < count { finishedAt.store(submitted, ordering: .releasing) }
                 // A second block gives the producer time to prepare the next
                 // interval when playback begins. Short auditions start immediately.
                 if submitted > blockSize || submitted == total || filled < count {
                     if startAutomatically, !startIfNeeded() { return }
                     notify(.success(()))
                 }
-                if filled < count {
-                    finishedAt.store(submitted, ordering: .releasing)
-                    return
-                }
+                if filled < count { return }
             }
         }
     }
@@ -461,6 +474,9 @@ final class PlaybackQueue: Sendable {
                         message.withLock { $0 = error.localizedDescription }
                         failed.store(true, ordering: .releasing)
                         active = false
+                        // A primed backing queue may already be waiting for a
+                        // completion that cannot arrive after a failed start.
+                        freeSlots.signal()
                         return false
                     }
                 } else {

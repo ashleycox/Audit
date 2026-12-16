@@ -33,8 +33,9 @@ struct RecordingWarningOptions: Sendable {
     }
 }
 
-/// The HAL input thread owns run state. Each atomic mailbox holds the first
-/// matching frame since the control actor last collected it.
+/// The ordinary input callback or the armed writer owns run state for the
+/// entire take. Each atomic mailbox holds the first matching frame since the
+/// control actor last collected it.
 final class RecordingSignalWarnings: @unchecked Sendable {
     enum Kind: String, CaseIterable, Sendable {
         case fullScale = "Input reached full scale"

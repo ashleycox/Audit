@@ -39,7 +39,8 @@ enum MonitorAudioSource: Sendable {
         switch self {
         case .clip(let clip):
             guard range.lowerBound >= 0, range.upperBound <= clip.frameCount,
-                  range.count == Int(buffer.frameLength), let data = buffer.floatChannelData else { return false }
+                  range.count == Int(buffer.frameLength), !buffer.format.isInterleaved,
+                  buffer.format.channelCount == channels, let data = buffer.floatChannelData else { return false }
             for channel in 0..<channels { clip.copySamples(channel: channel, in: range, to: data[channel]) }
             return true
         case .timeline(let source): return try source.fill(buffer, within: range)
@@ -67,6 +68,10 @@ enum MonitorAudioSource: Sendable {
 
     func prime(_ queue: PlaybackQueue, format: AVAudioFormat, from frame: Int) async throws {
         guard frame >= 0, frame < end else { throw AudioEditError.invalidRange }
+        // The producer writes one Float plane per source channel at the
+        // source rate. The audio graph handles any later rate conversion.
+        guard !format.isInterleaved, format.commonFormat == .pcmFormatFloat32,
+              format.sampleRate == sampleRate, format.channelCount == channels else { throw AudioEditError.invalidFormat }
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             try await withCheckedThrowingContinuation { continuation in

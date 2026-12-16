@@ -37,7 +37,7 @@ enum WaveRecordingPanel {
         panel.title = withinSelection ? "Record in Selection" : "Record Audio"
         let duration = target.map { Double($0.count) / editor.clip.sampleRate }
         var placed = false
-        let model = WaveRecorderModel(sampleRate: editor.clip.sampleRate, maximumDuration: duration, startFrame: target?.lowerBound ?? anchor, leadIn: editor.clip.sliced(RecordingLeadIn(defaults: editor.defaults).range(before: target?.lowerBound ?? anchor, rate: editor.clip.sampleRate)),
+        let model = WaveRecorderModel(sampleRate: editor.clip.sampleRate, maximumDuration: duration, startFrame: target?.lowerBound ?? anchor, leadIn: editor.clip,
                                       defaults: editor.defaults, speech: editor.speech) { [weak panel, weak parent, weak editor] take in
             let history = panel?.model?.history, advance = panel?.model?.timingCorrection ?? 0
             guard let take else {
@@ -64,8 +64,18 @@ enum WaveRecordingPanel {
             return true
         }
         panel.model = model
-        panel.contentViewController = ShortcutSurface.hosting(WaveRecorder(model: model))
-        parent.beginSheet(panel)
+        panel.styleMask = [.titled, .resizable]
+        let sizes = SheetDimensions(compact: .init(width: 460, height: duration == nil ? 282 : 310),
+                                    expanded: .init(width: 460, height: duration == nil ? 514 : 542))
+        let view = WaveRecorder(model: model, resize: { [weak panel] in sizes.resize(panel, expanded: $0) })
+        panel.contentViewController = ShortcutSurface.hosting(view, sizing: [])
+        panel.contentMinSize = .init(width: 420, height: 270)
+        panel.setContentSize(sizes.compact)
+        let previous = parent.firstResponder
+        parent.beginSheet(panel) { [weak previous, weak parent] _ in
+            guard let parent, let previous, (previous as? NSView)?.window === parent else { return }
+            parent.makeFirstResponder(previous)
+        }
     }
 }
 
@@ -92,65 +102,168 @@ struct WaveRecorder: View {
 
     private let inventory: RecordingPathInventory?
     private let didLoad: () -> Void
+    private let resize: (Bool) -> Void
 
-    init(model: WaveRecorderModel, inventory: RecordingPathInventory? = nil, didLoad: @escaping () -> Void = {}) {
+    init(model: WaveRecorderModel, inventory: RecordingPathInventory? = nil,
+         resize: @escaping (Bool) -> Void = { _ in }, didLoad: @escaping () -> Void = {}) {
+        self.resize = resize
         self.didLoad = didLoad
         self.model = model
         self.inventory = inventory
         _route = State(initialValue: RecordingPreferences.route(in: model.defaults))
     }
 
+    @State private var check = RecordingLevelCheck()
+    @State private var expanded = false
+    @State private var monitor = false
+    @State private var choices = [InputChoice]()
+    @State private var refresh = UUID()
+
+    private var scope: String { model.maximumDuration == nil ? "Record Audio" : "Record in Selection" }
+
+    private var canStart: Bool {
+        guard !model.busy, let route, route.validConfiguration,
+              let resolved = try? EquipmentRole.resolved(route, defaults: model.defaults) else { return false }
+        return choices.contains { resolved.isAvailable(in: $0) }
+    }
+
+    private func startCheck() {
+        guard canStart, let route else { return }
+        check.start([ArmedInput(track: UUID(), route: route, monitors: monitor && route.source.isHardware)], rate: model.sampleRate)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(model.maximumDuration == nil ? "Record Audio" : "Record in Selection").font(.title2.bold())
-            if let limit = model.maximumDuration {
-                LabeledContent("Maximum duration", value: Duration.seconds(limit).formatted(.time(pattern: .minuteSecond(padMinuteToLength: 1, fractionalSecondsLength: 3))))
-            }
-            RecordingRouteFields(route: $route, error: Binding(get: { model.error }, set: { model.error = $0 }), loadSources: {
-                if let inventory { return (inventory.inputs, inventory.inputs.first?.id) }
-                return try await RecordingRouteFields.inventory()
-            }, didLoad: didLoad)
-                .disabled(model.busy || model.active)
-            if let route {
-                RecordingPathView(targets: [.init(name: model.maximumDuration == nil ? "Insert" : "Selection", route: route)],
-                                  rate: model.sampleRate, defaults: model.defaults,
-                                  active: model.active ? model.meters.current : nil, preview: inventory)
-            }
-            if model.starting { RecordingLeadInView(schedule: model.cueSchedule) }
-            if model.active {
-                RecordingInputPeakView(peak: model.peak, meters: model.meters)
-                if model.paused { Text("Paused").font(.headline) }
-                RecordingHealthView(readings: model.meters.current)
-                RecordingInputWarningsView(warnings: model.liveWarnings)
-            }
-            if model.active, let caption = model.liveCaption {
-                LiveRecordingCaptionView(text: caption) { Task { await model.markCue() } }
-            }
-            if let error = model.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            HStack {
-                Spacer()
-                if model.active {
-                    Button(model.paused ? "Resume" : "Pause") { Task { await model.togglePause() } }
-                        .accessibilityIdentifier("recording.pauseResume")
-                    Button(model.maximumDuration == nil ? "Stop and Insert" : "Stop and Replace") { Task { await model.stop() } }
-                        .keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Cancel") { model.cancel() }.disabled(!model.canCancel).keyboardShortcut(.cancelAction)
-                    Button("Start Recording") {
-                        guard let route else { return }
-                        Task { await model.start(route: route) }
-                    }.disabled(route == nil || model.busy).keyboardShortcut(.defaultAction)
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let limit = model.maximumDuration {
+                        LabeledContent("Maximum duration", value: Duration.seconds(limit).formatted(.time(pattern: .minuteSecond(padMinuteToLength: 1, fractionalSecondsLength: 3))))
+                    }
+                    if model.active || model.starting || model.finishing {
+                        activeControls
+                    } else {
+                        setup
+                    }
+                    if let error = model.error ?? check.error {
+                        Text(error).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
             }
+            Divider()
+            actions
         }
-        .padding(24).frame(minWidth: 420)
+        .padding(14).frame(minWidth: 420, minHeight: 254)
         .defaultAppStorage(model.defaults)
+        .shortcutScope(scope)
+        .task(id: refresh) { await load() }
+        .onChange(of: expanded) { resize(expanded) }
         .task(id: model.active) {
             while model.active && !Task.isCancelled {
                 await model.update()
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
-        .onDisappear { model.releaseResources() }
+        .onDisappear { check.stop(); model.releaseResources() }
+    }
+
+    @ViewBuilder private var activeControls: some View {
+        if let source = model.activeSource { LabeledContent("Input", value: source) }
+        if model.starting { RecordingLeadInView(schedule: model.cueSchedule) }
+        if model.finishing { ProgressView("Finishing recording…").controlSize(.small) }
+        if model.active {
+            RecordingInputPeakView(peak: model.peak, meters: model.meters)
+            if model.paused { Text("Paused").font(.headline) }
+            RecordingHealthView(readings: model.meters.current)
+            RecordingInputWarningsView(warnings: model.liveWarnings)
+            if let caption = model.liveCaption {
+                LiveRecordingCaptionView(text: caption) { Task { await model.markCue() } }
+            }
+            if let route { path(route, active: model.meters.current) }
+        }
+    }
+
+    private func path(_ route: RecordingRoute, active: RecordingReadings?) -> some View {
+        RecordingPathView(targets: [.init(name: model.maximumDuration == nil ? "Insert" : "Selection",
+                                          route: route, monitor: monitor && route.source.isHardware)],
+                          rate: model.sampleRate, defaults: model.defaults,
+                          active: active, preview: inventory, check: check, canCheckInput: canStart, checkSetup: startCheck)
+    }
+
+    @ViewBuilder private var setup: some View {
+        let stereo = ShortcutTarget(kind: "control", context: scope, name: "Record stereo pair", action: "Activate")
+        RecordingInputFields(route: $route, choices: choices)
+            .disabled(check.running)
+            .onChange(of: route) { before, after in
+                if before?.source != after?.source { monitor = false }
+                model.error = nil
+            }
+            // Preserve the old toggle binding even though the channel
+            // picker now carries both channel count and starting channel.
+            .shortcutAction(stereo, enabled: !check.running && canTogglePair) {
+                guard var selected = route, canTogglePair else { return }
+                selected.channels = selected.channels == 2 ? 1 : 2
+                route = selected
+            }
+        RecordingSetupLevel(check: check, enabled: canStart, start: startCheck)
+        if let route { path(route, active: check.running ? check.meters.current : nil) }
+        RecordingSetupOptions(expanded: $expanded, scope: scope, monitor: route?.source.isHardware == true ? $monitor : nil) {
+            check.stop()
+            model.cancel()
+            ApplicationActions.run(.showQuickRecording)
+        }
+        .disabled(check.running)
+    }
+
+    private var canTogglePair: Bool {
+        guard let route, let choice = choices.first(where: { $0.id == route.source }) else { return false }
+        return route.firstChannel >= 0 && route.firstChannel < choice.channels - 1
+    }
+
+    private var actions: some View {
+        HStack {
+            if !model.active && !model.busy {
+                Button("Refresh Inputs") { refresh = UUID() }
+                    .accessibilityIdentifier("recordSetup.refresh").disabled(check.running)
+            }
+            Spacer()
+            if model.active {
+                Button(model.paused ? "Resume" : "Pause") { Task { await model.togglePause() } }
+                    .accessibilityIdentifier("recording.pauseResume")
+                Button(model.maximumDuration == nil ? "Stop and Insert" : "Stop and Replace") { Task { await model.stop() } }
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("Cancel") { check.stop(); model.cancel() }.disabled(!model.canCancel).keyboardShortcut(.cancelAction)
+                Button("Start Recording") {
+                    guard canStart, let route else { return }
+                    let stopped = check.stop()
+                    Task { await model.start(route: route, monitor: monitor, afterCheck: stopped) }
+                }.disabled(!canStart).keyboardShortcut(.defaultAction)
+                    .helpTag(model.maximumDuration == nil
+                             ? "Insert the take at the playhead when recording stops."
+                             : "Replace the selection up to its end or the point where you stop recording.")
+            }
+        }
+    }
+
+    private func load() async {
+        guard model.canCancel, !model.starting else { return }
+        do {
+            let hardware: [InputChoice]
+            if let inventory { hardware = inventory.inputs }
+            else { hardware = try await RecordingRouteFields.inventory().0 }
+            try Task.checkCancellation()
+            choices = EquipmentRole.inputChoices(model.defaults) + hardware.filter { $0.channels > 0 }
+            if route != nil {
+                if !canStart { model.error = "Reconnect the saved input or choose available channels." }
+                else { model.error = nil }
+            } else if let source = hardware.first(where: { $0.channels > 0 }) {
+                // Keep the waveform recorder's existing Mac audio default.
+                // A dictation microphone or equipment role is not a fallback.
+                route = RecordingRoute(source: source.id, firstChannel: 0, channels: 1)
+            } else { model.error = "Connect an input and choose Refresh Inputs." }
+            didLoad()
+        } catch is CancellationError {} catch { model.error = error.localizedDescription }
     }
 }

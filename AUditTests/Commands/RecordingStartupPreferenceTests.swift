@@ -402,7 +402,7 @@ extension RecordingStartupPreferenceTests {
         let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
         let model = WaveRecorderModel(sampleRate: 48_000, maximumDuration: nil, defaults: defaults, speech: speech) { _ in }
         var loaded = false
-        let view = WaveRecorder(model: model, inventory: inventory) { loaded = true }
+        let view = WaveRecorder(model: model, inventory: inventory, didLoad: { loaded = true })
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
         window.isReleasedWhenClosed = false
         defer { window.close() }

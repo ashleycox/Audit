@@ -26,7 +26,8 @@ enum EditorTime {
 
     private var lastRoutine: (message: String, time: TimeInterval)?
     private var lastUrgent = -Double.infinity
-    private(set) var lastRecordingFault: String?
+    private(set) var recordingFaults = [String]()
+    var lastRecordingFault: String? { recordingFaults.last }
     private var recordingWarnings = Set<String>()
 
     private func quiet(_ state: SpeechTransport) -> Bool {
@@ -42,25 +43,42 @@ enum EditorTime {
         post(message, priority)
     }
 
+    /// The capture log timestamps each occurrence. The same warning on
+    /// another track or channel is a separate problem. Keep those names in
+    /// the key, and ignore only the leading, localised elapsed time.
+    nonisolated static func recordingIssue(_ message: String) -> String {
+        guard let separator = message.range(of: " · ") else { return message }
+        let prefix = message[..<separator.lowerBound]
+        guard prefix.filter(\.isNumber).count >= 6, !prefix.contains(where: \.isLetter) else { return message }
+        return String(message[separator.upperBound...])
+    }
+
     /// The capture models supply cumulative warnings on the main actor.
     /// Announce each new issue once per take, without cancelling the final
     /// position still due on key-up. Retain it for a requested Edit Status.
     func inputWarnings(_ warnings: [String]) {
-        let fresh = warnings.filter { recordingWarnings.insert($0).inserted }
-        if !fresh.isEmpty { recordingFault(fresh.joined(separator: ". ")) }
-    }
-
-    func recordingFault(_ message: String) {
-        guard !message.isEmpty, lastRecordingFault != message else { return }
-        lastRecordingFault = message
+        let fresh = warnings.filter { !$0.isEmpty && recordingWarnings.insert(Self.recordingIssue($0)).inserted }
+        guard !fresh.isEmpty else { return }
+        recordingFaults.append(contentsOf: fresh)
         guard voiceOverEnabled() else { return }
+        // A source-specific clipping warning already describes this meter
+        // peak. Honour the repeat interval before a generic meter reminder.
+        if fresh.contains(where: { $0.hasSuffix(RecordingSignalWarnings.Kind.fullScale.rawValue) }) {
+            lastMeter = now()
+            lastClip[RecordingMeters.speechName] = lastMeter
+        }
+        let message = fresh.joined(separator: " ")
         let urgent = defaults.object(forKey: Policy.priority) as? Bool ?? true
         if urgent { lastUrgent = now() }
         post(message, urgent ? .high : .medium)
     }
 
+    func recordingFault(_ message: String) {
+        inputWarnings([message])
+    }
+
     func beginRecording() {
-        lastRecordingFault = nil
+        recordingFaults.removeAll(keepingCapacity: true)
         recordingWarnings.removeAll(keepingCapacity: true)
         lastUrgent = -.infinity
         resetMeterAnnouncements()
@@ -135,7 +153,10 @@ enum EditorTime {
         let detail = defaults.bool(forKey: Policy.detailed)
         let timed = defaults.bool(forKey: "announceTimes")
         var message = positionText(timed ? title : title + " set", frame: frame, rate: rate, includeTime: timed)
-        if detail { message += ", frame " + frame.formatted() }
+        // The time field can itself already be a frame count.
+        if detail && !(timed && defaults.string(forKey: "spokenTimeUnits") == "frames") {
+            message += ", frame " + frame.formatted()
+        }
         routine(message, state: state)
     }
 
@@ -225,6 +246,14 @@ enum EditorTime {
         guard event.enabled(in: state, defaults: defaults) else { return }
         if event == .clipping { speak(text) }
         else { routine(text, state: state) }
+    }
+
+    /// Routine errors stay with their document. A fault already announced
+    /// during recording is still visible in the strip and Edit Status.
+    func warning(_ message: String, in document: NSDocument?) {
+        guard voiceOverEnabled(), !recordingWarnings.contains(Self.recordingIssue(message)) else { return }
+        if let document, !document.windowControllers.contains(where: { $0.window?.isKeyWindow == true }) { return }
+        post(message, .medium)
     }
 
     func speak(_ text: String) {

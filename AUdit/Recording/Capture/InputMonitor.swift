@@ -1,4 +1,5 @@
 import AVFAudio
+import CoreAudio
 import Foundation
 import Synchronization
 
@@ -31,6 +32,9 @@ final class MonitorPipe: @unchecked Sendable {
     deinit { storage.deallocate() }
 
     func receive(_ input: UnsafePointer<Float>, frames: Int, inputChannels: Int) {
+        // Reject a stale channel map before reading even the first frame.
+        // No malformed block may enter the meter or the output ring.
+        guard frames > 0, first >= 0, count > 0, inputChannels >= count, first <= inputChannels - count else { return }
         let written = writeIndex.load(ordering: .relaxed)
         let consumed = readIndex.load(ordering: .acquiring)
         let free = max(0, capacity - (written - consumed))
@@ -61,6 +65,14 @@ final class MonitorPipe: @unchecked Sendable {
     func supply(_ frames: Int, to list: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
         let outputs = UnsafeMutableAudioBufferListPointer(list)
         guard outputs.count == 2 else { return kAudioUnitErr_FormatNotSupported }
+        // Check both noninterleaved planes before writing either one or
+        // advancing the read cursor. A retry must receive the same samples.
+        guard frames >= 0 else { return kAudio_ParamError }
+        for channel in 0..<2 {
+            let output = outputs[channel]
+            guard output.mNumberChannels == 1, output.mData != nil,
+                  frames <= Int(output.mDataByteSize) / MemoryLayout<Float>.stride else { return kAudio_ParamError }
+        }
         let cursor = readIndex.load(ordering: .relaxed)
         let available = min(frames, writeIndex.load(ordering: .acquiring) - cursor)
         // Startup silence is expected while the input starts delivering samples. Count a shortage
@@ -217,6 +229,25 @@ final class InputMonitor {
         prepared = true
     }
 
+    /// Express the output buffer in processing frames before choosing the
+    /// worker's lead time. A project and its monitor can use different rates.
+    private func renderFrames(at rate: Double) throws -> Int {
+        let size: UInt32
+        let outputRate: Double
+        if engine.isInManualRenderingMode {
+            size = engine.manualRenderingMaximumFrameCount
+            outputRate = engine.manualRenderingFormat.sampleRate
+        } else {
+            let device = engine.outputNode.auAudioUnit.deviceID
+            size = try CaptureHardware.uint32(device, kAudioDevicePropertyBufferFrameSize)
+            outputRate = try CaptureHardware.rate(device)
+        }
+        guard outputRate.isFinite, outputRate > 0,
+              let count = Int(exactly: (Double(size) * rate / outputRate).rounded(.up)),
+              (1...65_536).contains(count) else { throw AudioEditError.invalidFormat }
+        return count
+    }
+
     private func append(_ chain: [PluginInsert], after input: AVAudioNode, format: AVAudioFormat,
                         isolation: isolated (any Actor)?) async throws -> (AVAudioNode, [AVAudioUnit]) {
         var last = input
@@ -225,7 +256,8 @@ final class InputMonitor {
             try Task.checkCancellation()
             let unit: AVAudioUnit
             if insert.descriptor.vstPath != nil {
-                let bridge = try await LiveVSTBridge.open(insert, rate: format.sampleRate)
+                let frames = try renderFrames(at: format.sampleRate)
+                let bridge = try await LiveVSTBridge.open(insert, rate: format.sampleRate, renderFrames: frames)
                 vst[insert.id] = bridge
                 unit = try await LiveVSTAudioUnit.node(for: bridge)
             } else {
@@ -235,7 +267,7 @@ final class InputMonitor {
             engine.attach(unit)
             effects.append(unit)
             if let side = insert.channelTarget?.index {
-                let latency = vst[insert.id].map { Double($0.latency + 512) / format.sampleRate } ?? unit.auAudioUnit.latency
+                let latency = unit.auAudioUnit.latency
                 let route = try MonitorChannelRoute(side: side, latency: latency, rate: format.sampleRate,
                                                     maxFrames: Int(unit.auAudioUnit.maximumFramesToRender))
                 let before = try await LiveVSTAudioUnit.channelRoute(route, before: true)

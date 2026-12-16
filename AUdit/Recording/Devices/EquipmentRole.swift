@@ -71,7 +71,7 @@ struct EquipmentRole: Codable, Equatable, Identifiable, Sendable {
         var connected: [ArmedInput] = []
         var omitted: [String] = []
         for item in requested {
-            let name = item.name ?? "Recording input"
+            let name = item.displayName ?? "Recording input"
             do {
                 var confirmed = item
                 confirmed.route = try resolved(item.route, defaults: defaults)

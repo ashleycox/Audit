@@ -7,7 +7,6 @@ final class CaptureAggregate {
     private var ownsDevice = false
     private var taps: [AudioObjectID] = []
     private var clockLease: CaptureClockLease?
-    private var clockRates: [AudioDeviceID: Double] = [:]
     private var processGroups: [[AudioObjectID]] = []
     private(set) var offsets: [CaptureSource: Int] = [:]
     private(set) var channels: [CaptureSource: Int] = [:]
@@ -25,22 +24,25 @@ final class CaptureAggregate {
             switch source {
             case .device(let uid):
                 guard let device = available.first(where: { (try? CaptureHardware.string($0, kAudioDevicePropertyDeviceUID)) == uid }) else {
-                    throw TimelineFailure.invalid("The recording device “\(uid)” is disconnected.")
+                    throw TimelineFailure.invalid("The recording input disconnected. Reconnect it or choose another input before recording.")
                 }
                 hardware.append((source, uid, device))
             case .system, .application: tapSources.append(source)
             case .role: throw TimelineFailure.invalid("Map the project input role to an interface on this Mac.")
             }
         }
-        let hardwareInputs = hardware.map(\.device)
-        clockLease = try CaptureClockLease(devices: hardwareInputs, preferredRate: preferredRate)
-        for device in hardwareInputs { clockRates[device] = try CaptureHardware.rate(device) }
+        let clocks = hardware.map { item in
+            let name = (try? CaptureHardware.string(item.device, kAudioObjectPropertyName)) ?? item.uid
+            return HardwareCaptureClock(id: item.device, uid: item.uid, name: name)
+        }
+        let lease = try CaptureClockLease(devices: clocks, preferredRate: preferredRate)
+        clockLease = lease
         var total = 0
-        for item in hardware {
-            let count = try CaptureHardware.channelCount(item.device)
+        for (item, clock) in zip(hardware, clocks) {
+            guard let count = lease.channels[item.device] else { throw AudioEditError.invalidFormat }
             offsets[item.source] = total
             channels[item.source] = count
-            names[item.source] = (try? CaptureHardware.string(item.device, kAudioObjectPropertyName)) ?? item.uid
+            names[item.source] = clock.name
             total += count
         }
         // Use the existing device directly for one hardware source. Multiple devices or process
@@ -111,10 +113,7 @@ final class CaptureAggregate {
     }
 
     func isAvailable() -> Bool {
-        for (device, rate) in clockRates {
-            if (try? CaptureHardware.uint32(device, kAudioDevicePropertyDeviceIsAlive)) != 1 ||
-                (try? CaptureHardware.rate(device)) != rate { return false }
-        }
+        guard clockLease?.isAvailable() == true else { return false }
         if !processGroups.isEmpty {
             guard let active = try? CaptureHardware.objects(CaptureHardware.system, kAudioHardwarePropertyProcessObjectList) else { return false }
             if processGroups.contains(where: { group in !active.contains(where: group.contains) }) { return false }

@@ -29,6 +29,15 @@ final class LiveVSTRing: @unchecked Sendable {
         return count
     }
 
+    /// Consumer only. A late monitor response no longer corresponds to
+    /// the current output frame. Release it without copying stale samples.
+    func discard(_ frames: Int) -> Int {
+        let start = read.load(ordering: .relaxed)
+        let count = min(max(0, frames), written.load(ordering: .acquiring) - start)
+        read.store(start + count, ordering: .releasing)
+        return count
+    }
+
     private func pop(_ frames: Int, body: (Int, Int) -> Void) -> Int {
         let start = read.load(ordering: .relaxed)
         let count = min(frames, written.load(ordering: .acquiring) - start)
