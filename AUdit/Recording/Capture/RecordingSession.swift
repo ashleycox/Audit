@@ -138,6 +138,11 @@ actor RecordingSession {
     private var lastFrames: Int64 = 0
     private var lastProgress = ContinuousClock.now
     private var folder: URL?
+    private var captureUse: TakeUse?
+    private var keepHistory = true
+    private var maximumPeak: Float = 0
+    private var overloadWarnings = 0
+    private var finishing = false
     private var manifest: TakeManifest?
     private var readings = RecordingReadings()
     private var recordingStart = ContinuousClock.now
@@ -180,7 +185,7 @@ actor RecordingSession {
             try armedPlan.validate()
             guard standalone, inputs.count == 1, cue == nil, !checking else { throw AudioEditError.invalidParameter }
         }
-        guard recorder == nil, pendingStart == nil else { throw TimelineFailure.invalid("A recording is already in progress.") }
+        guard recorder == nil, pendingStart == nil, !finishing else { throw TimelineFailure.invalid("A recording is already in progress.") }
         guard !inputs.isEmpty, Set(inputs.map(\.track)).count == inputs.count, frame >= 0,
               projectRate.isFinite, (1...768_000).contains(projectRate) else {
             throw TimelineFailure.invalid("Choose a valid project rate and one input route per armed track.")
@@ -207,6 +212,7 @@ actor RecordingSession {
         let monitor = InputMonitor()
         var armedRecorder: HardwareRecorder?
         var newFolder: URL?
+        var reservation: TakeUse?
         var stagedCaptions: RecordingCaptionFeed?
         var stagedCaptionTask: Task<Void, Never>?
         do {
@@ -244,6 +250,8 @@ actor RecordingSession {
                 try WorkingFolders.checkSpace(parent, defaults: defaults)
                 let folder = try policy.reserve(in: parent, tracks: savedInputs.map { $0.name ?? $0.sourceName ?? "Audio" })
                 newFolder = folder
+                reservation = TakeUse.claim(folder, exclusive: true)
+                guard reservation != nil else { throw TimelineFailure.invalid("The take folder is in use.") }
                 try JSONEncoder().encode(manifest).write(to: folder.appending(path: "Routes.json"), options: .atomic)
             }
             let destination = newFolder
@@ -358,6 +366,10 @@ actor RecordingSession {
             self.lastProgress = .now
             self.aggregate = hardware
             self.folder = destination
+            self.captureUse = reservation
+            keepHistory = defaults.object(forKey: "keepRecordingHistory") as? Bool ?? true
+            maximumPeak = 0
+            overloadWarnings = 0
             self.manifest = manifest
             self.recorder = capture
             readings = RecordingReadings(profile: profile)
@@ -456,18 +468,20 @@ actor RecordingSession {
 
     private func readLevels(at frame: Int) -> [UUID: Float] {
         let levels = Dictionary(uniqueKeysWithValues: pipes.map { ($0.track, Float(bitPattern: $0.peak.exchange(0, ordering: .relaxed))) })
-        if let captionFeed, let manifest {
+        if let peak = levels.values.filter(\.isFinite).max() { maximumPeak = max(maximumPeak, peak) }
+        let log = captionFeed?.history ?? cueHistory
+        if let log, let manifest {
             let readings = manifest.routes.enumerated().compactMap { index, route -> (UUID, String, Range<Int>, Float)? in
                 guard let level = levels[route.track] else { return nil }
                 let start = manifest.offsets[index]
                 return (route.track, Self.captionSource(route), start..<(start + route.route.channels), level)
             }
-            captionFeed.history.record(frame: frame, levels: readings)
+            log.record(frame: frame, levels: readings)
         }
-        let log = captionFeed?.history ?? cueHistory
         let rate = recorder?.sampleRate ?? 48_000
         for input in inputSignals {
             for (kind, position) in input.drain() {
+                if kind == .fullScale { overloadWarnings += 1 }
                 let time = EditorTime.string(frame: position, rate: rate)
                 for source in inputWarningSources[input.channel, default: []] {
                     let key = "\(source.track.uuidString)/\(input.channel)/\(kind.rawValue)"
@@ -506,6 +520,8 @@ actor RecordingSession {
 
     func finish(interrupted: Bool) async throws -> CaptureResult {
         guard let recorder, let folder, let manifest else { throw TimelineFailure.invalid("No recording is active.") }
+        finishing = true
+        defer { captureUse = nil; finishing = false }
         let origin = recordingOrigin()
         let waiting = recorder.waitingForTrigger
         // Stop the callback and flush the file before reading its final frame count or persisting
@@ -513,7 +529,14 @@ actor RecordingSession {
         let status = recorder.close()
         let frameCount = Int(recorder.frameCount)
         _ = readLevels(at: frameCount)
-        if status != noErr || interrupted { reportInputInterruption(at: frameCount) }
+        let time = recordingStart.duration(to: .now).components
+        readings.elapsed = Double(time.seconds) + Double(time.attoseconds) / 1e18
+        if status != noErr || interrupted {
+            if readings.interruption == nil {
+                readings.interruption = status == noErr ? "Recording was interrupted." : "The recording device or file writer reported an error."
+            }
+            reportInputInterruption(at: frameCount)
+        }
         let captions = captionFeed, finishingCaptions = captionTask
         let log = captions?.history ?? cueHistory
         let capturedTrackID = captions == nil ? manifest.routes.first?.track : captionTrackID
@@ -550,18 +573,34 @@ actor RecordingSession {
                 // Wait for the recognition task to drain the accepted audio before stamping and
                 // saving the final history.
                 await finishingCaptions?.value
-                log.cue("Recording stopped", at: max(0, frameCount - 1))
-                var recorded = log.snapshot(frames: frameCount)
+                if damaged {
+                    log.warning(.init(kind: .warning, range: (parts.frames - 1)..<parts.frames,
+                        text: "A take part is missing or unreadable.", source: "Recording file", channelRange: 0..<1))
+                }
+                log.cue("Recording stopped", at: parts.frames - 1)
+                var recorded = log.snapshot(frames: parts.frames)
                 recorded.track = capturedTrackID
                 recorded.language = language
                 history = recorded
-                do { try JSONEncoder().encode(recorded).write(to: RecordingHistory.location(in: folder), options: .atomic) }
-                catch { historyWarning = "The audio was recorded, but its recording history could not be saved. " + error.localizedDescription }
+                if keepHistory {
+                    do { try JSONEncoder().encode(recorded).write(to: RecordingHistory.location(in: folder), options: .atomic) }
+                    catch { historyWarning = "The audio was recorded, but its recording history could not be saved. " + error.localizedDescription }
+                }
             }
             let completion = status == noErr && !interrupted && readings.interruption == nil && !damaged ? "Finished" : "Interrupted"
             var completionWarning: String?
-            do { try Data().write(to: folder.appending(path: completion), options: .atomic) }
+            let health = TakeHealth(frames: parts.frames, parts: parts.parts.count, elapsed: readings.elapsed,
+                                    remainingBytes: readings.available, peak: maximumPeak,
+                                    overloads: overloadWarnings, interruption: readings.interruption)
+            do { try JSONEncoder().encode(health).write(to: folder.appending(path: completion), options: .atomic) }
             catch { completionWarning = "AUdit could not mark the take as finished. The audio is in Recorded Takes." }
+            captureUse = nil
+            if let rows = history?.entries, rows.contains(where: { $0.kind == .warning }) {
+                history?.take = RecoverableTake(id: folder, date: .now, seconds: Double(parts.frames) / parts.rate,
+                    bytes: parts.bytes, finished: completion == "Finished" && completionWarning == nil,
+                    hasHistory: keepHistory && historyWarning == nil, parts: parts.parts.count, incomplete: damaged,
+                    health: health, use: TakeUse.claim(folder), recentEvents: rows, recentRate: parts.rate)
+            }
             let recovered = damaged ? "A take part is missing or unreadable. Only the continuous audio before it was restored." : nil
             let warnings = [stopped, readings.interruption, recovered, clockWarning, historyWarning, completionWarning].compactMap { $0 }
             return CaptureResult(takes: tracks, warning: warnings.isEmpty ? nil : warnings.joined(separator: " "),
@@ -638,6 +677,7 @@ actor RecordingSession {
         recorder = nil
         aggregate = nil
         folder = nil
+        captureUse = nil
         manifest = nil
     }
 }

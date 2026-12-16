@@ -2,7 +2,8 @@ import Foundation
 
 @MainActor extension SettingEntry {
     static var recordingSharedKeys: Set<String> {
-        ["recordingOffsets", "recordingCalibration.v1", "deviceBindings.v1"]
+        ["recordingOffsets", "recordingCalibration.v1", "deviceBindings.v1",
+         "waveformCacheMiB", "sessionRetention", "eventRetention", "analysisRetention"]
     }
 
     static func recordingEntries(in defaults: UserDefaults) -> [Self] {
@@ -47,6 +48,11 @@ import Foundation
         add(.recording, "takeSplitRule", "Split take files", TakeFilePolicy.Rule.single.rawValue)
         add(.recording, "takeSplitSeconds", "Seconds per part", 3600)
         add(.recording, "takeSplitMB", "Maximum MB per part", 1000)
+        add(.storage, "waveformCacheMiB", "Waveform cache (MiB)", 32, "memory budget")
+        add(.storage, "sessionRetention", "Keep waveform sessions", 0, "local retention undo")
+        add(.storage, "eventRetention", "Keep recorded levels and warnings", 0, "local retention history")
+        add(.storage, "analysisRetention", "Keep recorded captions and sound analysis", 0, "local retention transcripts")
+        add(.storage, "keepRecordingHistory", "Save recording history with new takes", true, "local speech warnings")
         return entries
     }
 }

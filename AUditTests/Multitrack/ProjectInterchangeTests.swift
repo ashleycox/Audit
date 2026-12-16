@@ -70,6 +70,12 @@ struct ProjectInterchangeTests {
                                          start: 0, source: 0, duration: 48000, available: 48000, channels: 2)
         importer.timeline = ExchangeTimeline(rate: 48000, lanes: [.init(name: "Stereo", clips: [item])],
                                             markers: [.init(frame: 12000, name: "Verse")])
+        var review = try MediaReview(#require(importer.timeline))
+        review.sources[0].candidates = ["Music", "Rehearsal"].map { folder in
+            MediaReview.Candidate(url: URL(filePath: "/" + folder + "/audit-demo.wav"), frames: 48_000,
+                                  detail: "48,000 frames · 2 ch · 48,000 Hz")
+        }
+        importer.reviewMedia = review
         try inspectEditSheet(InterchangeView(model: importer), "import-timeline", 760, 548)
     }
 }
@@ -165,5 +171,91 @@ extension ProjectInterchangeTests {
             #expect(reopened.duration == 2389)
             if render == .clips { #expect(reopened.tracks[0].regions[0].start == 110) }
         }
+    }
+}
+
+extension ProjectInterchangeTests {
+    @Test func ambiguousAndShortMediaKeepIndependentChoicesOnRetry() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ name: String, count: Int, level: Float) throws -> URL {
+            let url = root.appending(path: name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try AudioFiles.write(AudioClip(samples: [Array(repeating: level, count: count)], sampleRate: 48_000), to: url, encoding: .wave)
+            return url
+        }
+        let file = root.appending(path: "Test.otio")
+        let voice = try write("B/Voice.wav", count: 128, level: 0.5)
+        _ = try write("A/Voice.wav", count: 128, level: 0.125)
+        _ = try write("A/Music.wav", count: 63, level: -0.5)
+        let clips = ["Voice", "Music"].enumerated().map { index, name in
+            ExchangeTimeline.Clip(title: name, url: root.appending(path: "Previous/" + name + ".wav"),
+                                  start: index * 64, source: 0, duration: 64, available: 128, channels: 1)
+        }
+        let timeline = ExchangeTimeline(rate: 48_000, lanes: [.init(name: "Take", clips: clips, length: 128)])
+        var result = try await MediaReview(timeline).checking(beside: file, folder: root)
+        #expect(result.unresolved == 2)
+        #expect(result.sources[0].candidates.first?.issue?.contains("Too short by 1") == true)
+        #expect(result.sources[1].candidates.count == 2)
+        await #expect(throws: TimelineFailure.self) { try await timeline.project(beside: file, using: result) }
+        result.sources[1].choose(voice)
+        let music = try write("C/Bed.wav", count: 128, level: -0.25)
+        result = try await result.checking(replacement: (clips[1].url, music))
+        result = try await result.checking(folder: root)
+        #expect(result.ready)
+        let project = try await timeline.project(beside: file, using: result)
+        let regions = project.tracks[0].regions
+        #expect(project.assets[regions[0].asset]?.interleaved(0..<1) == [0.5])
+        #expect(project.assets[regions[1].asset]?.interleaved(0..<1) == [-0.25])
+        try FileManager.default.removeItem(at: voice)
+        _ = try write("B/Voice.wav", count: 128, level: 0.75)
+        await #expect(throws: TimelineFailure.self) { try await timeline.project(beside: file, using: result) }
+        let retry = try await result.checking()
+        #expect(retry.sources[0].selected?.url == music && retry.sources[1].selected == nil)
+        try FileManager.default.removeItem(at: root.appending(path: "A/Voice.wav"))
+        let rechecked = try await retry.checking()
+        #expect(rechecked.sources[1].selected == nil)
+    }
+
+    @Test func restoringRackRequiresDryAudioAndPreservesItsBroadcastClock() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try recording()
+        let id = project.tracks[0].regions[0].asset
+        let source = try #require(project.assets[id])
+        let step = RackStep(processor: .effect(.init(title: WaveEffect.invert.rawValue, values: [:])),
+                            ranges: [500..<1500], channels: [1])
+        var wet = try await RackPlan(steps: [step]).render(source)
+        wet.sourceFormat = source.sourceFormat
+        project.assets[id] = wet
+        let document = root.appending(path: "Project.auditproject")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try TimelineArchive.write(project, to: document)
+        let backup = root.appending(path: "Backup")
+        try FileManager.default.moveItem(at: document.appending(path: "Media"), to: backup)
+        let incomplete = try TimelineArchive.read(from: document)
+        let result = try await MediaReview(incomplete).checking(folder: backup)
+        #expect(result.ready)
+        let repaired = try await TimelineArchive.relink(result, in: incomplete)
+        let restored = try #require(repaired.assets[id])
+        #expect(restored.rack?.dry.interleaved(512..<513) == source.interleaved(512..<513))
+        #expect(restored.sourceFormat?.broadcastReference == source.sourceFormat?.broadcastReference)
+        let matched = try #require(result.sources.first?.selected)
+        try FileManager.default.removeItem(at: matched.url.appendingPathExtension("dry.caf"))
+        await #expect(throws: TimelineFailure.self) { try await TimelineArchive.relink(result, in: incomplete) }
+        let missing = try await result.checking()
+        #expect(missing.unresolved == 1)
+    }
+
+    @MainActor @Test func relinkSheetListsAllMissingSourcesWithoutEnablingEditing() throws {
+        var project = try recording()
+        let asset = project.tracks[0].regions[0].asset
+        project.assets.removeValue(forKey: asset)
+        project.missingMedia[asset] = TimelineMediaRequirement(frames: 4096, channels: 2)
+        let session = TimelineSession(speech: EditorSpeech(post: { _, _ in }))
+        session.load(project)
+        defer { session.close() }
+        try inspectEditSheet(RelinkMediaSheet(session: session), "locate-project-media", 760, 490)
+        #expect(!session.editingAvailable)
     }
 }

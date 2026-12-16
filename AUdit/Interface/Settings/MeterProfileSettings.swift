@@ -2,6 +2,9 @@ import SwiftUI
 
 struct MeterProfileSettings: View {
     @State private var signal = MeterProfile.Signal.source
+    @State private var showsExample: Bool
+
+    init(showsExample: Bool = false) { _showsExample = State(initialValue: showsExample) }
 
     static func fallback(for key: String, in defaults: UserDefaults) -> String? {
         let signal = MeterProfile.Signal.allCases.first { $0 != .source && key.hasPrefix($0.key("")) } ?? .source
@@ -20,6 +23,9 @@ struct MeterProfileSettings: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("meter.signal")
+            DisclosureGroup("Meter example", isExpanded: $showsExample) {
+                MeterPreviewChoice(signal: signal).id(signal)
+            }.accessibilityIdentifier("meter.example")
             MeterProfileFields(signal: signal).id(signal)
         }
         .onSettingsReveal { key in
@@ -34,6 +40,7 @@ struct MeterProfileSettings: View {
 
 private struct MeterProfileFields: View {
     let signal: MeterProfile.Signal
+    private let preview: Bool
     @AppStorage private var linked: Bool
     @AppStorage private var style: MeterProfile.Style
     @AppStorage private var floor: Int
@@ -44,8 +51,9 @@ private struct MeterProfileFields: View {
     @AppStorage private var relative: Bool
     @AppStorage private var reference: Int
 
-    init(signal: MeterProfile.Signal) {
+    init(signal: MeterProfile.Signal, preview: Bool = false) {
         self.signal = signal
+        self.preview = preview
         _linked = AppStorage(wrappedValue: false, signal.key("linked"))
         _style = AppStorage(wrappedValue: .peak, signal.key("meterStyle"))
         _floor = AppStorage(wrappedValue: -60, signal.key("meterFloor"))
@@ -58,6 +66,39 @@ private struct MeterProfileFields: View {
     }
 
     var body: some View {
+        if preview {
+            example
+        } else {
+            fields
+        }
+    }
+
+    /// A silent example expressed on the meter's own scale. The RMS example
+    /// combines a 50 ms pulse with a much quieter tail, so different windows
+    /// produce different readings without opening an audio device.
+    private var example: some View {
+        var profile = MeterProfile()
+        profile.style = style
+        profile.floor = floor
+        profile.relative = relative
+        profile.reference = reference
+        profile.averageMS = average
+        let pulse = min(1, 50 / Float(max(1, average)))
+        let level: Float = switch style {
+        case .peak: 0.125
+        case .rms: sqrt(0.125 * 0.125 * pulse + 0.01 * 0.01 * (1 - pulse))
+        case .truePeak: 0.125 * sqrt(2)
+        case .momentary: 0.05
+        }
+        let label = profile.measurementName + " · Hold " + profile.label(0.75)
+        return VStack(alignment: .leading, spacing: 6) {
+            EditorPeakMeter(name: "Example", current: level, held: 0.75, showsNumber: true, profile: profile)
+            Text(label).font(.callout).foregroundStyle(.secondary)
+            Text("Scale from \(floor) to 0 \(style.unit)").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var fields: some View {
         let name = signal.rawValue
         if signal != .source {
             Toggle("Use source settings for \(name.lowercased()) meters", isOn: $linked)
@@ -111,5 +152,20 @@ private struct MeterProfileFields: View {
         case .track: "Track meters read the louder side after track gain and pan. Changes apply on the next playback."
         case .master: "Master meters read each side of the final mix before listening controls. Changes apply on the next playback."
         }
+    }
+}
+
+private struct MeterPreviewChoice: View {
+    let signal: MeterProfile.Signal
+    @AppStorage private var linked: Bool
+
+    init(signal: MeterProfile.Signal) {
+        self.signal = signal
+        _linked = AppStorage(wrappedValue: false, signal.key("linked"))
+    }
+
+    var body: some View {
+        let selected = signal != .source && linked ? MeterProfile.Signal.source : signal
+        MeterProfileFields(signal: selected, preview: true).id(selected)
     }
 }

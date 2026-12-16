@@ -8,13 +8,16 @@ struct RecordingHistorySheet: View {
     @State private var filter: RecordingHistory.Entry.Kind?
     @State private var selection: UUID?
     @State private var status = ""
+    @State private var restoring = false
+    @State private var archiving = false
     @State private var playing = false
     @State private var player = AudioTransport()
     @State private var job: Task<Void, Never>?
 
-    init(take: RecoverableTake, filter: RecordingHistory.Entry.Kind? = nil) {
+    init(take: RecoverableTake, filter: RecordingHistory.Entry.Kind? = nil, event: UUID? = nil) {
         self.take = take
         _filter = State(initialValue: filter)
+        _selection = State(initialValue: event)
     }
 
     private var rows: [RecordingHistory.Entry] {
@@ -25,7 +28,11 @@ struct RecordingHistorySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Recording history").font(.title2.bold())
-            Text(take.id.lastPathComponent).foregroundStyle(.secondary)
+            Text(take.id.lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+            Text(take.account).font(.callout).monospacedDigit().textSelection(.enabled)
+            if !take.hasHistory, take.recentEvents != nil {
+                Text("These events are available only during this session.").foregroundStyle(.secondary)
+            }
             Picker("Show events", selection: $filter) {
                 Text("All events").tag(nil as RecordingHistory.Entry.Kind?)
                 ForEach(RecordingHistory.Entry.Kind.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
@@ -42,6 +49,16 @@ struct RecordingHistorySheet: View {
             } else if status.isEmpty { ProgressView("Reading history…") }
             if !status.isEmpty { Text(status).textSelection(.enabled) }
             HStack {
+                Button("Restore to Project…") { stop(); restoring = true }
+                    .disabled(archiving).accessibilityIdentifier("history.restore")
+                Button("Archive Take…") {
+                    stop()
+                    TakeArchive.choose(take, busy: $archiving, message: $status)
+                }.disabled(archiving).accessibilityIdentifier("history.archive")
+                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([take.audio]) }
+                    .accessibilityIdentifier("history.reveal")
+            }
+            HStack {
                 Button(playing ? "Stop Audition" : "Audition Event") {
                     if playing { stop() } else { listen() }
                 }.disabled(selected == nil && !playing).accessibilityIdentifier("history.audition")
@@ -49,14 +66,16 @@ struct RecordingHistorySheet: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("history.done")
             }
         }
-        .padding(16).frame(minWidth: 360, minHeight: 310)
+        .padding(16).frame(minWidth: 456, minHeight: 464)
+        .sheet(isPresented: $restoring) { RestoreTakeSheet(take: take) }
         .shortcutScope("Recording History")
         .task {
             do {
                 history = try await RecordingHistory.read(take)
-                selection = rows.first?.id
+                if !rows.contains(where: { $0.id == selection }) { selection = rows.first?.id }
             } catch { status = error.localizedDescription }
         }
+        .onChange(of: selection) { stop() }
         .onChange(of: filter) { selectFirst() }
         .onDisappear { stop() }
     }
@@ -90,5 +109,23 @@ struct RecordingHistorySheet: View {
         let start = point ? max(0, row.range.lowerBound - Int(rate / 4)) : row.range.lowerBound
         let end = point ? row.range.upperBound + min(total - row.range.upperBound, Int(rate * 0.75)) : row.range.upperBound
         return try parts.excerpt(start..<end, selecting: row.channelRange)
+    }
+}
+
+@MainActor enum TakeArchive {
+    static func choose(_ take: RecoverableTake, busy: Binding<Bool>, message: Binding<String>) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard panel.runModal() == .OK, let parent = panel.url else { return }
+        busy.wrappedValue = true
+        message.wrappedValue = "Copying and verifying all take files…"
+        Task {
+            defer { busy.wrappedValue = false }
+            do {
+                try await TakeRecovery.archive(take, under: parent)
+                message.wrappedValue = take.finished ? "Archive verified." : "Archive verified. The original recovery files have been kept."
+            } catch { message.wrappedValue = error.localizedDescription }
+        }
     }
 }

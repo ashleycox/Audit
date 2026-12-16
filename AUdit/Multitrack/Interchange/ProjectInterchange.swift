@@ -44,9 +44,16 @@ struct ExchangeTimeline: Sendable {
         return URL(fileURLWithPath: text.removingPercentEncoding ?? text, relativeTo: file.deletingLastPathComponent()).standardizedFileURL
     }
 
-    /// Resolve moved consolidated media beside the document before trying
-    /// the original absolute URL. Never fetch network URLs on import.
-    @concurrent func project(beside file: URL) async throws -> TimelineProject {
+    /// Always open the reviewed files. Do not resolve names again at the
+    /// point of import, even when another copy has appeared beside the XML.
+    @concurrent func project(beside file: URL, using reviewed: MediaReview? = nil) async throws -> TimelineProject {
+        let review: MediaReview
+        if let reviewed { review = reviewed }
+        else { review = try await MediaReview(self).checking(beside: file) }
+        guard review.ready, review.rate == Double(rate) else {
+            throw TimelineFailure.invalid("Resolve missing or conflicting media before opening the timeline.")
+        }
+        let decisions = Dictionary(uniqueKeysWithValues: review.sources.map { ($0.id, $0) })
         guard (1...768000).contains(rate), !lanes.isEmpty else { throw AudioEditError.invalidFormat }
         guard lanes.contains(where: { !$0.clips.isEmpty }) else { throw TimelineFailure.invalid("The timeline contains no audio clips.") }
         var result = TimelineProject(sampleRate: Double(rate))
@@ -55,18 +62,17 @@ struct ExchangeTimeline: Sendable {
             var track = TimelineTrack(name: lane.name, retainedEnd: lane.length)
             for item in lane.clips {
                 try Task.checkCancellation()
-                let nearby = file.deletingLastPathComponent().appending(path: "Media").appending(path: item.url.lastPathComponent)
-                let isPackaged = item.url.deletingLastPathComponent().lastPathComponent == "Media"
-                let preferNearby = isPackaged && FileManager.default.fileExists(atPath: nearby.path)
-                let url = preferNearby || !FileManager.default.fileExists(atPath: item.url.path) ? nearby : item.url
+                guard let decision = decisions[item.url.standardizedFileURL]?.selected else {
+                    throw TimelineFailure.invalid("Locate the audio for “" + item.title + "”.")
+                }
+                let url = decision.url
                 let id: UUID
                 if let existing = ids[url]?.first(where: { $0.0 == item.channelMap }) {
                     id = existing.1
                 } else {
-                    guard FileManager.default.fileExists(atPath: url.path) else {
-                        throw TimelineFailure.invalid("Missing media “" + item.url.lastPathComponent + "”. Put it in the Media folder beside the interchange file and try again.")
-                    }
+                    try decision.check()
                     let audio = try AudioFiles.read(url)
+                    try decision.check()
                     let selected = item.channelMap.isEmpty ? audio : try audio.selectingChannels(item.channelMap)
                     let media = try selected.converted(toSampleRate: Double(rate), channels: selected.channelCount)
                     id = UUID()

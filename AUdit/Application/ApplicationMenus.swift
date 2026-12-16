@@ -57,6 +57,10 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         InterfaceShortcuts.shared.register(MarkerSelectionSheet.shortcutTargets)
         InterfaceShortcuts.shared.register(NamedRangesView.shortcutTargets)
         InterfaceShortcuts.shared.register(NamedRangeNameSheet.shortcutTargets)
+        InterfaceShortcuts.shared.register(BatchReviewView.targets)
+        InterfaceShortcuts.shared.register(MacroReviewView.targets)
+        InterfaceShortcuts.shared.register(EditTargetSheet.targets)
+        InterfaceShortcuts.shared.register(MediaReviewView.targets)
         InterfaceShortcuts.shared.register(NavigationFields.rangeBoundsShortcutTargets)
         InterfaceShortcuts.shared.register(ExportRangeFields.namedRangeShortcutTargets)
         InterfaceShortcuts.shared.register(DeliveryVerificationShortcuts.targets)
@@ -776,7 +780,8 @@ extension ApplicationMenus {
         guard let window = keyWindow(), validateMenuItem(sender), let menu = sender.menu else { return }
         let panel = NSPanel()
         panel.title = EditMacroView.title
-        panel.contentViewController = ShortcutSurface.hosting(EditMacroView(library: EditMacro.load(shortcuts.defaults)) { [weak self] macros in
+        let workspace = (window.windowController?.document as? NSDocument).map { AnalysisWindows.model($0) }
+        panel.contentViewController = ShortcutSurface.hosting(EditMacroView(library: EditMacro.load(shortcuts.defaults), workspace: workspace) { [weak self] macros in
             guard let self else { return }
             shortcuts.defaults.set(try JSONEncoder().encode(macros), forKey: EditMacro.storage)
             populateMacros(menu)

@@ -9,9 +9,11 @@ struct RecordingWarningReview {
 
     let sampleRate: Double
     let warnings: [Warning]
+    let take: RecoverableTake?
 
     init?(history: RecordingHistory, position: (RecordingHistory.Entry) -> Int?) {
         sampleRate = history.sampleRate
+        take = history.take
         warnings = history.entries.filter { $0.kind == .warning }.map { Warning(event: $0, position: position($0)) }
         if warnings.isEmpty { return nil }
     }
@@ -65,6 +67,7 @@ struct RecordingWarningReviewSheet: View {
     let dismiss: () -> Void
     let go: (Int) -> Void
     @State private var selection: UUID?
+    @State private var reviewTake = false
 
     private var position: Int? {
         guard canGo else { return nil }
@@ -93,6 +96,10 @@ struct RecordingWarningReviewSheet: View {
                 Button("Go to Warning") { if let position { go(position) } }
                     .disabled(position == nil).keyboardShortcut(.defaultAction).accessibilityIdentifier("recording.goToWarning")
                     .helpTag("Close this sheet and move the playhead to the selected warning.")
+                if let take = review.take {
+                    Button("Review Take…") { reviewTake = true }.accessibilityIdentifier("recording.reviewTake")
+                        .sheet(isPresented: $reviewTake) { RecordingHistorySheet(take: take, filter: .warning, event: selection) }
+                }
                 Spacer()
                 Button("Done", action: dismiss).keyboardShortcut(.cancelAction).accessibilityIdentifier("recording.warningReviewDone")
                     .helpTag("Close the recording warnings.")

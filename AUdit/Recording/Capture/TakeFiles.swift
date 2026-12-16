@@ -188,7 +188,8 @@ struct TakeSegments {
         rate = hz
         channels = width
         bytes = size
-        incomplete = loaded.count != expected
+        let health = TakeHealth.read(in: folder)
+        incomplete = loaded.count != expected || health.map { $0.frames != count || $0.parts != loaded.count } == true
     }
 
     func audio(at targetRate: Double? = nil) throws -> AudioClip {

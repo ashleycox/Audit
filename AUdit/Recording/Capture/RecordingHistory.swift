@@ -20,6 +20,8 @@ struct RecordingHistory: Codable, Sendable {
     var entries: [Entry]
     var track: UUID?
     var language: String?
+    var take: RecoverableTake?
+    private enum CodingKeys: CodingKey { case sampleRate, entries, track, language }
 
     func landmarks(at origin: Int, advance: Int, in destination: Range<Int>, rate: Double, sourceTrack: UUID? = nil) -> [AudioLandmark] {
         guard rate.isFinite, rate > 0, sampleRate.isFinite, sampleRate > 0 else { return [] }
@@ -43,6 +45,7 @@ struct RecordingHistory: Codable, Sendable {
 
     static func location(in folder: URL) -> URL { folder.appending(path: "Recording History.json") }
     @concurrent static func read(_ take: RecoverableTake) async throws -> Self {
+        if let rows = take.recentEvents, let rate = take.recentRate { return Self(sampleRate: rate, entries: rows) }
         let history = try JSONDecoder().decode(Self.self, from: Data(contentsOf: location(in: take.id)))
         guard history.sampleRate.isFinite, history.sampleRate > 0,
               history.entries.allSatisfy({ $0.range.lowerBound >= 0 && !$0.channelRange.isEmpty && $0.channelRange.lowerBound >= 0 }) else { throw AudioEditError.invalidFormat }

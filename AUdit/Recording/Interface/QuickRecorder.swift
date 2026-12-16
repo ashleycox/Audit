@@ -221,7 +221,7 @@ extension RecordingSession: QuickRecordingCapture {
             do {
                 let result = try await input.finishQuick(interrupted: warning != nil)
                 if result.history?.entries.contains(where: { $0.kind == .warning }) == true {
-                    recentWarningTake = RecoverableTake(id: result.recoveryFolder, date: .now, seconds: seconds, bytes: 0,
+                    recentWarningTake = result.history?.take ?? RecoverableTake(id: result.recoveryFolder, date: .now, seconds: seconds, bytes: 0,
                                                         finished: warning == nil, hasHistory: true)
                 } else { recentWarningTake = nil }
                 speech.report(.transport, state: .stopped, text: "Quick recording stopped")

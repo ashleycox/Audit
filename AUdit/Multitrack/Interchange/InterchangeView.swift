@@ -39,6 +39,9 @@ import UniformTypeIdentifiers
     var rate = 48000
     var file: URL?
     var timeline: ExchangeTimeline?
+    var reviewMedia: MediaReview?
+    var checkingMedia = false
+    var canOpen: Bool { task == nil && !checkingMedia && timeline != nil && reviewMedia?.ready == true }
     var message = ""
     var output: URL?
     var task: Task<Void, Never>?
@@ -106,19 +109,23 @@ import UniformTypeIdentifiers
 
     func inspect() {
         timeline = nil
+        reviewMedia = nil
         guard let file else { return }
         run { [self] in
             let list = try await ProjectInterchange.read(file, rate: rate)
             try Task.checkCancellation()
             guard list.lanes.contains(where: { !$0.clips.isEmpty }) else { throw TimelineFailure.invalid("No supported audio tracks were found.") }
+            let review = try await MediaReview(list).checking(beside: file)
+            try Task.checkCancellation()
+            reviewMedia = review
             timeline = list
         }
     }
 
     func open() {
-        guard let file, let timeline else { return }
+        guard canOpen, let file, let timeline, let reviewMedia else { return }
         run { [self] in
-            let project = try await timeline.project(beside: file)
+            let project = try await timeline.project(beside: file, using: reviewMedia)
             try Task.checkCancellation()
             let document = TimelineDocument()
             document.fileType = SoundDocument.projectType
@@ -172,17 +179,20 @@ struct InterchangeView: View {
                     exportOptions(project)
                 } else {
                     HStack {
-                        Button("Choose Timeline…") { model.choose() }
+                        Button("Choose Timeline…") { model.choose() }.accessibilityIdentifier("mediaReview.choose")
                         Text(model.file?.lastPathComponent ?? "FCPXML, AAF or OTIO").lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Picker("Project rate", selection: $model.rate) {
                             ForEach([32000, 44100, 48000, 88200, 96000, 176400, 192000], id: \.self) { Text("\($0) Hz") }
-                        }.fixedSize().onChange(of: model.rate) { model.inspect() }
-                    }
+                        }.fixedSize().accessibilityIdentifier("mediaReview.rate").onChange(of: model.rate) { model.inspect() }
+                    }.disabled(model.checkingMedia)
                     if let list = model.timeline {
                         let count = list.lanes.reduce(0) { $0 + $1.clips.count }
                         Text([quantity(list.lanes.count, "track"), quantity(count, "clip"), quantity(list.markers.count, "marker")].joined(separator: " · "))
-                        report(list.warnings + list.lanes.map { $0.name + " · " + quantity($0.clips.count, "clip") })
+                        if let review = Binding($model.reviewMedia) {
+                            MediaReviewView(review: review, checking: $model.checkingMedia, file: model.file,
+                                            warnings: list.warnings + list.lanes.map { $0.name + " · " + quantity($0.clips.count, "clip") })
+                        }
                     } else {
                         Text("Open an audio timeline as a new project. Keep the referenced recordings with the interchange file.")
                             .foregroundStyle(.secondary)
@@ -203,8 +213,9 @@ struct InterchangeView: View {
                     Button("Done") { model.close() }.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Cancel") { model.close() }.keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier(model.project == nil ? "mediaReview.cancel" : "Cancel")
                     if model.project == nil {
-                        Button("Open Project") { model.open() }.disabled(model.timeline == nil || model.task != nil)
+                        Button("Open Project") { model.open() }.disabled(!model.canOpen).accessibilityIdentifier("mediaReview.open")
                     } else {
                         Button("Export…") { model.export() }.disabled(!model.canExport)
                     }

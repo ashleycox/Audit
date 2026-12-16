@@ -4,6 +4,7 @@ import Foundation
 /// title changes (for example while a loopback test is running).
 @MainActor enum RecordingShortcutCatalogue {
     private static let fields: [(String, String, String)] = [
+        ("meter.example", "Meter example", "Activate"),
         ("recording.warningType", "Recording type", "Activate"),
         ("equipment.expand", "Equipment roles", "Activate"),
         ("equipment.name", "Role name", "Focus"),
@@ -28,7 +29,8 @@ import Foundation
     ]
 
     static func isStable(_ id: String) -> Bool {
-        id.hasPrefix("recordPath.") || id == "recording.warningType" || id.hasPrefix("equipment.") || id.hasPrefix("calibration.") ||
+        id == "meter.example" || id.hasPrefix("storage.") || ["history.restore", "history.archive", "history.reveal", "recording.reviewTake"].contains(id) ||
+            id.hasPrefix("recordPath.") || id == "recording.warningType" || id.hasPrefix("equipment.") || id.hasPrefix("calibration.") ||
             id.hasPrefix("quickRecording.suggest") || id == "quickRecording.loadTrigger"
     }
 
@@ -49,6 +51,16 @@ import Foundation
         }
         for (id, title) in [("check", "Check or finish checking inputs"), ("refresh", "Refresh"), ("done", "Done")] {
             result.insert(.init(kind: "control", context: "Recording Path", name: "recordPath." + id, action: "Activate", label: title))
+        }
+        for (id, title) in [("restore", "Restore to Project…"), ("archive", "Archive Take…"), ("reveal", "Reveal in Finder")] {
+            result.insert(.init(kind: "control", context: "Recording History", name: "history." + id, action: "Activate", label: title))
+        }
+        result.insert(.init(kind: "control", context: "Recording Warnings", name: "recording.reviewTake", action: "Activate", label: "Review Take…"))
+        for scope in ["AUdit Settings", "Project Settings"] {
+            result.insert(.init(kind: "control", context: scope, name: "storage.review", action: "Activate", label: "Review Local Storage…"))
+        }
+        for (id, title) in [("clear", "Clear Waveform Cache"), ("refresh", "Refresh"), ("done", "Done")] {
+            result.insert(.init(kind: "control", context: "Local Storage", name: "storage." + id, action: "Activate", label: title))
         }
         return result
     }

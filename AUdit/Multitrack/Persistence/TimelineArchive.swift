@@ -64,20 +64,7 @@ enum TimelineArchive {
                     // manifest. The archived CAF keeps sample bytes independently of layout and cue
                     // edits.
                     var clip = try AudioFiles.read(url)
-                    // The archived PCM owns its sample packing. Bring back only
-                    // the clock metadata not carried by that CAF payload.
-                    if let broadcast = requirement.broadcast { clip.sourceFormat?.containerTags["bext"] = broadcast }
-                    clip.sourceFormat?.xmlReference = requirement.xmlReference
-                    clip.sourceFormat?.clockOverflow = requirement.clockOverflow
-                    if let rack = requirement.rack {
-                        try rack.validate(for: clip)
-                        let dry = try LinearPCM.read(url.appendingPathExtension("dry.caf"))
-                        try check(dry, requirement: requirement, rate: project.sampleRate)
-                        clip.rack = RackSnapshot(plan: rack, dry: dry)
-                    }
-                    if let layout = requirement.speakerLayout { clip.sourceFormat?.channelLayout = layout }
-                    if let cues = requirement.cues { clip.cuePoints = cues }
-                    try check(clip, requirement: requirement, rate: project.sampleRate)
+                    try restore(&clip, at: url, requirement: requirement, rate: project.sampleRate)
                     project.assets[id] = clip
                     if let original, let bytes = TimelinePCM.archivedByteCount(url, for: clip),
                        original == ArchivedTimelineMedia.Revision(at: url) {
@@ -204,6 +191,39 @@ enum TimelineArchive {
         return writes
     }
 
+    /// Loading and relinking restore the same project-only metadata. In
+    /// particular, a rendered asset alone cannot reconstruct a live rack.
+    private static func restore(_ clip: inout AudioClip, at url: URL, requirement: TimelineMediaRequirement, rate: Double) throws {
+        // The archived PCM owns its sample packing. Bring back only
+        // the clock metadata not carried by that CAF payload.
+        if let broadcast = requirement.broadcast { clip.sourceFormat?.containerTags["bext"] = broadcast }
+        clip.sourceFormat?.xmlReference = requirement.xmlReference
+        clip.sourceFormat?.clockOverflow = requirement.clockOverflow
+        if let rack = requirement.rack {
+            try rack.validate(for: clip)
+            let dry = try LinearPCM.read(url.appendingPathExtension("dry.caf"))
+            try check(dry, requirement: requirement, rate: rate)
+            clip.rack = RackSnapshot(plan: rack, dry: dry)
+        }
+        if let layout = requirement.speakerLayout { clip.sourceFormat?.channelLayout = layout }
+        if let cues = requirement.cues { clip.cuePoints = cues }
+        try check(clip, requirement: requirement, rate: rate)
+    }
+
+    @concurrent static func relink(_ review: MediaReview, in project: TimelineProject) async throws -> TimelineProject {
+        // Publish the set as one project change. If any revision changes
+        // during the read, leave all previous assets and the review intact.
+        var result = project
+        for row in review.sources {
+            guard let id = row.asset, let candidate = row.selected else { continue }
+            try Task.checkCancellation()
+            try candidate.check()
+            result = try await relink(id, in: result, to: candidate.url)
+            try candidate.check()
+        }
+        return result
+    }
+
     @concurrent static func relink(_ id: UUID, in project: TimelineProject, to url: URL) async throws -> TimelineProject {
         guard let requirement = project.missingMedia[id] else {
             throw TimelineFailure.invalid("This source has already been located.")
@@ -211,10 +231,8 @@ enum TimelineArchive {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var clip = try TimelinePCM.read(url, at: project.sampleRate)
-        if let layout = requirement.speakerLayout { clip.sourceFormat?.channelLayout = layout }
-        if let cues = requirement.cues { clip.cuePoints = cues }
         try Task.checkCancellation()
-        try check(clip, requirement: requirement, rate: project.sampleRate)
+        try restore(&clip, at: url, requirement: requirement, rate: project.sampleRate)
         var replacement = project
         replacement.assets[id] = clip
         replacement.missingMedia.removeValue(forKey: id)

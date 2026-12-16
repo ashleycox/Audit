@@ -90,8 +90,13 @@ struct WaveRecorder: View {
     let model: WaveRecorderModel
     @State private var route: RecordingRoute?
 
-    init(model: WaveRecorderModel) {
+    private let inventory: RecordingPathInventory?
+    private let didLoad: () -> Void
+
+    init(model: WaveRecorderModel, inventory: RecordingPathInventory? = nil, didLoad: @escaping () -> Void = {}) {
+        self.didLoad = didLoad
         self.model = model
+        self.inventory = inventory
         _route = State(initialValue: RecordingPreferences.route(in: model.defaults))
     }
 
@@ -101,12 +106,15 @@ struct WaveRecorder: View {
             if let limit = model.maximumDuration {
                 LabeledContent("Maximum duration", value: Duration.seconds(limit).formatted(.time(pattern: .minuteSecond(padMinuteToLength: 1, fractionalSecondsLength: 3))))
             }
-            RecordingRouteFields(route: $route, error: Binding(get: { model.error }, set: { model.error = $0 }))
+            RecordingRouteFields(route: $route, error: Binding(get: { model.error }, set: { model.error = $0 }), loadSources: {
+                if let inventory { return (inventory.inputs, inventory.inputs.first?.id) }
+                return try await RecordingRouteFields.inventory()
+            }, didLoad: didLoad)
                 .disabled(model.busy || model.active)
             if let route {
                 RecordingPathView(targets: [.init(name: model.maximumDuration == nil ? "Insert" : "Selection", route: route)],
                                   rate: model.sampleRate, defaults: model.defaults,
-                                  active: model.active ? model.meters.current : nil)
+                                  active: model.active ? model.meters.current : nil, preview: inventory)
             }
             if model.starting { RecordingLeadInView(schedule: model.cueSchedule) }
             if model.active {

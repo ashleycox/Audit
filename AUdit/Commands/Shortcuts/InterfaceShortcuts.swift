@@ -404,7 +404,8 @@ final class InterfaceShortcuts: NSObject {
                     if scope == "Playback Output", identifier.hasPrefix("playbackOutput.") || identifier == PlaybackChannelMode.key {
                         stableScope = scope
                     }
-                    else if identifier.hasPrefix("timeEntry.") { stableScope = scope }
+                    else if identifier.hasPrefix("batchReview.") || identifier.hasPrefix("macroReview.") { stableScope = scope }
+                    else if identifier.hasPrefix("editTarget.") || identifier.hasPrefix("mediaReview.") || identifier.hasPrefix("timeEntry.") { stableScope = scope }
                     else if identifier.hasPrefix("compareEdit.") { stableScope = EditComparisonView.scope }
                     else if identifier.hasPrefix("clipboards.") { stableScope = EditingSheetShortcuts.clipboards }
                     else if identifier.hasPrefix("waveform.") || identifier.hasPrefix("settingReview.") { stableScope = scope }

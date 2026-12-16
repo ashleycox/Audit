@@ -77,11 +77,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
         RecordingMenuController.shared.startObserving()
-        let retention = UserDefaults.standard.integer(forKey: "archivedTakeRetention")
-        if retention > 0 {
+        let retention = LocalRetention(.standard)
+        if retention.active {
             Task {
-                do { try await TakeRecovery.maintain(days: retention) }
-                catch { NSLog("Take backup review: %@", error.localizedDescription) }
+                let open = NSDocumentController.shared.documents.compactMap(\.fileURL)
+                let bookmark = UserDefaults.standard.data(forKey: "takesFolder")
+                do { try await retention.maintain(open: open, bookmark: bookmark) }
+                catch { NSLog("Storage review: %@", error.localizedDescription) }
             }
         }
     }

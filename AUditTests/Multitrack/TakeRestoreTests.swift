@@ -276,3 +276,170 @@ extension TakeRestoreTests {
         #expect(RecordingReadings.remaining(bytes: 4_840_000, reserve: 1_000_000, channels: 2, rate: 48_000) == 10)
     }
 }
+
+extension TakeRestoreTests {
+    @Test func interruptionLinksTheCorrectChannelToARecoverablePrefixAndVerifiedCopy() async throws {
+        let parent = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appending(path: "Recorded Takes")
+        let folder = root.appending(path: "Interview-001")
+        let archive = parent.appending(path: "Archive")
+        let first = UUID(), second = UUID()
+        let take = try fixture(in: folder, first: first, second: second)
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: false)
+        let health = TakeHealth(frames: 240, parts: 1, elapsed: 6, remainingBytes: 10_000_000, peak: 1, overloads: 1,
+                                interruption: "The input stopped delivering audio.")
+        try JSONEncoder().encode(health).write(to: folder.appending(path: "Interrupted"))
+        let warnings: [RecordingHistory.Entry] = [
+            .init(kind: .warning, range: 0..<1, text: "Input remained below the quiet threshold",
+                  source: "Host · Channel 1", channelRange: 0..<1, track: first),
+            .init(kind: .warning, range: 100..<101, text: "Input reached full scale",
+                  source: "Guest · Channel 2", channelRange: 1..<2, track: second),
+            .init(kind: .warning, range: 239..<240, text: "The input stopped delivering audio.",
+                  source: "Recording input", channelRange: 0..<1)
+        ]
+        var history = RecordingHistory(sampleRate: 48_000, entries: warnings)
+        try JSONEncoder().encode(history).write(to: RecordingHistory.location(in: folder))
+        let closed = try #require(TakeRecovery.list(in: root).first)
+        #expect(closed.finished == false && closed.health?.overloads == 1)
+        #expect(closed.account.contains("original recording stays"))
+        history.take = closed
+        let review = try #require(RecordingWarningReview(history: history, position: { $0.range.lowerBound }))
+        #expect(review.take?.id.standardizedFileURL.path == take.id.standardizedFileURL.path)
+        #expect(review.warnings[1].position == 100)
+        let excerpt = try await RecordingHistorySheet.excerpt(from: closed.audio, row: warnings[1], rate: history.sampleRate)
+        #expect(excerpt.interleaved(0..<240) == Array(repeating: -0.5, count: 240))
+        try await TakeRecovery.archive(closed, under: archive)
+        let copy = archive.appending(path: folder.lastPathComponent)
+        try TakeRecovery.verify(folder, copy: copy, requireCompletion: false)
+        #expect(throws: (any Error).self) { try TakeRecovery.verify(folder, copy: copy) }
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "Archive.bookmark").path))
+        let projected = try await RestorableTake.read(closed)
+        #expect(projected.clip.frameCount == 240 && projected.inputs.map(\.id) == [first, second])
+    }
+
+    @Test func aMissingFinalPartAndLiveLeasesPreventRetirement() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appending(path: "Take")
+        _ = try fixture(in: folder, first: UUID(), second: UUID())
+        let health = TakeHealth(frames: 480, parts: 2, elapsed: 1, remainingBytes: nil, peak: 0.7, overloads: 0, interruption: nil)
+        try JSONEncoder().encode(health).write(to: folder.appending(path: "Finished"))
+        let take = try #require(TakeRecovery.list(in: root).first)
+        #expect(take.incomplete && !take.finished && take.parts == 1)
+        do {
+            let held = try TakeRecovery.list(in: root, keepingOpen: true)
+            withExtendedLifetime(held) {
+                #expect(TakeUse.claim(folder, exclusive: true) == nil)
+            }
+        }
+        let live = try #require(TakeUse.claim(folder, exclusive: true))
+        try withExtendedLifetime(live) {
+            let visible = try TakeRecovery.list(in: root)
+            #expect(visible.isEmpty)
+        }
+    }
+
+    @Test func reviewInterruptedTakeOffscreen() async throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let root = URL.temporaryDirectory.appending(path: suite)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let folder = root.appending(path: "Recorded Takes/Interview-001")
+        _ = try fixture(in: folder, first: UUID(), second: UUID())
+        defaults.set(try WorkingFolders.bookmark(for: root), forKey: "takesFolder")
+        let samples = try AudioClip.silence(frames: 48_000 * 12, sampleRate: 48_000, channels: 2)
+        try FileManager.default.removeItem(at: folder.appending(path: "Take.caf"))
+        try TimelinePCM.write(samples, to: folder.appending(path: "Take.caf"))
+        let reason = "The recording input stopped delivering audio."
+        let health = TakeHealth(frames: samples.frameCount, parts: 1, elapsed: 15, remainingBytes: 20_000_000_000, peak: 1,
+                                overloads: 1, interruption: reason)
+        try JSONEncoder().encode(health).write(to: folder.appending(path: "Interrupted"))
+        let warnings: [RecordingHistory.Entry] = [
+            .init(kind: .warning, range: 0..<1, text: "Input remained below the quiet threshold",
+                  source: "Host · Channel 1", channelRange: 0..<1),
+            .init(kind: .warning, range: 264_000..<264_001, text: "Input reached full scale",
+                  source: "Guest · Channel 2", channelRange: 1..<2),
+            .init(kind: .warning, range: 575_999..<576_000, text: reason, source: "Recording input", channelRange: 0..<1)
+        ]
+        let history = RecordingHistory(sampleRate: 48_000, entries: warnings)
+        try JSONEncoder().encode(history).write(to: RecordingHistory.location(in: folder))
+        let take = try #require(TakeRecovery.list(in: folder.deletingLastPathComponent()).first)
+        let event = RecordingHistorySheet(take: take, filter: .warning, event: warnings[1].id)
+        let events = NSWindow(contentViewController: ShortcutSurface.hosting(event))
+        let browser = NSWindow(contentViewController: ShortcutSurface.hosting(RecoveryBrowser(defaults: defaults)))
+        for window in [events, browser] { window.isReleasedWhenClosed = false }
+        defer { events.close(); browser.close() }
+        browser.setContentSize(.init(width: 540, height: 460))
+        events.setContentSize(.init(width: 500, height: 536))
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !InterfaceShortcuts().controls(in: browser).contains(where: { $0.target.title.contains("Recording History") }) {
+            try #require(ContinuousClock.now < deadline)
+            browser.contentView?.layoutSubtreeIfNeeded()
+            events.contentView?.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            try captureQualityWindow(browser, name: "take-recovery-\(appearance.rawValue)", appearance: appearance)
+            try captureQualityWindow(events, name: "take-events-\(appearance.rawValue)", appearance: appearance)
+        }
+    }
+}
+
+extension TakeRestoreTests {
+    @Test func retentionSeparatesLocalWarningsFromAnalysisAndProtectsOpenOrInterruptedTakes() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let parent = URL.temporaryDirectory.appending(path: suite)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appending(path: "Recorded Takes")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let bookmark = try WorkingFolders.bookmark(for: parent)
+        let entries: [RecordingHistory.Entry] = [
+            .init(kind: .warning, range: 0..<1, text: "Quiet", source: "Host", channelRange: 0..<1),
+            .init(kind: .cue, range: 0..<1, text: "User cue", source: "Host", channelRange: 0..<1),
+            .init(kind: .caption, range: 0..<100, text: "Hello", source: "Host", channelRange: 0..<1)
+        ]
+        let history = RecordingHistory(sampleRate: 48_000, entries: entries)
+        func prepare(_ name: String, complete: Bool) throws -> RecoverableTake {
+            let take = try fixture(in: root.appending(path: name), first: UUID(), second: UUID())
+            if complete { try Data().write(to: take.id.appending(path: "Finished")) }
+            try JSONEncoder().encode(history).write(to: RecordingHistory.location(in: take.id))
+            return take
+        }
+        let finished = try prepare("Finished", complete: true)
+        let interrupted = try prepare("Interrupted", complete: false)
+        let busy = try prepare("Open", complete: true)
+        let lock = try #require(TakeUse.claim(busy.id))
+        defer { withExtendedLifetime(lock) {} }
+        #expect(!LocalRetention(defaults).active)
+        defaults.set(7, forKey: "eventRetention")
+        defaults.set(30, forKey: "analysisRetention")
+        let policy = LocalRetention(defaults)
+        try await policy.maintain(open: [], bookmark: bookmark, now: Date.now.addingTimeInterval(8 * 86400))
+        let early = try await RecordingHistory.read(finished)
+        #expect(early.entries.map(\.kind) == [.cue, .caption])
+        try await policy.maintain(open: [], bookmark: bookmark, now: Date.now.addingTimeInterval(31 * 86400))
+        let late = try await RecordingHistory.read(finished)
+        #expect(late.entries.map(\.kind) == [.cue])
+        for protected in [interrupted, busy] {
+            let kept = try await RecordingHistory.read(protected)
+            #expect(kept.entries == entries)
+        }
+        for take in [finished, interrupted, busy] { #expect(FileManager.default.fileExists(atPath: take.audio.path)) }
+    }
+
+    @Test func cachePruningPreservesSourceSamplesAndReportsTheRemainingBudget() async throws {
+        let cache = WaveformPeakCache(byteLimit: 1_048_576)
+        let clip = try AudioClip(samples: [[Float](repeating: 0.4, count: 1000)], sampleRate: 48_000)
+        let first = try await cache.peaks(clip: clip, range: 0..<1000, width: 8)
+        #expect(await cache.usage.bytes > 0)
+        await cache.clear(limit: 0)
+        #expect(await cache.usage.bytes == 0)
+        let second = try await cache.peaks(clip: clip, range: 0..<1000, width: 8)
+        #expect(first.channels[0][0].high == second.channels[0][0].high)
+        #expect(await cache.usage.limit == 0)
+        #expect(await cache.usage.bytes == 0)
+    }
+}

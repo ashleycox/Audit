@@ -297,19 +297,36 @@ final class TimelineSession {
 
     func relink(_ id: UUID, to url: URL) {
         guard !busy, project.missingMedia[id] != nil else { return }
+        repair { try await TimelineArchive.relink(id, in: $0, to: url) }
+    }
+
+    var relinkIssue: String?
+
+    func relink(_ review: MediaReview, completion: @escaping @MainActor () -> Void) {
+        guard !busy, review.sources.contains(where: { $0.selected != nil }) else { return }
+        repair(completion: completion) { try await TimelineArchive.relink(review, in: $0) }
+    }
+
+    private func repair(completion: (@MainActor () -> Void)? = nil,
+                        load: @escaping @MainActor (TimelineProject) async throws -> TimelineProject) {
         busy = true
+        relinkIssue = nil
         let original = project
         operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
-                var repaired = try await TimelineArchive.relink(id, in: original, to: url)
+                var repaired = try await load(original)
                 try Task.checkCancellation()
                 guard let self else { return }
                 repaired.preferences = self.project.preferences
                 self.project = repaired
                 self.onChange?()
                 self.onRelink?()
-            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+                completion?()
+            } catch is CancellationError {} catch {
+                if completion != nil { self?.relinkIssue = error.localizedDescription }
+                else { self?.errorMessage = error.localizedDescription }
+            }
         }
     }
 

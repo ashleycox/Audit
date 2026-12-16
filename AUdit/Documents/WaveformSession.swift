@@ -337,6 +337,7 @@ extension WaveformSession {
         let bytes: Int64
         let steps: Int
         let protection: String?
+        let allowsAutomaticRetirement: Bool
         fileprivate let stamp: Identity
     }
 
@@ -356,10 +357,15 @@ extension WaveformSession {
                       info.isDirectory == true, info.isSymbolicLink != true else { continue }
                 let isRack = root == racks
                 let summary: (String?, Int)
+                var safeToExpire = false
                 if isRack, let rack = try? LocalAudioPackage.load(SavedRack.self, in: directory) {
                     summary = (rack.filename, rack.plan.steps.count)
                 } else if !isRack, let session = try? LocalAudioPackage.load(Manifest.self, in: directory) {
                     summary = (session.filename, max(0, session.states.count - 1))
+                    // A user can review old undo groups in the browser.
+                    // Automatic maintenance additionally protects pending
+                    // edits and dry media anywhere in the history.
+                    safeToExpire = session.decisions.isEmpty && session.states.allSatisfy { $0.original == nil && $0.rack == nil }
                 } else { continue }
                 let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])
                 let bytes = try files.reduce(Int64.zero) { total, file in
@@ -369,7 +375,9 @@ extension WaveformSession {
                     protected.contains(directory.standardizedFileURL) ? "Open in AUdit" : nil
                 items.append(.init(id: directory, name: summary.0 ?? "Earlier session " + key.prefix(8),
                                    modified: info.contentModificationDate ?? .distantPast, bytes: bytes, steps: summary.1,
-                                   protection: protection, stamp: try Identity(directory)))
+                                   protection: protection, allowsAutomaticRetirement: protection == nil && safeToExpire
+                                       && files.allSatisfy { !$0.lastPathComponent.hasSuffix(".dry.caf") },
+                                   stamp: try Identity(directory)))
             }
         }
         return items.sorted { $0.modified > $1.modified }

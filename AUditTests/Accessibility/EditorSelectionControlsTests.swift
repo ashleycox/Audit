@@ -238,3 +238,53 @@ extension EditorSelectionControlsTests {
         try captureQualityWindow(window, name: "preview-range", appearance: .aqua)
     }
 }
+
+extension EditorSelectionControlsTests {
+    @Test func reviewOfPartialDeletePredictsSilenceOnOneSideWithoutTouchingSelection() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clip = try AudioClip(samples: [[1, 2, 3, 4], [-1, -2, -3, -4]], sampleRate: 48_000)
+        let editor = EditorSession(clip: clip, displayName: "audit-demo.wav", speech: speech(defaults), defaults: defaults)
+        defer { editor.close() }
+        editor.select(1..<3)
+        editor.setChannelScope(IndexSet(integer: 0))
+        let detail = EditTargetReview(.waveform(editor))
+        #expect(detail.affected == "Left channel" && detail.excluded == "Right channel")
+        #expect(detail.resultingFrames == 4 && detail.consequence.contains("2 silent frames"))
+        try inspectEditSheet(EditTargetSheet(target: .waveform(editor)) { _ in }, "edit-target", 550, 558)
+        #expect(editor.selection == 1..<3 && editor.selectedChannels == [0])
+        let result = try ChannelEditing.replacing(in: clip, channels: [0], range: 1..<3, with:
+            AudioClip.silence(frames: 0, sampleRate: 48_000, channels: 1))
+        #expect(result.frameCount == detail.resultingFrames)
+        #expect(result.samples(channel: 0, in: 0..<4) == [1, 4, 0, 0])
+        #expect(result.samples(channel: 1, in: 0..<4) == [-1, -2, -3, -4])
+        editor.setChannelScope(nil)
+        #expect(EditTargetReview(.waveform(editor)).resultingFrames == 2)
+    }
+
+    @Test func lockedTrackOnlyBlocksReviewsThatIncludeIt() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let editor = TimelineSession(speech: speech(defaults), defaults: defaults)
+        defer { editor.close() }
+        let id = UUID()
+        let clip = try AudioClip.silence(frames: 48_000, sampleRate: 48_000, channels: 2)
+        let music = TimelineTrack(name: "Music", regions: [.init(asset: id, name: "Verse", start: 0, source: 0..<48_000)])
+        var guide = TimelineTrack(name: "Guide", retainedEnd: 36_000)
+        guide.locked = true
+        editor.load(TimelineProject(tracks: [music, guide], assets: [id: clip]))
+        editor.selectedTracks = [music.id]
+        editor.selection = 12_000..<36_000
+        let target = SelectionEndsTarget.project(editor)
+        let detail = EditTargetReview(target)
+        #expect(detail.resultingFrames == 36_000 && detail.excluded.contains("Guide (locked)"))
+        let all = EditTargetReview(target, allTracks: true)
+        #expect(all.resultingFrames == nil && all.consequence.contains("Guide (locked)"))
+        try inspectEditSheet(EditTargetSheet(target: target) { _ in }, "project-target", 550, 558)
+        #expect(editor.selectedTracks == [music.id] && editor.selection == 12_000..<36_000)
+        #expect(editor.deleteRange(all: false, action: "Delete"))
+        #expect(editor.duration == detail.resultingFrames)
+    }
+}

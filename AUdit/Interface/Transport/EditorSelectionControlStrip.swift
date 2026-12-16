@@ -67,6 +67,7 @@ struct EditorSelectionControlStrip: View {
     }
 
     @ViewBuilder private func buttons(showLabels: Bool) -> some View {
+        EditTargetButton(target: target, expanded: showLabels)
         button(.playSelection, symbol: "play.rectangle", showLabel: showLabels)
         button(.previewCut, symbol: "scissors", showLabel: showLabels)
         button(.selectionEnds, symbol: "selection.pin.in.out", showLabel: showLabels)

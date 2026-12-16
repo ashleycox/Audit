@@ -73,6 +73,9 @@ struct StorageSettings: View {
     @AppStorage("archivedTakeRetention") private var days = 0
     @AppStorage(WaveformSession.preference) private var rememberSessions = false
     @State private var managingSessions = false
+    @State private var reporting = false
+    @AppStorage("waveformCacheMiB") private var cacheBudget = 32
+    @AppStorage("keepRecordingHistory") private var keepHistory = true
     @State private var reviewing = false
     @State private var scratchSpace = ""
     @State private var recordingSpace = ""
@@ -105,6 +108,30 @@ struct StorageSettings: View {
                     if !recordingSpace.isEmpty { LabeledContent("Recording disk", value: recordingSpace) }
                     TextField("Minimum free space before recording (MB)", value: $minimum, format: .number)
                         .onSubmit { minimum = min(1_000_000, max(0, minimum)) }
+                }
+                Section("Local storage") {
+                    Button("Review Local Storage…") { reporting = true }
+                        .accessibilityIdentifier("storage.review")
+                        .sheet(isPresented: $reporting) { StorageReportView(defaults: defaults) }
+                    Toggle("Save recording history with new takes", isOn: $keepHistory)
+                        .accessibilityIdentifier("keepRecordingHistory")
+                    Text("Turn this off to keep events and captions out of new take folders. Audio and recovery information are still saved.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    SharedSetting("Waveform cache on this Mac", pane: .storage, key: "waveformCacheMiB") {
+                        TextField("Waveform cache (MiB)", value: $cacheBudget, format: .number)
+                            .accessibilityIdentifier("waveformCacheMiB")
+                            .onSubmit { cacheBudget = min(1024, max(0, cacheBudget)) }
+                            .onChange(of: cacheBudget) {
+                                guard defaults === UserDefaults.standard else { return }
+                                let budget = WaveformPeakCache.budget(in: defaults)
+                                Task { await WaveformPeakCache.shared.clear(limit: budget) }
+                            }
+                    }
+                    RetentionPicker("Keep waveform sessions", key: "sessionRetention")
+                    RetentionPicker("Keep recorded levels and warnings", key: "eventRetention")
+                    RetentionPicker("Keep recorded captions and sound analysis", key: "analysisRetention")
+                    Text("AUdit checks these limits at launch. Open sessions, pending edits, rack originals, interrupted takes and recording markers are protected.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 Section("Recovery") {
                     TextField("Document recovery interval (seconds)", value: $delay, format: .number)
@@ -173,9 +200,14 @@ struct RecoveryBrowser: View {
                 }.tag(take.id)
             }
             .accessibilityLabel("Recoverable takes")
-            if current?.hasHistory == true {
-                Button("Recording History…") { stop(); history = current }
-                    .disabled(loading).accessibilityIdentifier("recovery.history")
+            if let current { Text(current.account).font(.callout).monospacedDigit().textSelection(.enabled) }
+            HStack {
+                Button("Reveal in Finder") { if let current { NSWorkspace.shared.activateFileViewerSelecting([current.audio]) } }
+                    .disabled(current == nil)
+                if current?.hasHistory == true {
+                    Button("Recording History…") { stop(); history = current }
+                        .disabled(loading).accessibilityIdentifier("recovery.history")
+                }
             }
             HStack {
                 Button(playing ? "Stop" : "Audition") {
@@ -199,23 +231,13 @@ struct RecoveryBrowser: View {
                 }.disabled(current == nil || loading).accessibilityIdentifier("recovery.restoreProject")
                 Button("Archive Take…") {
                     guard let current else { return }
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    guard panel.runModal() == .OK, let parent = panel.url else { return }
-                    loading = true
-                    Task {
-                        do { try await TakeRecovery.archive(current, under: parent); message = "Archive verified." }
-                        catch { message = error.localizedDescription }
-                        loading = false
-                    }
-                }.disabled(current?.finished != true || loading || playing)
-                Button("Reveal in Finder") { if let current { NSWorkspace.shared.activateFileViewerSelecting([current.audio]) } }.disabled(current == nil)
+                    TakeArchive.choose(current, busy: $loading, message: $message)
+                }.disabled(current == nil || loading || playing)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if !message.isEmpty { Text(message).textSelection(.enabled) }
-        }.padding(20).frame(minWidth: 540, minHeight: 340)
+        }.padding(20).frame(minWidth: 500, minHeight: 440)
         .background(Color(nsColor: .windowBackgroundColor))
         .shortcutScope("Recoverable Takes")
         .sheet(item: $history) { take in RecordingHistorySheet(take: take) }
@@ -227,7 +249,9 @@ struct RecoveryBrowser: View {
             defer { scanning = false }
             do {
                 takes = try await TakeRecovery.review(bookmark: defaults.data(forKey: "takesFolder"),
-                                                      days: defaults.integer(forKey: "archivedTakeRetention"))
+                                                      days: defaults.integer(forKey: "archivedTakeRetention"),
+                                                      policy: LocalRetention(defaults),
+                                                      open: NSDocumentController.shared.documents.compactMap(\.fileURL))
                 selected = takes.first?.id
             } catch { message = error.localizedDescription }
         }

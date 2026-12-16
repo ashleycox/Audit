@@ -73,6 +73,10 @@ import Testing
             view.layoutSubtreeIfNeeded()
         }
         #expect(hasLatencyAndFallback())
+        window.setContentSize(.init(width: 640, height: 1120))
+        try captureQualityWindow(window, name: "settings-devices", appearance: .aqua)
+        window.setContentSize(.init(width: 490, height: 540))
+        try captureQualityWindow(window, name: "settings-devices-dark", appearance: .darkAqua)
         #expect(defaults.integer(forKey: "playbackPair") == 3 && defaults.string(forKey: "playbackDevice") == "absent interface")
         if let path = ProcessInfo.processInfo.environment["AUDIT_RECORDING_PREVIEWS"] {
             for (name, width, appearance) in [("compact", 520, NSAppearance.Name.darkAqua), ("standard", 690, .aqua)] {
@@ -354,5 +358,63 @@ extension RecordingStartupPreferenceTests {
         #expect(correction(44_100).total == -9)
         defaults.set(256, forKey: "outputBufferFrames")
         #expect(correction(48_000).total == -9)
+    }
+}
+
+extension RecordingStartupPreferenceTests {
+    @Test func recordingAndStorageSettingsOffscreen() throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("{track}-{date}-{counter}", forKey: "takePattern")
+        defaults.set(TakeFilePolicy.Rule.seconds.rawValue, forKey: "takeSplitRule")
+        let report = LocalStorageReport(groups: [
+            .init(id: "Waveform cache", location: "Memory", retention: "32 MiB limit", bytes: 8_000_000, oldest: .now),
+            .init(id: "Waveform sessions", location: "Waveform Sessions", retention: "30 days", bytes: 18_462_880, oldest: .now),
+            .init(id: "Protected sessions and rack originals", location: "Waveform Racks", retention: "Protected", bytes: 5_750_000, oldest: .now),
+            .init(id: "Recorded audio", location: "Recorded Takes", retention: "Verified backups · Indefinitely", bytes: 19_602_000, oldest: .now),
+            .init(id: "Interrupted takes", location: "Recorded Takes", retention: "Protected", bytes: 1_204_000, oldest: .now),
+            .init(id: "Recording history", location: "Recorded Takes", retention: "Events · 90 days", bytes: 19_752, oldest: .now),
+            .init(id: "Captions and sound analysis in history", location: "Recorded Takes", retention: "30 days", bytes: 10_560, oldest: .now)
+        ])
+        func inspect(_ view: some View, _ name: String, height: Int) throws {
+            let panel = NSWindow(contentViewController: ShortcutSurface.hosting(view.defaultAppStorage(defaults)))
+            panel.isReleasedWhenClosed = false
+            defer { panel.close() }
+            panel.setContentSize(.init(width: 640, height: height))
+            try captureQualityWindow(panel, name: name, appearance: .aqua)
+            panel.setContentSize(.init(width: 490, height: 530))
+            try captureQualityWindow(panel, name: name + "-dark", appearance: .darkAqua)
+        }
+        try inspect(RecordingSettings(defaults: defaults), "settings-recording", height: 1470)
+        try inspect(StorageSettings(defaults: defaults), "settings-storage", height: 1080)
+        try inspect(StorageReportView(defaults: defaults, preview: report), "local-storage", height: 720)
+    }
+}
+
+extension RecordingStartupPreferenceTests {
+    @Test func waveformPreflightUsesTheSavedInputWithoutOpeningIt() async throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let route = RecordingRoute(source: .system, firstChannel: 0, channels: 2)
+        defaults.set(try JSONEncoder().encode(route), forKey: "recordingInput")
+        let inventory = RecordingPathInventory(inputs: [.init(id: .system, name: "Mac audio", channels: 2, rate: 48_000)],
+                                               outputs: [], system: 0, destination: URL(filePath: "/Recorded Takes"),
+                                               bytes: 4_608_000_000)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let model = WaveRecorderModel(sampleRate: 48_000, maximumDuration: nil, defaults: defaults, speech: speech) { _ in }
+        var loaded = false
+        let view = WaveRecorder(model: model, inventory: inventory) { loaded = true }
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 450, height: 254))
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !loaded {
+            try #require(ContinuousClock.now < deadline)
+            window.contentView?.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        #expect(!model.active && !model.busy)
+        try captureQualityWindow(window, name: "record-audio", appearance: .aqua)
+        try captureQualityWindow(window, name: "record-audio-dark", appearance: .darkAqua)
     }
 }

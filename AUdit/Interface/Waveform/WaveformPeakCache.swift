@@ -3,7 +3,11 @@ import Foundation
 /// Reusable summaries contain no audio or references to mapped media. Positions in a tile
 /// are local so an edit can move the original samples without invalidating their summaries.
 actor WaveformPeakCache {
-    static let shared = WaveformPeakCache()
+    static let shared = WaveformPeakCache(byteLimit: budget(in: .standard))
+    static func budget(in defaults: UserDefaults) -> Int {
+        let value = defaults.object(forKey: "waveformCacheMiB") as? Int ?? 32
+        return min(1024, max(0, value)) * 1_048_576
+    }
     private static let cellFrames = 128
 
     /// Clip gain, source-frame fades and channel routing determine the dry sound of a timeline region.
@@ -53,6 +57,21 @@ actor WaveformPeakCache {
     private var fine: BoundedWaveformCache<TileKey, [Summary]>
     private var completed: BoundedWaveformCache<Request, WaveformPeaks>
     private(set) var builtTiles = 0
+    private var since = Date.now
+
+    var usage: (bytes: Int, limit: Int, since: Date) {
+        (coarse.used + fine.used + completed.used, coarse.limit + fine.limit + completed.limit, since)
+    }
+
+    /// Releasing summaries never releases any audio. Replace all three
+    /// queues under the cache actor so a smaller budget applies immediately.
+    func clear(limit: Int? = nil) {
+        let quarter = max(0, (limit ?? usage.limit) / 4)
+        coarse = .init(limit: quarter)
+        fine = .init(limit: quarter * 2)
+        completed = .init(limit: quarter)
+        since = .now
+    }
 
     init(byteLimit: Int = 32 * 1024 * 1024) {
         let quarter = max(0, byteLimit / 4)
@@ -202,7 +221,7 @@ actor WaveformPeakCache {
 /// the dictionary and queue bookkeeping in addition to the contiguous summary payload.
 private struct BoundedWaveformCache<Key: Hashable, Value> {
     let limit: Int
-    private var used = 0
+    private(set) var used = 0
     private var values = [Key: (Value, Int)]()
     private var order = [Key]()
     private var head = 0

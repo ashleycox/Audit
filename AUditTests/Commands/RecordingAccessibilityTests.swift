@@ -101,12 +101,12 @@ extension RecordingAccessibilityTests {
         #expect(MeterProfile(.input, defaults).style == .rms)
         #expect(MeterProfile(.input, defaults).averageMS == 300)
         #expect(MeterProfile(.master, defaults).style == .peak)
-        let form = Form { MeterProfileSettings() }.formStyle(.grouped).defaultAppStorage(defaults)
+        let form = Form { MeterProfileSettings(showsExample: true) }.formStyle(.grouped).defaultAppStorage(defaults)
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(form))
         window.isReleasedWhenClosed = false
         defer { window.close() }
         for (appearance, width) in [(NSAppearance.Name.aqua, 600), (.darkAqua, 490)] {
-            window.setContentSize(.init(width: width, height: 500))
+            window.setContentSize(.init(width: width, height: 580))
             try captureQualityWindow(window, name: "settings-meters-\(appearance.rawValue)", appearance: appearance)
         }
     }

@@ -234,28 +234,17 @@ struct TimelineView: View {
         }
     }
 
+    @State private var locatingMedia = false
+
     private var missingMedia: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Missing project media").font(.headline)
-            Text("Locate each source to resume editing. Save the project to collect the replacements.")
-            ScrollView {
-                VStack(alignment: .leading) {
-                    ForEach(session.project.missingMedia.keys.sorted { $0.uuidString < $1.uuidString }, id: \.self) { id in
-                        let names = Set(session.project.mediaTracks.flatMap(\.regions).filter { $0.asset == id }.map(\.name))
-                        Button("Locate " + names.sorted().joined(separator: ", ") + "…") {
-                            let panel = NSOpenPanel()
-                            panel.allowedContentTypes = [.audio]
-                            panel.message = "Locate the source for " + id.uuidString + ".caf"
-                            if panel.runModal() == .OK, let url = panel.url { session.relink(id, to: url) }
-                        }
-                        .accessibilityIdentifier("timeline.relink." + id.uuidString)
-                        if let problem = session.project.missingMedia[id]?.problem {
-                            Text(problem).font(.callout)
-                        }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: 90)
+        HStack {
+            Text("Missing project media (\(session.project.missingMedia.count))").font(.headline)
+            Button("Locate Project Media…") {
+                session.relinkIssue = nil
+                locatingMedia = true
+            }.accessibilityIdentifier("mediaReview.show")
         }.disabled(session.busy).padding(.horizontal, 12)
+            .sheet(isPresented: $locatingMedia) { RelinkMediaSheet(session: session) }
     }
 
     private func projectMenus(compact: Bool, overflow: Bool) -> some View {
