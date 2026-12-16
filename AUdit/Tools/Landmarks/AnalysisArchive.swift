@@ -14,21 +14,31 @@ struct AnalysisArchive: Codable {
     let reviews: [UUID: FindingReviewRecord]?
 
     @concurrent static func save(_ results: AnalysisResults, for clip: AudioClip, to url: URL) async throws {
-        let archive = try Self(version: 1, rate: clip.sampleRate, frames: clip.frameCount, channels: clip.channelCount,
-                               samples: digest(clip), findings: results.rows, captions: results.captions, quality: results.quality,
-                               reviews: results.reviews.isEmpty ? nil : results.reviews)
-        try archive.validateRanges()
+        let archive = try await snapshot(results, for: clip)
         let data = try JSONEncoder().encode(archive)
         try Task.checkCancellation()
         try data.write(to: url, options: .atomic)
     }
 
+    @concurrent static func snapshot(_ results: AnalysisResults, for clip: AudioClip) async throws -> Self {
+        let archive = try Self(version: 1, rate: clip.sampleRate, frames: clip.frameCount, channels: clip.channelCount,
+                               samples: digest(clip), findings: results.rows, captions: results.captions, quality: results.quality,
+                               reviews: results.reviews.isEmpty ? nil : results.reviews)
+        try archive.validateRanges()
+        return archive
+    }
+
     @concurrent static func load(_ url: URL, for clip: AudioClip) async throws -> AnalysisResults {
         let archive = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url, options: .mappedIfSafe))
+        return try await archive.checked(for: clip)
+    }
+
+    @concurrent func checked(for clip: AudioClip) async throws -> AnalysisResults {
+        let archive = self
         // Analysis frames can only be reused against compatible audio. Check header compatibility
         // before restoring findings and their review state.
         guard archive.version == 1, archive.rate == clip.sampleRate, archive.frames == clip.frameCount, archive.channels == clip.channelCount,
-              try archive.samples == digest(clip) else { throw ToolFailure.problem("This analysis belongs to different audio. Choose its original source, track and channels.") }
+              try archive.samples == Self.digest(clip) else { throw ToolFailure.problem("This analysis belongs to different audio. Choose its original source, track and channels.") }
         try archive.validateRanges()
         return .init(rows: archive.findings, captions: archive.captions, quality: archive.quality, reviews: archive.reviews ?? [:])
     }

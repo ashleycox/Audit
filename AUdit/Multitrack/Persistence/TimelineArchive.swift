@@ -20,6 +20,8 @@ enum TimelineArchive {
         var folders: [TrackFolder]?
         var originalSound: LayeredSound.Source?
         var programmeClock: ProgrammeTimecode?
+        var attachedAnalysis: ProjectAnalysis?
+        var appliedReview: UUID?
         var review: ProjectEditReview?
         var reviewVersions: [ProjectEditReview.Version]?
         var media: [UUID: TimelineMediaRequirement]?
@@ -33,6 +35,8 @@ enum TimelineArchive {
         var project = TimelineProject(sampleRate: manifest.sampleRate, tracks: manifest.tracks,
                                       masterGainDB: manifest.masterGainDB, masterInserts: manifest.masterInserts, folders: manifest.folders ?? [], originalSound: manifest.originalSound)
         project.programmeClock = manifest.programmeClock
+        project.attachedAnalysis = manifest.attachedAnalysis
+        project.appliedReview = manifest.appliedReview
         project.review = manifest.review
         project.reviewVersions = manifest.reviewVersions ?? []
         var verified = [UUID: ArchivedTimelineMedia.Entry]()
@@ -144,7 +148,8 @@ enum TimelineArchive {
                                 projectCues: project.projectCues.isEmpty ? nil : project.projectCues,
                                 namedRanges: project.namedRanges.isEmpty ? nil : project.namedRanges,
                                 folders: project.folders, originalSound: project.originalSound,
-                                programmeClock: project.programmeClock, review: project.review, reviewVersions: project.reviewVersions.isEmpty ? nil : project.reviewVersions,
+                                programmeClock: project.programmeClock, attachedAnalysis: project.attachedAnalysis,
+                                appliedReview: project.appliedReview, review: project.review, reviewVersions: project.reviewVersions.isEmpty ? nil : project.reviewVersions,
                                 media: media)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

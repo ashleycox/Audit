@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// A held shortcut belongs to a single review sheet. The router sends key
-/// repeats here only for the four frame adjustments, never for Apply or Remove.
+/// repeats here only for frame adjustments, never for Apply or Remove.
 enum ReviewNudge: String, CaseIterable {
-    case startEarlier, startLater, endEarlier, endLater
+    case startEarlier, startLater, endEarlier, endLater, rollEarlier, rollLater
 
     var label: String {
         switch self {
@@ -11,11 +11,14 @@ enum ReviewNudge: String, CaseIterable {
         case .startLater: "Start +1"
         case .endEarlier: "End −1"
         case .endLater: "End +1"
+        case .rollEarlier: "Roll −1"
+        case .rollLater: "Roll +1"
         }
     }
 
+    var rolls: Bool { self == .rollEarlier || self == .rollLater }
     var start: Bool { self == .startEarlier || self == .startLater }
-    var delta: Int { self == .startEarlier || self == .endEarlier ? -1 : 1 }
+    var delta: Int { self == .startEarlier || self == .endEarlier || self == .rollEarlier ? -1 : 1 }
     var name: String { "stagedEdits." + rawValue }
 
     @MainActor var target: ShortcutTarget {

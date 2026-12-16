@@ -206,3 +206,62 @@ import Testing
         }
     }
 }
+
+extension MacFileIntegrationTests {
+    @Test func analysisRequiresAnExplicitShareChoiceAndTheOriginalAudio() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var source = try project()
+        let clip = try #require(source.assets.values.first)
+        let caption = AudioLandmark(kind: .transcript, range: 15..<60, text: "Demo speech")
+        let archive = try await AnalysisArchive.snapshot(.init(captions: [caption]), for: clip)
+        source.attachedAnalysis = .init(track: source.tracks.first?.id, channel: 0, archive: archive)
+        source.reviewVersions.append(.init("First edit", project: source))
+        let package = root.appending(path: "audit-demo.auditproject")
+        try TimelineArchive.write(source, to: package)
+        let reopened = try TimelineArchive.read(from: package)
+        let attachment = try #require(reopened.attachedAnalysis)
+        let restored = try await attachment.archive.checked(for: clip)
+        #expect(restored.captions == [caption])
+        let other = try AudioClip(samples: [Array(repeating: 0.5, count: clip.frameCount)], sampleRate: 8000)
+        await #expect(throws: ToolFailure.self) { _ = try await attachment.archive.checked(for: other) }
+
+        for include in [false, true] {
+            var choices = ProjectSharingOptions()
+            choices.includeAnalysis = include
+            choices.includePreview = include
+            choices.includeReview = !include
+            let url = try await DocumentShareSource.project(reopened)
+                .prepare(name: "Interview", settings: .init(encoding: .wave), sharing: choices, in: root)
+            let dest = root.appending(path: include ? "Private" : "Public")
+            let unzip = Process()
+            unzip.executableURL = URL(filePath: "/usr/bin/ditto")
+            unzip.arguments = ["-x", "-k", url.path, dest.path]
+            try unzip.run()
+            unzip.waitUntilExit()
+            try #require(unzip.terminationStatus == 0)
+            let exported = dest.appending(path: "Interview.auditproject")
+            let result = try TimelineArchive.read(from: exported)
+            #expect((result.attachedAnalysis != nil) == include)
+            #expect(result.reviewVersions.isEmpty == include)
+            #expect(FileManager.default.fileExists(atPath: exported.appending(path: ProjectPreviewSummary.listeningFilename).path) == include)
+            let data = try Data(contentsOf: exported.appending(path: ProjectPreviewSummary.manifestFilename))
+            #expect((data.range(of: Data(caption.text.utf8)) != nil) == include)
+        }
+
+        let job = ToolWork()
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(
+            PrepareShareView(source: .project(reopened), name: "Interview", job: job, close: {})))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 440, height: 336))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        try captureQualityWindow(window, name: "project-sharing", appearance: .aqua)
+        let controls = InterfaceShortcuts().controls(in: window)
+        let toggle = try #require(controls.first { $0.target.title.contains("Include saved analysis") })
+        try #require(toggle.perform())
+        window.setContentSize(.init(width: 510, height: 350))
+        try captureQualityWindow(window, name: "project-sharing-dark", appearance: .darkAqua)
+    }
+}

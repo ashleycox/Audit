@@ -164,6 +164,7 @@ extension AnalysisWorkspace {
     func restoreReview() {
         guard let timeline = source.timeline, stagedEdits.loadedRevision != timeline.revision else { return }
         stagedEdits.loadedRevision = timeline.revision
+        stagedEdits.failedRevision = nil
         guard let review = timeline.project.review else {
             stagedEdits.entries = []
             stagedEdits.selectedID = nil
@@ -177,12 +178,14 @@ extension AnalysisWorkspace {
         } catch {
             stagedEdits.entries = []
             stagedEdits.selectedID = nil
+            stagedEdits.failedRevision = timeline.revision
             status = "Unable to restore the edit list. Check the project media. " + error.localizedDescription
         }
     }
 
     func saveReview() {
         guard let timeline = source.timeline,
+              stagedEdits.failedRevision != timeline.revision,
               stagedEdits.entries.allSatisfy({ $0.revision == timeline.revision }) else { return }
         do {
             let review = stagedEdits.entries.isEmpty ? nil :
@@ -213,5 +216,58 @@ extension AnalysisWorkspace {
             throw TimelineFailure.invalid(timeline.errorMessage ?? "The project version could not be restored.")
         }
         synchronize()
+    }
+}
+
+extension AnalysisWorkspace {
+    /// Move the review with its document into the single-track presentation.
+    /// Keep the existing waveform undo stack and let the document's normal
+    /// undo handling return to the waveform on undo of this transition.
+    var canKeepEditable: Bool {
+        guard let editor = source.waveform, source.ready, !busy, !stagedEdits.entries.isEmpty,
+              editor.clip.channelCount <= 2, !StereoDownmix.needsStereoRemap(editor.clip) else { return false }
+        return stagedEdits.entries.allSatisfy {
+            $0.revision == source.revision && (!$0.adjustable || Set($0.channels) == Set(0..<editor.clip.channelCount))
+        }
+    }
+
+    func keepEditable() throws {
+        guard canKeepEditable, let document = source.document as? SoundDocument,
+              let timeline = document.presentTimeline(), let track = timeline.project.tracks.first else {
+            throw ToolFailure.problem("Stage cuts and gains on every channel of a mono or stereo waveform.")
+        }
+        var project = timeline.project
+        let rows = stagedEdits.entries.map { entry in
+            StagedEdit(id: entry.id, findingID: entry.findingID, title: entry.title, revision: timeline.revision,
+                       range: entry.range, track: track.id, target: track.name, channels: entry.channels,
+                       clip: nil, action: entry.action, linkedTracks: [track.id], originalRange: entry.originalRange,
+                       donor: entry.donor, crossfade: entry.crossfade, included: entry.included)
+        }
+        do {
+            project.review = try ProjectEditReview(rows, selected: stagedEdits.selectedID)
+            _ = try project.review?.resolved(in: project, revision: timeline.revision)
+            guard timeline.commit(project, action: "Keep Edits Editable") else { throw AudioEditError.invalidRange }
+            synchronize()
+        } catch {
+            timeline.finishTrackPresentation?()
+            throw error
+        }
+    }
+
+    func reopenEdits() throws {
+        guard let timeline = source.timeline, timeline.editingAvailable, !busy else { throw AudioEditError.invalidRange }
+        let draft = try timeline.project.reopeningEdits()
+        guard timeline.commit(draft, action: "Reopen Applied Edits") else { throw AudioEditError.invalidRange }
+        synchronize()
+    }
+}
+
+extension StagedEdit {
+    mutating func move(_ command: ReviewNudge, limit: Int) -> Bool {
+        if !command.rolls { return nudge(start: command.start, by: command.delta, limit: limit) }
+        guard adjustable, command.delta < 0 ? range.lowerBound > 0 : range.upperBound < limit else { return false }
+        if originalRange == nil { originalRange = range }
+        range = (range.lowerBound + command.delta)..<(range.upperBound + command.delta)
+        return true
     }
 }

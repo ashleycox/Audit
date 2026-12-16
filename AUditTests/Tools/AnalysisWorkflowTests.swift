@@ -175,11 +175,18 @@ import Testing
         #expect(f.editor.clip.frameCount == 8000)
         #expect(f.editor.clip.interleaved(5119..<5121) == [0.125, 0])
         #expect(f.editor.clip.interleaved(6199..<6201) == [0, 0.125])
-        #expect(f.model.results.captions.count == 1)
+        // Keep the timed words on both sides of the missing word in
+        // separate captions. The muted interval must be absent from search.
+        let remaining = f.model.results.captions
+        #expect(remaining.map(\.text) == ["First take.", "Keep the", "take."])
+        #expect(remaining.map(\.range) == [160..<1600, 4000..<5120, 6400..<7200])
+        #expect(remaining.flatMap(\.words).map(\.text) == ["First", "take.", "Keep", "the", "take."])
+        #expect(f.model.visible.isEmpty)
         undo.undo()
         f.model.synchronize()
         #expect(f.editor.clip.interleaved(5119..<5121) == [0.125, 0.125])
-        #expect(f.model.results.captions.count == 2)
+        #expect(f.model.results.captions.map(\.text) == ["First take.", "Keep the second take."])
+        #expect(f.model.selected?.range == 5120..<6200)
         #expect(f.model.selected?.id == id)
     }
 

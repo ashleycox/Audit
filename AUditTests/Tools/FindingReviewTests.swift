@@ -382,3 +382,181 @@ extension FindingReviewTests {
         #expect(model.stagedEdits.entries.count == 2)
     }
 }
+
+extension FindingReviewTests {
+    @Test func reopeningTwoBatchesRebasesOnlyAffectedMicrophonesAndPreservesLaterGain() async throws {
+        let clip = try fixtureClip()
+        let asset = UUID()
+        let tracks = ["Host", "Guest", "Music"].map {
+            TimelineTrack(name: $0, regions: [.init(asset: asset, name: $0, start: 0, source: 0..<clip.frameCount)])
+        }
+        let project = TimelineProject(sampleRate: clip.sampleRate, tracks: tracks, assets: [asset: clip])
+        var removal = StagedEdit(findingID: UUID(), title: "False start", revision: UUID(), range: 100..<200,
+                                 track: tracks[0].id, target: "Both mics", channels: [], clip: nil,
+                                 action: .cut, linkedTracks: [tracks[1].id], crossfade: 10)
+        let moved = removal.move(.rollLater, limit: clip.frameCount)
+        try #require(moved)
+        #expect(removal.range == 101..<201)
+        guard case .project(var first) = try await StagedEditRender.build(.project(project), applying: [removal]) else {
+            throw AudioEditError.invalidRange
+        }
+        #expect(first.tracks.prefix(2).allSatisfy { $0.regions[0].fadeOut == 10 && $0.regions[1].fadeIn == 10 })
+        try first.recordApplication(from: project, entries: [removal], selected: removal.id)
+        let gains = tracks.dropFirst().map {
+            StagedEdit(findingID: UUID(), title: "Quiet", revision: UUID(), range: 300..<350, track: $0.id,
+                       target: $0.name, channels: [], clip: nil, action: .gain(-5))
+        }
+        guard case .project(var second) = try await StagedEditRender.build(.project(first), applying: gains) else {
+            throw AudioEditError.invalidRange
+        }
+        try second.recordApplication(from: first, entries: gains, selected: gains[0].id)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try TimelineArchive.write(second, to: folder)
+        let copy = try TimelineArchive.read(from: folder)
+        let draft = try copy.reopeningEdits()
+        let list = try #require(draft.review)
+        var rows = try list.resolved(in: draft, revision: UUID())
+        #expect(rows.map(\.range) == [101..<201, 400..<450, 300..<350])
+        #expect(list.selected == gains[0].id)
+        #expect(rows[0].crossfade == 10)
+        rows[0].included = false
+        guard case .project(let revised) = try await StagedEditRender.build(.project(draft), applying: rows) else {
+            throw AudioEditError.invalidRange
+        }
+        #expect(revised.tracks.map(\.duration) == [1000, 1000, 1000])
+        #expect(revised.tracks[1].regions.filter { $0.gainDB == -5 }.map(\.source) == [400..<450])
+        #expect(revised.tracks[2].regions.filter { $0.gainDB == -5 }.map(\.source) == [300..<350])
+    }
+
+    @Test func keepEditableUsesTheWaveformDocumentAndTheSameStagedSelection() async throws {
+        let fixture = try source()
+        defer { fixture.document.close() }
+        fixture.editor.select(100..<220)
+        try #require(AnalysisWindows.perform(.stageMarkedCut, document: fixture.document))
+        let row = try #require(fixture.model.stagedEdits.selectedID)
+        let view = StagedEditsView(model: fixture.model).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 650, height: 702))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        let router = InterfaceShortcuts()
+        func action(_ name: String) throws -> InterfaceShortcuts.Action {
+            let id = ShortcutTarget(kind: "control", context: StagedEditsView.scope, name: "stagedEdits." + name, action: "Activate")
+            window.contentView?.layoutSubtreeIfNeeded()
+            return try #require(router.controls(in: window).first { $0.target == id })
+        }
+        try captureQualityWindow(window, name: "review-waveform", appearance: .aqua)
+        try captureQualityWindow(window, name: "review-waveform-dark", appearance: .darkAqua)
+        try #require(try action("editable").perform())
+        await Task.yield()
+        let timeline = try #require(fixture.model.source.timeline)
+        #expect(timeline.project.review?.selected == row)
+        #expect(timeline.project.review?.decisions.first?.range == 100..<220)
+        try #require(try action("rollLater").enabled)
+        try captureQualityWindow(window, name: "review-join", appearance: .aqua)
+        try captureQualityWindow(window, name: "review-join-dark", appearance: .darkAqua)
+        try #require(try action("apply").perform())
+        let deadline = ContinuousClock.now + .seconds(4)
+        while ContinuousClock.now < deadline && timeline.project.appliedReview == nil { await Task.yield() }
+        try #require(timeline.duration == 880)
+        await Task.yield()
+        try captureQualityWindow(window, name: "review-reopen", appearance: .aqua)
+        try captureQualityWindow(window, name: "review-reopen-dark", appearance: .darkAqua)
+        try #require(try action("reopen").perform())
+        #expect(timeline.duration == 1000)
+        #expect(fixture.model.stagedEdits.selectedID == row)
+        #expect(fixture.model.stagedEdits.entries.first?.range == 100..<220)
+    }
+}
+
+extension FindingReviewTests {
+    @Test func movingAPassagePreservesGapsOverlapsAndWordTiming() async throws {
+        let audio = try fixtureClip()
+        let asset = UUID()
+        let voice = TimelineTrack(name: "Guest", regions: [
+            .init(asset: asset, name: "Intro", start: 0, source: 0..<140),
+            .init(asset: asset, name: "Overlap", start: 120, source: 300..<330),
+            .init(asset: asset, name: "End", start: 175, source: 175..<1000)
+        ])
+        let room = TimelineTrack(name: "Room", regions: [.init(asset: asset, name: "Mic", start: 0, source: 0..<1000)])
+        var project = TimelineProject(sampleRate: audio.sampleRate, tracks: [voice, room], assets: [asset: audio])
+        project.projectCues = [.init(frame: 115, name: "Cue")]
+        project.namedRanges = [try #require(TimelineNamedRange(name: "Line", frames: 100..<200))]
+        let move = try TimelinePassageMove(project: project, range: 100..<200, before: 500, tracks: [voice.id, room.id])
+        let after = try move.applying(to: project)
+        #expect(after.duration == 1000)
+        #expect(after.projectCues.first?.frame == 415)
+        #expect(after.namedRanges.first?.frames == 400..<500)
+        #expect(after.tracks[0].regions.filter { $0.start <= 425 && 425 < $0.end }.count == 2)
+        #expect(after.tracks[0].regions.allSatisfy { !(($0.start..<$0.end).contains(460)) })
+        #expect(after.tracks[1].regions.first { $0.start == 400 }?.source == 100..<200)
+        let targets = Set(project.tracks.map(\.id))
+        let earlier = try TimelinePassageMove(project: after, range: 400..<500, before: 100, tracks: targets)
+        let restored = try earlier.applying(to: after)
+        #expect(restored.projectCues == project.projectCues)
+        let words = [TranscriptWord(text: "Stay", range: 50..<70), TranscriptWord(text: "Move", range: 114..<141),
+                     TranscriptWord(text: "Here", range: 320..<340)]
+        let caption = AudioLandmark(kind: .transcript, range: 50..<340, text: "Stay Move Here", words: words, sourceTrack: voice.id)
+        let changed = AnalysisResults(captions: [caption]).relocated(move.relocated)
+        #expect(changed.captions.map(\.text) == ["Stay", "Here", "Move"])
+        #expect(changed.captions.map(\.range) == [50..<70, 220..<240, 414..<441])
+        project.tracks[1].locked = true
+        #expect(throws: TimelineFailure.self) {
+            try TimelinePassageMove(project: project, range: 100..<200, before: 500, tracks: targets)
+        }
+    }
+}
+
+extension FindingReviewTests {
+    @Test func moveFromTranscriptAndSaveTheUpdatedAnalysis() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let asset = UUID(), audio = try fixtureClip()
+        let track = TimelineTrack(name: "Guest", regions: [.init(asset: asset, name: "Interview", start: 0, source: 0..<1000)], format: .mono)
+        let session = TimelineSession(speech: silent(defaults), defaults: defaults, transport: SilentTimelinePlayback())
+        session.load(TimelineProject(sampleRate: audio.sampleRate, tracks: [track], assets: [asset: audio]))
+        let document = TimelineDocument()
+        document.attach(session)
+        defer { document.close() }
+        let model = AnalysisWorkspace(document: document, defaults: defaults, transport: SilentPlayback())
+        session.selectedTracks = [track.id]
+        session.selection = 100..<200
+        session.position = 700
+        let caption = AudioLandmark(kind: .transcript, range: session.selection, text: "Move this", sourceTrack: track.id)
+        model.editCaptions([caption])
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(
+            ContinuousTranscript(model: model).padding().background(Color(nsColor: .windowBackgroundColor))))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 548, height: 285))
+        let router = InterfaceShortcuts()
+        func action(_ name: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return try #require(router.controls(in: window).first { $0.target.title.contains(name) })
+        }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while ContinuousClock.now < deadline {
+            window.contentView?.layoutSubtreeIfNeeded()
+            if router.controls(in: window).contains(where: { $0.target.title.contains("Use Playhead") && $0.enabled }) { break }
+            await Task.yield()
+        }
+        try #require(try action("Use Playhead").perform())
+        await Task.yield()
+        try captureQualityWindow(window, name: "transcript-move", appearance: .aqua)
+        try captureQualityWindow(window, name: "transcript-move-dark", appearance: .darkAqua)
+        try #require(try action("Move Passage").perform())
+        #expect(session.selection == 600..<700)
+        #expect(model.results.captions.first?.range == 600..<700)
+        model.projectAnalysis(saving: true)
+        await model.waitForOperation()
+        try #require(session.project.attachedAnalysis != nil, "\(model.status)")
+        model.editCaptions([])
+        model.projectAnalysis(saving: false)
+        await model.waitForOperation()
+        #expect(model.results.captions.first?.range == 600..<700, "\(model.status)")
+    }
+}

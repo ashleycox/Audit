@@ -174,6 +174,10 @@ struct TimelineProject: Sendable {
     var projectCues: [AudioClip.Cue] = []
     var namedRanges: [TimelineNamedRange] = []
     var programmeClock: ProgrammeTimecode?
+    // A chain is valid only while the arrangement has been changed by
+    // reviewed batches. Unrelated edits end it without deleting checkpoints.
+    var attachedAnalysis: ProjectAnalysis?
+    var appliedReview: UUID?
     var review: ProjectEditReview?
     var reviewVersions: [ProjectEditReview.Version] = []
     let archivedMedia = ArchivedTimelineMedia()

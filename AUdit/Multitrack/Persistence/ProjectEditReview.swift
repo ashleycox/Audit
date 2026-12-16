@@ -11,14 +11,15 @@ struct ProjectEditReview: Codable, Sendable {
         let id: UUID
         let finding: UUID
         let title: String
-        let range: Range<Int>
-        let original: Range<Int>?
+        var range: Range<Int>
+        var original: Range<Int>?
         let track: UUID
         let linked: Set<UUID>
         let target: String
         let channels: [Int]
         let included: Bool
-        let treatment: Treatment
+        var treatment: Treatment
+        var crossfade: Int?
 
         init(_ edit: StagedEdit) throws {
             guard let trackID = edit.track else { throw AudioEditError.invalidRange }
@@ -26,6 +27,7 @@ struct ProjectEditReview: Codable, Sendable {
             finding = edit.findingID
             title = edit.title
             range = edit.range
+            crossfade = edit.crossfade
             original = edit.originalRange
             track = trackID
             linked = edit.linkedTracks
@@ -82,7 +84,7 @@ struct ProjectEditReview: Codable, Sendable {
             }
             return StagedEdit(id: id, findingID: finding, title: title, revision: revision, range: range,
                               track: track, target: target, channels: channels, clip: destination, action: action,
-                              linkedTracks: linked, originalRange: original, donor: donor, included: included)
+                              linkedTracks: linked, originalRange: original, donor: donor, crossfade: crossfade, included: included)
         }
     }
 
@@ -111,6 +113,7 @@ struct ProjectEditReview: Codable, Sendable {
         let folders: [TrackFolder]
         let master: Double
         let inserts: [PluginInsert]
+        let previousBatch: UUID?
         let review: ProjectEditReview?
 
         init(_ name: String, project: TimelineProject) {
@@ -121,6 +124,7 @@ struct ProjectEditReview: Codable, Sendable {
             folders = project.folders
             master = project.masterGainDB
             inserts = project.masterInserts
+            previousBatch = project.appliedReview
             review = project.review
         }
 
@@ -132,6 +136,7 @@ struct ProjectEditReview: Codable, Sendable {
             copy.masterInserts = inserts
             copy.projectCues = cues
             copy.namedRanges = ranges
+            copy.appliedReview = previousBatch
             copy.review = review
             try copy.validate()
             try copy.validateNamedRanges()

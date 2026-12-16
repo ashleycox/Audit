@@ -314,6 +314,17 @@ final class TimelineSession {
         analysisDocument?.updateChangeCount(.changeDone)
     }
 
+    /// This is an explicitly chosen snapshot, independent of the current
+    /// scope. Opening it verifies the sample digest again after any edit.
+    func storeAnalysis(_ attachment: ProjectAnalysis?) {
+        let previous = project.attachedAnalysis
+        undoManager?.registerUndo(withTarget: self) { $0.storeAnalysis(previous) }
+        undoManager?.setActionName(attachment == nil ? "Remove Project Analysis" : "Store Analysis in Project")
+        project.attachedAnalysis = attachment
+        onChange?()
+        if undoManager == nil { analysisDocument?.updateChangeCount(.changeDone) }
+    }
+
     @discardableResult func commit(_ next: TimelineProject, action: String) -> Bool {
         install(next, action: action, restoring: nil)
     }
@@ -323,6 +334,9 @@ final class TimelineSession {
         var next = next
         // Coordinates belong to the captured arrangement. An unrelated edit
         // preserves that review as a checkpoint instead of silently rebasing it.
+        if cursor == nil, next.appliedReview == old.appliedReview {
+            next.appliedReview = nil
+        }
         if cursor == nil, let active = old.review, next.review?.id == active.id {
             next.reviewVersions.append(.init("Before " + action, project: old))
             next.review = nil

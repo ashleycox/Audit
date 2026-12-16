@@ -40,13 +40,42 @@ struct AnalysisResults {
     // The recording quality report describes the old measured span as a whole and is dropped on
     // relocation.
     func relocated(_ move: (Range<Int>, UUID?) -> Range<Int>?) -> Self {
-        let rows = rows.compactMap { row -> AnalysisFinding? in
+        var rows = rows.compactMap { row -> AnalysisFinding? in
             guard let bounds = move(row.range, row.trackID) else { return nil }
             var kept = row; kept.range = bounds
             return kept
         }
-        let captions = captions.compactMap { row -> AudioLandmark? in
-            guard let bounds = move(row.range, row.sourceTrack) else { return nil }
+        let captions = captions.flatMap { row -> [AudioLandmark] in
+            guard let bounds = move(row.range, row.sourceTrack) else {
+                // A cut or move can divide a sentence. Keep intact timed
+                // words in contiguous groups and discard only missing words.
+                guard row.kind == .transcript, !row.words.isEmpty else { return [] }
+                var groups = [[TranscriptWord]]()
+                var previous: Int?
+                for var word in row.words {
+                    guard let next = move(word.range, row.sourceTrack) else { previous = nil; continue }
+                    let shift = next.lowerBound - word.range.lowerBound
+                    if previous != shift { groups.append([]) }
+                    word.range = next
+                    groups[groups.count - 1].append(word)
+                    previous = shift
+                }
+                return groups.compactMap { words in
+                    guard let first = words.first, let last = words.last,
+                          first.range.lowerBound < last.range.upperBound else { return nil }
+                    var fragment = row
+                    fragment.id = UUID()
+                    fragment.range = first.range.lowerBound..<last.range.upperBound
+                    fragment.words = words
+                    fragment.text = words.map(\.text).joined(separator: " ")
+                    fragment.alternatives = []
+                    fragment.translation = nil
+                    fragment.translationLanguage = nil
+                    fragment.confidence = nil
+                    rows += AnalysisWorkspace.rows([fragment])
+                    return fragment
+                }
+            }
             let delta = bounds.lowerBound - row.range.lowerBound
             var kept = row; kept.range = bounds
             // The map accepts contiguous ranges with a single translation. Every timed word in the relocated
@@ -56,8 +85,8 @@ struct AnalysisResults {
                 next.range = (word.range.lowerBound + delta)..<(word.range.upperBound + delta)
                 return next
             }
-            return kept
-        }
+            return [kept]
+        }.sorted { $0.range.lowerBound < $1.range.lowerBound }
         let movedReviews = reviews.compactMapValues { record -> FindingReviewRecord? in
             guard let bounds = move(record.range, record.trackID) else { return nil }
             var kept = record
@@ -379,6 +408,22 @@ struct AnalysisResults {
         return min(scopeEnd, tracks.first { $0.id == id }?.duration ?? 0)
     }
 
+    func movePassage(_ move: TimelinePassageMove) throws {
+        guard let timeline = source.timeline, current, !busy, move.targets == timeline.selectedTracks,
+              move.input == source.selection else { throw AudioEditError.invalidRange }
+        let project = try move.applying(to: timeline.project)
+        let updated = results.relocated { span, speaker in move.relocated(span, on: speaker ?? track) }
+        stopPreview()
+        guard timeline.commit(project, action: "Move Spoken Passage") else { throw AudioEditError.invalidRange }
+        timeline.selection = move.output
+        timeline.position = move.output.lowerBound
+        synchronize()
+        results = updated
+        rebuildList()
+        status = "Moved the passage to frame " + String(move.output.lowerBound) + "."
+        timeline.speech.speak(status)
+    }
+
     func editCaptions(_ captions: [AudioLandmark]) {
         guard current, !busy, results.captions != captions else { return }
         // Revalidate timing only when bounds or source track change. Existing captions can still be corrected
@@ -450,7 +495,7 @@ struct AnalysisResults {
         }
     }
 
-    static func rows(_ landmarks: [AudioLandmark]) -> [AnalysisFinding] {
+    nonisolated static func rows(_ landmarks: [AudioLandmark]) -> [AnalysisFinding] {
         landmarks.compactMap { row in
             guard let kind = AnalysisKind(rawValue: row.kind.rawValue) else { return nil }
             return .init(id: row.id, kind: kind, range: row.range, title: row.text, detail: row.sourceLabel ?? "", confidence: row.confidence, trackID: row.sourceTrack)
@@ -695,6 +740,36 @@ struct AnalysisResults {
                 results = restored
                 clearFindingFilters(); rebuildList()
                 status = "Opened analysis."
+            }
+        }
+    }
+
+    func projectAnalysis(saving: Bool) {
+        guard let timeline = source.timeline else { return }
+        if !saving, let saved = timeline.project.attachedAnalysis {
+            guard saved.track.map({ id in timeline.project.tracks.contains { $0.id == id } }) ?? true else {
+                status = "Restore the saved source track before opening this analysis."
+                return
+            }
+            track = saved.track
+            channel = saved.channel
+            synchronize()
+        }
+        work(saving ? "Storing analysis" : "Checking project analysis") { [self] in
+            let audio = try await audio()
+            if saving {
+                let snapshot = try await AnalysisArchive.snapshot(results, for: audio)
+                try validateOperation()
+                timeline.storeAnalysis(.init(track: track, channel: channel, archive: snapshot))
+                status = "Stored the current analysis, including private text. Save the project to keep it."
+            } else if let saved = timeline.project.attachedAnalysis {
+                let restored = try await saved.archive.checked(for: audio)
+                try validateOperation()
+                checkpoint()
+                results = restored
+                clearFindingFilters()
+                rebuildList()
+                status = "Opened project analysis."
             }
         }
     }

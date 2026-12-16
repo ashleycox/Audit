@@ -1,11 +1,43 @@
 import AppKit
 import SwiftUI
 
+/// Sharing choices are local to this sheet. Attaching an analysis to the
+/// working project never opts private transcripts into a shared copy.
+struct ProjectSharingOptions: Equatable, Sendable {
+    var includeReview = true
+    var includeAnalysis = false
+    var includePreview = false
+
+    func copy(of original: TimelineProject) -> TimelineProject {
+        var project = original
+        if !includeAnalysis { project.attachedAnalysis = nil }
+        if !includeReview {
+            project.review = nil
+            project.appliedReview = nil
+            project.reviewVersions = []
+        }
+        return project.retainingReferencedMedia()
+    }
+
+    func summary(_ original: TimelineProject) -> String {
+        let draft = copy(of: original)
+        let active = Set(draft.tracks.flatMap { $0.regions.map(\.asset) })
+        let hidden = draft.referencedMedia.subtracting(active).count
+        let text = draft.attachedAnalysis == nil ? "No analysis attachment." : "Includes the saved analysis and any private transcript."
+        let preview = includePreview ? "Includes a listening preview." : "No listening preview."
+        let files = draft.referencedMedia.count
+        let versions = draft.reviewVersions.count
+        let inventory = files == 1 ? "1 full source file" : "\(files) full source files"
+        let history = versions == 1 ? "1 saved version." : "\(versions) saved versions."
+        return "\(inventory), including \(hidden) outside the active tracks. \(history) \(text) \(preview)"
+    }
+}
+
 enum DocumentShareSource: Sendable {
     case audio(ExportSource, ExportScope, ExportInterval)
     case project(TimelineProject)
 
-    @concurrent func prepare(name: String, settings: EncoderSettings, in location: URL? = nil) async throws -> URL {
+    @concurrent func prepare(name: String, settings: EncoderSettings, sharing: ProjectSharingOptions = .init(), in location: URL? = nil) async throws -> URL {
         let manager = FileManager.default
         let root = try location ?? manager.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appending(path: Bundle.main.bundleIdentifier ?? "AUdit", directoryHint: .isDirectory)
@@ -31,14 +63,19 @@ enum DocumentShareSource: Sendable {
                 guard let file = plan.files.first else { throw ToolFailure.problem("There is no audio to share.") }
                 output = folder.appending(path: file.relativePath)
                 try await ExportWriter.writeSingle(plan, to: output)
-            case .project(let project):
+            case .project(let original):
+                let project = sharing.copy(of: original)
+                let preview = sharing.includePreview ? await ProjectListeningPreview.render(project) : nil
+                if sharing.includePreview && preview == nil {
+                    throw ToolFailure.problem("The listening preview could not be rendered. Check missing media and effects or turn the preview off.")
+                }
                 let base = ExportPlan.clean(name)
                 var prefix = base[...]
                 while prefix.utf8.count > 230 { prefix = prefix.dropLast() }
                 let package = folder.appending(path: prefix + ".auditproject", directoryHint: .isDirectory)
                 output = folder.appending(path: prefix + ".zip")
                 defer { try? manager.removeItem(at: package) }
-                try TimelineArchive.write(project, to: package, remembersArchive: false)
+                try TimelineArchive.write(project, to: package, remembersArchive: false, listeningPreview: preview)
                 try Task.checkCancellation()
                 let archive = Process()
                 archive.executableURL = URL(filePath: "/usr/bin/ditto")
@@ -114,8 +151,13 @@ enum DocumentShareSource: Sendable {
         panel.contentViewController = ShortcutSurface.hosting(PrepareShareView(source: source, name: name, job: job) { [weak panel] in
             if let panel { panel.sheetParent?.endSheet(panel) }
         })
-        panel.contentMinSize = .init(width: 400, height: 140)
-        panel.setContentSize(.init(width: 460, height: 164))
+        if case .project = source {
+            panel.contentMinSize = .init(width: 440, height: 336)
+            panel.setContentSize(.init(width: 510, height: 350))
+        } else {
+            panel.contentMinSize = .init(width: 400, height: 140)
+            panel.setContentSize(.init(width: 460, height: 164))
+        }
         parent.beginSheet(panel) { _ in job.cancel() }
         return true
     }

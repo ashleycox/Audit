@@ -25,6 +25,8 @@ struct StagedEditsView: View {
         ("reset", "Reset Bounds", "Activate"), ("gain", "Gain in decibels", "Focus"),
         ("setGain", "Set Gain", "Activate"), ("version", "Saved Version", "Activate"),
         ("versionName", "Version name", "Focus"), ("saveVersion", "Save Version", "Activate"),
+        ("reopen", "Reopen Applied Edits", "Activate"), ("editable", "Keep Editable", "Activate"),
+        ("fade", "Crossfade frames", "Focus"),
         ("restore", "Restore Version", "Activate"), ("cycle", "Cycle Comparison", "Activate"),
         ("stop", "Stop", "Activate"), ("apply", "Apply Included Edits", "Activate"), ("close", "Close", "Activate")
     ].map { ShortcutTarget(kind: "control", context: scope, name: "stagedEdits." + $0.0, action: $0.2, label: $0.1) }).union(ReviewNudge.allCases.map(\.target))
@@ -145,6 +147,18 @@ struct StagedEditsView: View {
             Divider()
             HStack {
                 Spacer()
+                if model.source.waveform != nil {
+                    Button("Keep Editable") {
+                        stop()
+                        do {
+                            try model.keepEditable()
+                            selectedID = state.selectedID
+                            status = "Editing one track. Apply the list, then save as an editable project."
+                        } catch { status = error.localizedDescription }
+                    }.disabled(working || !model.canKeepEditable)
+                        .accessibilityIdentifier("stagedEdits.editable")
+                        .help("Keep all-channel cuts and gain changes editable in a mono or stereo project.")
+                }
                 Button("Close") { state.isReviewing = false }
                     .keyboardShortcut(.cancelAction).accessibilityIdentifier("stagedEdits.close")
                 Button("Apply Included Edits") { launch(.apply, entries: included) }
@@ -202,6 +216,7 @@ struct StagedEditsView: View {
     private func detail(_ edit: StagedEdit) -> String {
         var parts = [edit.operation, edit.target, "\(time(edit.range.lowerBound))–\(time(edit.range.upperBound))"]
         parts.append("Frames " + String(edit.range.lowerBound) + "–" + String(edit.range.upperBound))
+        if let frames = edit.crossfade { parts.append("Crossfade " + frames.formatted() + " frames") }
         if edit.shiftsAudio {
             parts.append("Moves later target audio earlier by \(time(edit.range.count))")
         }
@@ -331,9 +346,7 @@ struct StagedEditsView: View {
         case (.project(var project), .project(let before)):
             // Keep the complete source arrangement, with bypassed decisions,
             // before the normal commit prunes media that is no longer audible.
-            project.assets.merge(before.assets) { active, _ in active }
-            project.reviewVersions.append(.init("Before applying edits", project: before))
-            project.review = nil
+            try project.recordApplication(from: before, entries: state.entries, selected: selectedID)
             guard let timeline = source.timeline, timeline.commit(project, action: "Apply Staged Edits") else {
                 throw ToolFailure.problem(source.timeline?.errorMessage ?? "The staged edits could not be applied.")
             }
@@ -393,7 +406,7 @@ private extension StagedEditsView {
     @ViewBuilder var adjustment: some View {
         if let selected, selected.adjustable {
             HStack {
-                ForEach(ReviewNudge.allCases, id: \.self) { command in
+                ForEach(ReviewNudge.allCases.filter { !$0.rolls }, id: \.self) { command in
                     Button(command.label) { if step(command) { replay() } }
                         .accessibilityIdentifier(command.name)
                         .help("Move this boundary one frame. Hold its shortcut and release to hear the result.")
@@ -406,6 +419,25 @@ private extension StagedEditsView {
                 }
                 .disabled(selected.originalRange == nil || selected.originalRange == selected.range)
                 .accessibilityIdentifier("stagedEdits.reset")
+            }.disabled(!canUse([selected]) || working)
+            HStack {
+                ForEach(ReviewNudge.allCases.filter(\.rolls), id: \.self) { command in
+                    Button(command.label) { if step(command) { replay() } }
+                        .accessibilityIdentifier(command.name)
+                        .help("Move both boundaries together by one frame.")
+                }
+                if selected.shiftsAudio, selected.track != nil {
+                    Text("Crossfade frames")
+                    TextField("Crossfade frames", value: Binding(get: { selected.crossfade ?? 0 }, set: { value in
+                        guard let index else { return }
+                        stop()
+                        state.entries[index].crossfade = value == 0 ? nil : value
+                        model.saveReview()
+                    }), format: .number.grouping(.never))
+                        .accessibilityIdentifier("stagedEdits.fade")
+                        .frame(width: 86)
+                    Text("0 for a straight cut").foregroundStyle(.secondary)
+                }
             }.disabled(!canUse([selected]) || working)
             if case .gain = selected.action {
                 HStack {
@@ -429,7 +461,7 @@ private extension StagedEditsView {
     func step(_ command: ReviewNudge) -> Bool {
         guard let index, let selected, canUse([selected]), !working else { return false }
         stop()
-        guard state.entries[index].nudge(start: command.start, by: command.delta, limit: model.source.duration) else {
+        guard state.entries[index].move(command, limit: model.source.duration) else {
             status = "That boundary cannot move further."
             return false
         }
@@ -478,6 +510,16 @@ private extension StagedEditsView {
                         } catch { status = error.localizedDescription }
                     }.disabled(versionID == nil).accessibilityIdentifier("stagedEdits.restore")
                 }
+            }
+            if model.source.timeline?.project.appliedReview != nil {
+                Button("Reopen Applied Edits") {
+                    stop()
+                    do {
+                        try model.reopenEdits()
+                        selectedID = state.selectedID
+                        status = "Source restored. Revise or bypass individual decisions, then apply the list again."
+                    } catch { status = error.localizedDescription }
+                }.accessibilityIdentifier("stagedEdits.reopen")
             }
             Text("Project versions retain source recordings. Audio exports contain the applied mix only.")
                 .font(.callout).foregroundStyle(.secondary)

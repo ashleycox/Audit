@@ -52,6 +52,7 @@ struct ContinuousTranscript: View {
     @State private var passage = TranscriptPassage([])
     @State private var selected = NSRange(location: 0, length: 0)
     @State private var spelling = ""
+    @State private var destination = ""
     @State private var takes = [AnalysisFinding]()
     @State private var takeID: UUID?
     @State private var reading = ""
@@ -86,6 +87,22 @@ struct ContinuousTranscript: View {
                     .disabled(spelling.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("transcript.correct")
             }.disabled(!canAct || words.count != 1)
+            if let timeline = model.source.timeline {
+                HStack {
+                    Text("Insert before frame")
+                    TextField("Insert before frame", text: $destination)
+                        .accessibilityIdentifier("transcript.destination")
+                    Button("Use Playhead") { destination = String(timeline.currentPosition()) }
+                        .accessibilityIdentifier("transcript.playhead")
+                    Button("Move Passage") {
+                        guard let move else { return }
+                        do {
+                            try model.movePassage(move)
+                            reading = model.status
+                        } catch { reading = error.localizedDescription }
+                    }.disabled(move == nil).accessibilityIdentifier("transcript.move")
+                }.disabled(!canAct)
+            }
             if !takes.isEmpty {
                 HStack {
                     Picker("Takes", selection: $takeID) {
@@ -140,6 +157,12 @@ struct ContinuousTranscript: View {
             timeline.selectedTracks = tracks
         }
         model.source.setSelection(frames, track: nil, channel: model.channel)
+    }
+
+    private var move: TimelinePassageMove? {
+        guard canAct, let timeline = model.source.timeline, let frames, frames == model.source.selection,
+              let frame = Int(destination), tracks.isSubset(of: activeTracks), timeline.passageChannel == .both else { return nil }
+        return try? TimelinePassageMove(project: timeline.project, range: frames, before: frame, tracks: activeTracks)
     }
 
     private func canStage(_ command: EditorCommand) -> Bool {

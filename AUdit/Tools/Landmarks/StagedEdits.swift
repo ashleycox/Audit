@@ -27,6 +27,7 @@ struct StagedEdit: Identifiable, Sendable {
     var linkedTracks = Set<UUID>()
     var originalRange: Range<Int>?
     var donor: Range<Int>?
+    var crossfade: Int?
     var tracks: Set<UUID> { linkedTracks.union([track].compactMap { $0 }) }
     var adjustable: Bool {
         switch action {
@@ -93,6 +94,7 @@ struct StagedEdit: Identifiable, Sendable {
     var roomTone: RoomTone?
     var isReviewing = false
     var loadedRevision: UUID?
+    var failedRevision: UUID?
     var selectedID: UUID?
     var gainDB = -5.0
 }
@@ -144,6 +146,15 @@ enum StagedEditRender {
                 if case .cut = edit.action {
                     // One ripple updates markers and names exactly once when every track moves.
                     try project.delete(edit.range, in: targets, closeGap: true)
+                    if let frames = edit.crossfade {
+                        for target in targets {
+                            guard let join = project.cutJoin(at: edit.range.lowerBound, on: target),
+                                  let adjusted = project.crossfading(join, frames: frames) else {
+                                throw ToolFailure.problem("Not enough source audio on both sides of this join. Shorten or clear the crossfade.")
+                            }
+                            project = adjusted
+                        }
+                    }
                     continue
                 }
                 if case .gain(let level) = edit.action {

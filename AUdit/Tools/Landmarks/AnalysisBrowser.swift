@@ -11,9 +11,11 @@ struct AnalysisBrowser: View {
         ("transcript.stop", "Stop"), ("transcript.cut", "Stage Cut"), ("transcript.gain", "Stage Gain"),
         ("transcript.findTakes", "Find Takes"), ("transcript.correct", "Correct Text Only"),
         ("transcript.takes", "Takes"), ("transcript.choose", "Select Take"),
-        ("transcript.compare", "Compare at Matched Level")
+        ("transcript.compare", "Compare at Matched Level"),
+        ("transcript.move", "Move Passage"), ("transcript.playhead", "Use Playhead")
     ].map { ShortcutTarget(kind: "control", context: "Audio Analysis", name: $0.0, action: "Activate", label: $0.1) })
-        .union(["transcript.text": "Continuous transcript", "transcript.spelling": "Correct spelling"].map {
+        .union(["transcript.text": "Continuous transcript", "transcript.spelling": "Correct spelling",
+                "transcript.destination": "Insert before frame"].map {
             ShortcutTarget(kind: "control", context: "Audio Analysis", name: $0.key, action: "Focus", label: $0.value)
         })
 
@@ -174,6 +176,17 @@ struct AnalysisBrowser: View {
         Menu("Analysis File") {
             Button("Save Analysis…") { archive(saving: true) }.disabled(model.results.rows.isEmpty)
             Button("Open Analysis…") { archive(saving: false) }
+            if let timeline = model.source.timeline {
+                Divider()
+                Button("Store Analysis in Project") { model.projectAnalysis(saving: true) }
+                    .disabled(model.results.rows.isEmpty && model.results.captions.isEmpty && model.results.quality == nil)
+                Button("Open Project Analysis") { model.projectAnalysis(saving: false) }
+                    .disabled(timeline.project.attachedAnalysis == nil)
+                Button("Remove Project Analysis") {
+                    timeline.storeAnalysis(nil)
+                    model.status = "Removed the stored analysis. The open results remain available."
+                }.disabled(timeline.project.attachedAnalysis == nil)
+            }
             Divider()
             Button("Undo Analysis Change") { model.undoAnalysis() }.disabled(!model.canUndoAnalysis)
             Button("Redo Analysis Change") { model.redoAnalysis() }.disabled(!model.canRedoAnalysis)
