@@ -37,7 +37,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case processorEqualizer, processorParametric, processorBandpass, processorBandstop, processorCompression
     case processorChannelMixer, processorFlanger, processorCensor, processorMechanize, processorPopClick
     case processorSilenceReduction, processorPitch, processorTime, processorResample
-    case exportSound, exportSelection, editEffectChain, editPluginChain, editMasterChain, batchFiles, batchSplitFiles, mergeFiles, compareFiles, soundStatistics, splitCues, readCD
+    case exportSound, exportSelection, editEffectChain, editPluginChain, editMasterChain, batchFiles, batchSplitFiles, mergeFiles, albumAssembly, compareFiles, soundStatistics, splitCues, readCD
     case allChannels, selectChannels, toggleLeft, toggleRight, editCue, previousCueRange, trimSilence, crossfadeClipboard
     case openHelp, donate, showControl, switchControl, nextSoundWindow, recordSelection, recordDictation, dictationInput, pauseRecording, stopRecording
     case checkForUpdates, toggleAutomaticUpdates
@@ -310,6 +310,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .batchFiles: "Batch Processing…"
         case .batchSplitFiles: "Batch Split Audio…"
         case .mergeFiles: "File Merger…"
+        case .albumAssembly: "Album and Transfer…"
         case .compareFiles: "Compare Files…"
         case .soundStatistics: "Amplitude Statistics…"
         case .splitCues: "Split at Markers…"

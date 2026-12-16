@@ -40,6 +40,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         InterfaceShortcuts.shared.register(BatchSplitShortcuts.targets)
         InterfaceShortcuts.shared.register(SpeedMeasurementShortcuts.targets)
         InterfaceShortcuts.shared.register(BatchSplitPresetControls.shortcutTargets)
+        InterfaceShortcuts.shared.register(AlbumView.shortcutTargets)
         InterfaceShortcuts.shared.register(PrepareShareView.shortcutTargets)
         InterfaceShortcuts.shared.register(SpectrogramInspector.shortcutTargets)
         InterfaceShortcuts.shared.register(SpectrogramChannelSheet.shortcutTargets)
@@ -242,7 +243,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         command(.insertSilence, in: generate)
         tool.addItem(.separator())
         SoundTools.configure { [weak self] in self?.editor }
-        add([.batchFiles, .batchSplitFiles, .mergeFiles, .compareFiles, .soundStatistics, .splitCues, .readCD,
+        add([.batchFiles, .batchSplitFiles, .mergeFiles, .albumAssembly, .compareFiles, .soundStatistics, .splitCues, .readCD,
              .expressionEvaluator, .speechConverter, .transcribeAudio, .measureSpeed], to: tool)
         let read = submenu("Read Aloud", in: tool, previousPath: ["Tool", "Read Aloud"])
         add([.readPosition, .readStart, .readFinish, .readLength, .readChannels, .readLevels, .readTrack, .readClipAtPlayhead, .readEditTarget], to: read)
@@ -470,7 +471,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if text == nil, let history = UndoHistoryWindows.browser(in: keyWindow()), cmd == .undo || cmd == .redo {
                 return history.canStep(cmd)
             }
-            if let tool = cmd.soundTool { return SoundTools.canPerform(tool) }
+            if let tool = cmd.soundTool { return SoundTools.canPerform(tool, document: document) }
             switch cmd {
             case .shortcutHelp:
                 item.state = InterfaceShortcuts.shared.explorer.active ? .on : .off

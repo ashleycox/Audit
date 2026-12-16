@@ -15,6 +15,7 @@ extension EditorCommand {
         case .batchFiles: .batch
         case .batchSplitFiles: .batchSplit
         case .mergeFiles: .merge
+        case .albumAssembly: .album
         case .compareFiles: .compare
         case .soundStatistics: .stats
         case .splitCues: .split

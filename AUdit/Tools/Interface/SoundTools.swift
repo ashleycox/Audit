@@ -5,12 +5,14 @@ import SwiftUI
 enum SoundTools {
     private static var actions: SoundToolActions?
 
-    static func canPerform(_ id: SoundToolID) -> Bool { actions?.canPerform(id) == true }
+    static func canPerform(_ id: SoundToolID, document: NSDocument? = nil) -> Bool {
+        actions?.canPerform(id, document: document) == true
+    }
 
     @discardableResult static func perform(_ id: SoundToolID, document: NSDocument? = nil) -> Bool {
         // Check the same registered action provider at dispatch time as in command validation,
         // since the active document may have changed.
-        guard let actions, actions.canPerform(id) else { return false }
+        guard let actions, actions.canPerform(id, document: document) else { return false }
         actions.openTool(id, document: document)
         return true
     }
@@ -28,7 +30,7 @@ enum SoundTools {
 
 enum SoundToolID: String, CaseIterable, Sendable {
     case batch, batchSplit, merge, compare, stats, split, cd, expression, speech, transcribe, openURL, information, saveAll, recent, clearRecent
-    case speedMeasurement
+    case speedMeasurement, album
     var title: String {
         switch self {
         case .expression: "Expression Evaluator"
@@ -43,6 +45,7 @@ enum SoundToolID: String, CaseIterable, Sendable {
         case .batch: "Batch Processing"
         case .batchSplit: BatchSplitShortcuts.scope
         case .merge: "File Merger"
+        case .album: AlbumView.scope
         case .compare: "Compare Files"
         case .stats: "Amplitude Statistics"
         case .split: "Split at Markers"
@@ -65,11 +68,14 @@ enum SoundToolID: String, CaseIterable, Sendable {
         return canPerform(type)
     }
 
-    func canPerform(_ type: SoundToolID) -> Bool {
+    func canPerform(_ type: SoundToolID, document: NSDocument? = nil) -> Bool {
         switch type {
         case .recent, .clearRecent: return !NSDocumentController.shared.recentDocumentURLs.isEmpty
         case .saveAll: return saveQueue.canSave
         case .information: return ApplicationActions.current != nil
+        case .album:
+            guard let document = document ?? ApplicationActions.current else { return false }
+            return AnalysisSource(document: document).ready
         case .transcribe, .stats: return (editor()?.clip.frameCount ?? 0) > 0
         case .split:
             guard let model = editor() else { return false }
@@ -128,6 +134,11 @@ enum SoundToolID: String, CaseIterable, Sendable {
             let setup = BatchSplitSetup(job: job)
             contents = ShortcutSurface.hosting(BatchSplitAudioView(job: job, setup: setup))
             close = setup.close
+        case .album:
+            guard let document = document ?? ApplicationActions.current else { return }
+            let workspace = AlbumWorkspace(document: document, job: job)
+            contents = ShortcutSurface.hosting(AlbumView(model: workspace))
+            close = workspace.close
         case .compare: contents = ShortcutSurface.hosting(CompareAudioView(job: job))
         case .stats:
             guard let sound = editor() else { return }
@@ -146,7 +157,11 @@ enum SoundToolID: String, CaseIterable, Sendable {
             window.identifier = .init("AUdit.Surface." + BatchSplitShortcuts.scope)
             window.contentMinSize = .init(width: 480, height: 500)
         }
-        if type == .speedMeasurement {
+        if type == .album {
+            window.identifier = .init("AUdit.Surface." + AlbumView.scope)
+            window.contentMinSize = .init(width: 570, height: 552)
+            window.setContentSize(.init(width: 640, height: 630))
+        } else if type == .speedMeasurement {
             speedWindow = window
             window.identifier = .init("AUdit.Surface." + SpeedMeasurementShortcuts.scope)
             window.contentMinSize = .init(width: 560, height: 540)
