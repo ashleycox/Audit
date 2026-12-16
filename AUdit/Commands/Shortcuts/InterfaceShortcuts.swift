@@ -491,6 +491,13 @@ final class InterfaceShortcuts: NSObject {
     }
 
     static func focus(_ element: AnyObject, in window: NSWindow) -> Bool {
+        // A text control owns a separate field editor. Asking AppKit to make
+        // its owner first responder again ends composition, flushes pending
+        // text checking and can discard an in-progress selection.
+        if element === window.firstResponder { return true }
+        let owner = (element as? NSCell)?.controlView ?? element as? NSView
+        if let control = owner as? NSControl, let editor = control.currentEditor(),
+           editor === window.firstResponder { return true }
         if let cell = element as? NSCell, let control = cell.controlView, control.acceptsFirstResponder {
             return window.makeFirstResponder(control)
         }

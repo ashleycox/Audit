@@ -343,3 +343,38 @@ struct CaptionAnalysisTests {
         try png.write(to: URL(fileURLWithPath: folder).appending(path: name + ".png"))
     }
 }
+
+extension CaptionAnalysisTests {
+    @Test func unicodeRepeatedWordsMapToTheCorrectFramesAndKeepTheirTimingAfterCorrection() throws {
+        let words = [TranscriptWord(text: "café", range: 8..<18), TranscriptWord(text: "café", range: 21..<37)]
+        let row = AudioLandmark(kind: .transcript, range: 8..<37, text: "Café, café!", words: words,
+                                sourceLabel: "🎙 Host", translation: "Coffee")
+        let map = TranscriptPassage([row])
+        let second = (map.text as NSString).range(of: "café", options: .backwards)
+        let selected = map.selected(second)
+        #expect(TranscriptPassage.bounds(selected) == 21..<37)
+        #expect(map.textRange(for: 22..<36, tracks: []) == second)
+        let correction = try map.corrected(#require(selected.first), with: "coffee", in: [row])
+        let updated = try #require(correction.first)
+        #expect(updated.text == "Café, coffee!")
+        #expect(updated.words.map(\.range) == [8..<18, 21..<37])
+        #expect(updated.translation == nil)
+    }
+
+    @Test func untimedTextSelectsTheWholeCaptionWithoutInventingWordTimes() {
+        let map = TranscriptPassage([.init(kind: .transcript, range: 100..<800, text: "two words")])
+        #expect(TranscriptPassage.bounds(map.selected(NSRange(location: 1, length: 2))) == 100..<800)
+        #expect(map.selected(NSRange(location: NSNotFound, length: 0)).isEmpty)
+        #expect(map.textRange(for: 0..<100, tracks: []) == nil)
+    }
+
+    @Test func levelMatchedComparisonDoesNotChangeTheSources() async throws {
+        let quiet = try AudioClip(samples: [Array(repeating: 0.02, count: 800)], sampleRate: 8_000)
+        let loud = try AudioClip(samples: [Array(repeating: 0.5, count: 800)], sampleRate: 8_000)
+        let preview = try await TranscriptPassage.matched([quiet, loud])
+        #expect(preview.frameCount == 1600)
+        let values = preview.samples(channel: 0, in: 0..<1600)
+        #expect(abs(values[0] - values[800]) < 1e-6)
+        #expect(loud.samples(channel: 0, in: 0..<1) == [0.5])
+    }
+}

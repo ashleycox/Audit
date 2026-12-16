@@ -105,7 +105,13 @@ import Testing
         #expect(browser.model.visible.contains { $0.id == row.id })
         try browser.snapshot("topic")
         try #require(try browser.action("analysis.run").perform())
+        browser.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(browser.window.firstResponder === field)
+        #expect(field.string == "running late")
         await browser.model.waitForOperation()
+        #expect(browser.window.firstResponder === field)
+        try captureQualityWindow(browser.window, name: "topic-search", appearance: .aqua)
+        try captureQualityWindow(browser.window, name: "topic-search-dark", appearance: .darkAqua)
         #expect(browser.model.visible.map(\.kind) == [.topic])
         #expect(browser.model.selected?.range == row.range)
     }
@@ -182,6 +188,9 @@ import Testing
             try #require(try browser.action("caption.original", "Focus").perform())
             let field = try #require(browser.window.firstResponder as? NSTextView)
             #expect(field.string == row.text)
+            field.setSelectedRange(NSRange(location: 1, length: 2))
+            try #require(try browser.action("caption.original", "Focus").perform())
+            #expect(field.selectedRange() == NSRange(location: 1, length: 2))
         }
     }
 
@@ -222,6 +231,11 @@ import Testing
         try await setEnd(4000)
         try browser.snapshot("caption-bounds-\(scope)-valid", revealCaptionBounds: true)
         try #require(try browser.action("caption.setBounds").perform())
+        if trackScope {
+            browser.window.setContentSize(.init(width: 720, height: 740))
+            try captureQualityWindow(browser.window, name: "caption-bounds", appearance: .aqua)
+            try captureQualityWindow(browser.window, name: "caption-bounds-dark", appearance: .darkAqua)
+        }
         #expect(browser.model.results.captions.first?.range == 1000..<4000)
         if !trackScope { #expect(browser.model.results.captions.last == later) }
         await Task.yield()
@@ -244,5 +258,55 @@ import Testing
         await reopened.waitForOperation()
         #expect(reopened.results.captions == browser.model.results.captions)
         #expect(reopened.operationError == nil)
+    }
+}
+
+extension AnalysisBrowserInterfaceTests {
+    @Test func transcriptSelectionAuditionsOnlyTheWordsAndStagesWithoutModifyingSamples() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let words = [TranscriptWord(text: "Start", range: 100..<450), TranscriptWord(text: "again", range: 500..<1200)]
+        let first = AudioLandmark(kind: .transcript, range: 100..<1200, text: "Start again.", words: words)
+        let second = AudioLandmark(kind: .transcript, range: 1800..<2900, text: "Start again.",
+                                   words: [.init(text: "Start", range: 1800..<2150), .init(text: "again", range: 2200..<2900)])
+        browser.model.editCaptions([first, second])
+        browser.model.tab = .captions
+        await Task.yield()
+        try #require(try browser.action("transcript.continuous").perform())
+        func transcript(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView, text.accessibilityIdentifier() == "transcript.text" { return text }
+            return view.subviews.lazy.compactMap(transcript).first
+        }
+        let view = try #require(browser.window.contentView)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while transcript(view)?.string != "Start again.\nStart again.", ContinuousClock.now < deadline {
+            view.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        let text = try #require(transcript(view))
+        try #require(text.string.hasPrefix("Start again."))
+        text.setSelectedRange(NSRange(location: 6, length: 5))
+        await Task.yield()
+        #expect(browser.editor.selection == 500..<1200)
+        try #require(try browser.action("transcript.play").perform())
+        await browser.model.waitForOperation()
+        #expect(browser.preview.clip.frameCount == 700)
+        browser.model.stopPreview()
+        try #require(try browser.action("transcript.cut").perform())
+        #expect(browser.editor.clip.frameCount == 8000)
+        #expect(browser.model.stagedEdits.entries.first?.range == 500..<1200)
+        browser.editor.select(1800..<2150)
+        await Task.yield()
+        view.layoutSubtreeIfNeeded()
+        #expect(text.selectedRange() == NSRange(location: 13, length: 5))
+        try #require(try browser.action("transcript.findTakes").perform())
+        await browser.model.waitForOperation()
+        view.layoutSubtreeIfNeeded()
+        try captureQualityWindow(browser.window, name: "continuous-transcript", appearance: .aqua)
+        browser.window.setContentSize(.init(width: 850, height: 620))
+        try captureQualityWindow(browser.window, name: "continuous-transcript-dark", appearance: .darkAqua)
+        try #require(try browser.action("transcript.compare").perform())
+        await browser.model.waitForOperation()
+        #expect(browser.preview.clip.frameCount == 700)
     }
 }

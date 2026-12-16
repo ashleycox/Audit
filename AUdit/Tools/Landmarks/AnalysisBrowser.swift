@@ -6,13 +6,22 @@ struct AnalysisBrowser: View {
     static let measurementShortcutTargets: Set<ShortcutTarget> = Set([
         ("analysis.measurement", "Measurement"), ("analysis.measureLoudness", "Measure Loudness and True Peak"),
         ("analysis.loudnessOrder", "Sort by"), ("analysis.loudnessMove", "Move Playhead"),
-        ("analysis.loudnessExport", "Export CSV…")
+        ("analysis.loudnessExport", "Export CSV…"),
+        ("transcript.continuous", "Continuous Transcript"), ("transcript.play", "Play Words"),
+        ("transcript.stop", "Stop"), ("transcript.cut", "Stage Cut"), ("transcript.gain", "Stage Gain"),
+        ("transcript.findTakes", "Find Takes"), ("transcript.correct", "Correct Text Only"),
+        ("transcript.takes", "Takes"), ("transcript.choose", "Select Take"),
+        ("transcript.compare", "Compare at Matched Level")
     ].map { ShortcutTarget(kind: "control", context: "Audio Analysis", name: $0.0, action: "Activate", label: $0.1) })
+        .union(["transcript.text": "Continuous transcript", "transcript.spelling": "Correct spelling"].map {
+            ShortcutTarget(kind: "control", context: "Audio Analysis", name: $0.key, action: "Focus", label: $0.value)
+        })
 
     @Bindable var model: AnalysisWorkspace
     @State private var naming: AnalysisFinding?
     @State private var newName = ""
     @State private var topic = ""
+    @State private var continuous = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -161,18 +170,20 @@ struct AnalysisBrowser: View {
                 Toggle("Marked range", isOn: $model.markedOnly)
                     .disabled(model.method == .similar).accessibilityIdentifier("analysis.markedOnly")
                 Button("Run") { start() }.disabled(!canStart).accessibilityIdentifier("analysis.run")
-            }
+            }.disabled(model.busy)
+            // Run captured the submitted phrase. Keep the field editor and
+            // selection alive so AppKit need not synchronously finish text
+            // checking on resignation and the user can type the next query.
             if model.method == .topic {
                 HStack {
                     Text("Topic").accessibilityHidden(true)
-                    TextField("Topic to find", text: $topic)
-                        .textFieldStyle(.roundedBorder).onSubmit { start() }.accessibilityIdentifier("analysis.topic")
+                    LiteralTextField(label: "Topic to find", identifier: "analysis.topic", text: $topic, submit: start)
                 }
             }
             if let reason = prerequisite(for: model.method), !model.busy {
                 Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }.disabled(model.busy)
+        }
     }
 
     private func methodGroup(_ title: String, _ methods: [AnalysisMethod]) -> some View {
@@ -259,18 +270,30 @@ struct AnalysisBrowser: View {
                     .accessibilityIdentifier("analysis.generateCaptions")
                 scopeControls(for: .transcript)
             }
-            GeometryReader { layout in
-                ScrollView {
-                    // Caption edits return through the workspace to update derived findings and review state. Audition
-                    // carries an individual caption's source track even in the project-wide editor.
-                    CaptionEditorView(landmarks: Binding(get: { model.results.captions }, set: model.editCaptions),
-                                      sampleRate: model.source.rate, captionFrameCount: model.captionFrameCount,
-                                      position: model.captionPosition, audition: { model.audition($0) },
-                                      auditionLandmark: { row in model.audition(row.range, trackID: row.sourceTrack) })
-                        .frame(minWidth: 0, maxWidth: .infinity)
-                        .frame(minHeight: layout.size.height)
-                        .disabled(!canAct)
-                }
+            if model.results.captions.contains(where: { $0.kind == .transcript }) {
+                Toggle("Continuous Transcript", isOn: $continuous)
+                    .accessibilityIdentifier("transcript.continuous")
+            }
+            if continuous, model.results.captions.contains(where: { $0.kind == .transcript }) {
+                ContinuousTranscript(model: model)
+            } else {
+                captionRows
+            }
+        }
+    }
+
+    private var captionRows: some View {
+        GeometryReader { layout in
+            ScrollView {
+                // Caption edits return through the workspace to update derived findings and review state. Audition
+                // carries an individual caption's source track even in the project-wide editor.
+                CaptionEditorView(landmarks: Binding(get: { model.results.captions }, set: model.editCaptions),
+                                  sampleRate: model.source.rate, captionFrameCount: model.captionFrameCount,
+                                  position: model.captionPosition, audition: { model.audition($0) },
+                                  auditionLandmark: { row in model.audition(row.range, trackID: row.sourceTrack) })
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .frame(minHeight: layout.size.height)
+                    .disabled(!canAct)
             }
         }
     }

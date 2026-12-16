@@ -220,11 +220,11 @@ private struct CaptionBoundsEditor: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Start frame").font(.caption)
-                TextField("Start frame", text: $start).accessibilityIdentifier("caption.startFrame")
+                LiteralTextField(label: "Start frame", identifier: "caption.startFrame", text: $start)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("End frame").font(.caption)
-                TextField("End frame", text: $end).accessibilityIdentifier("caption.endFrame")
+                LiteralTextField(label: "End frame", identifier: "caption.endFrame", text: $end)
                     .helpTag("Enter the end after the start, up to frame \(frameCount.formatted()).")
             }
             Button("Set Bounds") { if let bounds { apply(bounds) } }.disabled(bounds == nil || bounds == row.range)

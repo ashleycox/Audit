@@ -745,7 +745,8 @@ struct AnalysisResults {
         }
     }
 
-    func startAnalysisPlayback(_ audio: AudioClip, range: Range<Int>, origin: Int, sequence: PlaybackSequence?, message: String) throws {
+    func startAnalysisPlayback(_ audio: AudioClip, range: Range<Int>, origin: Int, sequence: PlaybackSequence?,
+                               sourceClock: PlaybackSequence? = nil, message: String) throws {
         UndoHistoryWindows.stopAuditions()
         source.stop()
         AnalysisWindows.stopAuditions(except: self)
@@ -758,7 +759,9 @@ struct AnalysisResults {
                 guard transport.isRunning else { stopPreview(); return }
                 // A playback sequence reports transport time across repeated passes. Map it to the current source
                 // segment before adding the document-frame origin.
-                previewPosition = origin + (sequence?.segment(at: transport.elapsedFrames).lowerBound ?? transport.currentFrame)
+                let elapsed = transport.elapsedFrames
+                previewPosition = sourceClock?.segment(at: elapsed).lowerBound
+                    ?? origin + (sequence?.segment(at: elapsed).lowerBound ?? transport.currentFrame)
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
