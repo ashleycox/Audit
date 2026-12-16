@@ -39,8 +39,8 @@ extension TimelineSession {
     func addTrack(format: TrackFormat) {
         guard editingAvailable else { return }
         var next = project
-        var track = TimelineTrack(name: "Track \(next.tracks.count + 1)", folderID: singleTrack?.folderID, format: format)
-        RecordingPreferences.applyDefault(to: &track, defaults: defaults)
+        let track = freshTrack(TimelineTrack(name: "", folderID: singleTrack?.folderID, format: format),
+                               index: next.tracks.count, group: singleTrack?.editGroup, automaticName: true)
         next.tracks.append(track)
         installTrackEdit(next, selecting: [track.id], action: "Add Track")
     }

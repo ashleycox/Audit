@@ -5,12 +5,12 @@ import Foundation
 /// preferences domain. Search-only aliases and action buttons own no data.
 @MainActor struct ProjectPreferenceSchema {
     static let folders: Set<String> = ["scratchFolder", "takesFolder", "exportOutputFolder"]
-    static let shared: Set<String> = [
+    static let shared: Set<String> = SettingEntry.recordingSharedKeys.union([
         "launchAction", "automaticallyTileDocumentWindows", "newSoundRate", "newSoundChannels",
         "newProjectRate", "newProjectTemplate", "newM4AEncoding", "archivedTakeRetention",
         QuickRecordingPresets.menuBarKey, WarningPreference.voiceOverShortcut.rawValue, WaveformSession.preference,
-        "generator.speech.manageVoices", "shortcutLibrary.v1"
-    ]
+        "generator.speech.manageVoices", "shortcutLibrary.v1", "pointer.dragThreshold", "pointer.edgeSpeed", "pointer.reverseScroll"
+    ])
 
     private enum Value {
         case number, flag, text, data, effectValues, effectPresets, profile(AudioEncoding), targets(AudioEncoding)
@@ -18,10 +18,13 @@ import Foundation
         func accepts(_ value: Any) -> Bool {
             switch self {
             case .text: return value is String
-            case .number: return (value as? NSNumber)?.doubleValue.isFinite == true
-            case .flag:
+            case .number, .flag:
                 guard let number = value as? NSNumber else { return false }
-                return number == 0 || number == 1
+                // NSNumber bridges booleans to 0 and 1. Do not accept a
+                // switch for a numeric field, even in a hand-edited file.
+                let boolean = CFGetTypeID(number) == CFBooleanGetTypeID()
+                if case .flag = self { return boolean }
+                return !boolean && number.doubleValue.isFinite
             case .data: return value is Data
             case .effectValues:
                 guard let values = value as? [String: Double] else { return false }
@@ -66,7 +69,6 @@ import Foundation
             guard let choice = value as? String else { return false }
             return ["vendor", "parameters", "default"].contains(choice)
         }
-        if key == "recordingOffsets" { return value is [String: Int] || value is Data }
         return types[key]?.accepts(value) == true
     }
 }

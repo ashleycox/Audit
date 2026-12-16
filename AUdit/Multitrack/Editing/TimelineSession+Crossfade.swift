@@ -45,8 +45,8 @@ extension TimelineSession {
         canApplyCrossfade(draft) && project.audibleTracks.contains { $0.id == draft.join.trackID }
     }
 
-    func previewCrossfade(_ draft: TimelineCrossfadeDraft, frames: Int) {
-        guard canPreviewCrossfade(draft), let edited = project.crossfading(draft.join, frames: frames),
+    func previewCrossfade(_ draft: TimelineCrossfadeDraft, frames: Int, equalPower: Bool = false) {
+        guard canPreviewCrossfade(draft), let edited = project.crossfading(draft.join, frames: frames, equalPower: equalPower),
               let overlap = draft.join.overlap(frames: frames) else { return }
         crossfadePreviewError = nil
         playEditPreview(.previewCrossfade(edited), around: overlap)
@@ -56,8 +56,8 @@ extension TimelineSession {
         if previewingCrossfade { halt() }
     }
 
-    func applyCrossfade(_ draft: TimelineCrossfadeDraft, frames: Int) -> Bool {
-        guard canApplyCrossfade(draft), let edited = project.crossfading(draft.join, frames: frames) else { return false }
+    func applyCrossfade(_ draft: TimelineCrossfadeDraft, frames: Int, equalPower: Bool = false) -> Bool {
+        guard canApplyCrossfade(draft), let edited = project.crossfading(draft.join, frames: frames, equalPower: equalPower) else { return false }
         return commit(edited, action: "Crossfade at Cut")
     }
 }

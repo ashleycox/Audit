@@ -78,8 +78,13 @@ extension TimelineSession {
         setTimelineViewport((visibleRange.lowerBound + movement)..<(visibleRange.upperBound + movement))
     }
 
+    private func expandedHeight(_ id: UUID) -> CGFloat {
+        guard let track = project.tracks.first(where: { $0.id == id }) else { return Self.defaultTrackHeight }
+        return laneHeight(track, compact: false)
+    }
+
     func canChangeTrackHeight(_ id: UUID, command: EditorCommand) -> Bool {
-        let height = trackLaneHeights[id] ?? Self.defaultTrackHeight
+        let height = expandedHeight(id)
         switch command {
         case .increaseTimelineTrackHeight: return height < Self.trackHeightRange.upperBound
         case .decreaseTimelineTrackHeight: return height > Self.trackHeightRange.lowerBound
@@ -90,7 +95,7 @@ extension TimelineSession {
 
     func changeTrackHeight(_ id: UUID, command: EditorCommand) {
         guard canChangeTrackHeight(id, command: command) else { return }
-        let height = trackLaneHeights[id] ?? Self.defaultTrackHeight
+        let height = expandedHeight(id)
         switch command {
         case .increaseTimelineTrackHeight: setTrackHeight(id, points: height + 24)
         case .decreaseTimelineTrackHeight: setTrackHeight(id, points: height - 24)

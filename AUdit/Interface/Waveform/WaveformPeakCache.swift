@@ -14,6 +14,8 @@ actor WaveformPeakCache {
         let mono: Bool
         let layout: Data?
         let gainDB: Double
+        var fadeInShape: ClipFadeShape?
+        var fadeOutShape: ClipFadeShape?
         var channelCount: Int { mono ? 1 : 2 }
     }
 

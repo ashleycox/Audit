@@ -37,6 +37,7 @@ struct MixAutomationView: View {
         self.close = close
         _revision = State(initialValue: session.revision)
         _mix = State(initialValue: track.automation ?? TrackAutomation())
+        _ramp = State(initialValue: track.initialRamp)
         _frame = State(initialValue: String(session.position))
         _fade = State(initialValue: String(max(1, Int(session.rate * 0.1))))
         let first = track.automation?.sends.keys.min { $0.uuidString < $1.uuidString }

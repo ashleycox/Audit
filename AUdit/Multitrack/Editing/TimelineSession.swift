@@ -80,6 +80,7 @@ final class TimelineSession {
     var visibleRange = 0..<0
     var previousTimelineViewport: Range<Int>?
     @ObservationIgnored var holdsTimelineViewport = false
+    let panels = TimelinePanels()
     var trackHeadersVisible = true
     var trackLaneHeights: [UUID: CGFloat] = [:]
     var rulerScrubEnabled = false
@@ -268,6 +269,8 @@ final class TimelineSession {
         trackSelectionAnchor = nil
         passageChannel = .both
         preferences?.load(snapshot.preferences)
+        panels.pin = nil
+        trackHeadersVisible = defaults.object(forKey: "newTrack.headers") as? Bool ?? true
         project = snapshot
         checkPlugins(force: true)
         revision = UUID()
@@ -312,6 +315,9 @@ final class TimelineSession {
     }
 
     func close() {
+        panels.close()
+        panels.mixer?.close()
+        panels.mixer = nil
         recoverySchedule.close()
         projectSettings?.attach(nil)
         projectSettings?.close()
@@ -503,7 +509,7 @@ final class TimelineSession {
         commit(next, action: action)
     }
 
-    func addTrack() { addTrack(format: .mono) }
+    func addTrack() { addTrack(format: newTrackFormat) }
 
     func requestTrackFocus(_ track: UUID?, preservingSelectionAnchor: Bool = false) {
         if !preservingSelectionAnchor { trackSelectionAnchor = track }
@@ -554,6 +560,7 @@ final class TimelineSession {
                 var imported = Set<UUID>()
                 let destination = trackID.flatMap { id in next.tracks.firstIndex { $0.id == id && !$0.locked } }
                 if trackID != nil, destination == nil { return }
+                let group = UUID()
                 var insertion = start
                 for (name, audio) in media {
                     // Imported files start together when each gets its own track. Files inserted
@@ -562,7 +569,7 @@ final class TimelineSession {
                     guard audio.frameCount <= Int.max - clipStart else { throw AudioEditError.invalidRange }
                     let id = UUID()
                     next.assets[id] = audio
-                    let region = TimelineRegion(asset: id, name: name, start: clipStart, source: 0..<audio.frameCount)
+                    let region = freshClip(TimelineRegion(asset: id, name: name, start: clipStart, source: 0..<audio.frameCount))
                     if let destination {
                         next.tracks[destination].regions.append(region)
                         imported.insert(next.tracks[destination].id)
@@ -570,8 +577,8 @@ final class TimelineSession {
                         continue
                     }
                     let format: TrackFormat? = audio.channelCount == 1 ? .mono : (audio.channelCount == 2 ? .stereo : nil)
-                    var track = TimelineTrack(name: name, regions: [region], format: format)
-                    RecordingPreferences.applyDefault(to: &track, defaults: defaults)
+                    let track = freshTrack(TimelineTrack(name: name, regions: [region], format: format),
+                                           index: next.tracks.count, group: group, automaticName: false)
                     next.tracks.append(track)
                     imported.insert(track.id)
                 }

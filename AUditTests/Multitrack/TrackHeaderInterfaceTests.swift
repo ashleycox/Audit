@@ -297,3 +297,214 @@ extension TrackHeaderInterfaceTests {
         #expect(session.project.tracks.first?.automation == nil)
     }
 }
+
+extension TrackHeaderInterfaceTests {
+    @Test func hiddenArmedTracksAndSoloExclusionsAreSeparateFromEditEligibility() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let session = fixture.session
+        var project = session.project
+        let folder = TrackFolder(name: "Overdubs")
+        project.folders = [folder]
+        project.tracks[0].solo = true
+        let name = project.tracks[0].name
+        project.tracks[1].name = name
+        project.tracks[1].folderID = folder.id
+        project.tracks[1].input = RecordingRoute(source: .system, firstChannel: 0, channels: 2)
+        project.tracks[1].armed = true
+        project.tracks.append(TimelineTrack(name: "Guide", muted: true, locked: true))
+        session.load(project)
+        session.collapsedFolders = [folder.id]
+        session.selectedTracks = Set(project.tracks.map(\.id))
+        session.selection = 2..<9
+        var status = TrackStatus(session)
+        #expect(status.rows[1].state == "Selected, hidden, silent due to solo, armed, Input 1–2")
+        #expect(status.rows[2].state == "Selected, locked, muted")
+        #expect(status.deletion == "Delete blocked by locked tracks 3. Guide")
+        session.selectedTracks.remove(project.tracks[2].id)
+        status = TrackStatus(session)
+        #expect(status.deletion == "Delete closes the gap on 1. FM keys, 2. FM keys (hidden)")
+        #expect(status.armed == "Armed for recording on 2. FM keys (hidden) · Input 1–2")
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(TrackStatusView(session: session)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 530, height: 410))
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "track-status", appearance: .aqua)
+        try captureQualityWindow(window, name: "track-status-dark", appearance: .darkAqua)
+        let controls = InterfaceShortcuts().controls(in: window)
+        let found = Set(controls.map(\.target))
+        #expect(TrackStatusView.targets.isSubset(of: found), "\(TrackStatusView.targets.subtracting(found).map(\.title))")
+        let solo = try #require(controls.first { $0.target == ShortcutTarget(kind: "control", context: TrackStatusView.title,
+                                                                           name: "status.solo", action: "Activate") })
+        try #require(solo.enabled && solo.perform())
+        #expect(!session.project.tracks[0].solo)
+        #expect(!TrackStatus(session).rows[1].excluded)
+    }
+}
+
+extension TrackHeaderInterfaceTests {
+    @Test func inspectorPinsIdentityAcrossReorderRenameDeletionAndUndo() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let session = fixture.session
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        session.undoManager = manager
+        var project = session.project
+        let track = project.tracks[0]
+        let clip = try #require(track.regions.first)
+        session.selectedRegion = clip.id
+        session.panels.pin = session.panels.target(session)
+        #expect(session.panels.pin == .clip(clip.id))
+        session.selectTrack(project.tracks[1].id)
+        project.tracks[0].name = "Renamed"
+        project.tracks.reverse()
+        manager.beginUndoGrouping()
+        try #require(session.commit(project, action: "Reorder"))
+        manager.endUndoGrouping()
+        #expect(session.panels.target(session)?.resolve(in: session.project)?.track.name == "Renamed")
+        manager.beginUndoGrouping()
+        session.removeTracks([track.id])
+        manager.endUndoGrouping()
+        #expect(session.panels.target(session)?.resolve(in: session.project) == nil)
+        manager.undo()
+        #expect(session.panels.target(session)?.resolve(in: session.project)?.clip == clip)
+        session.panels.pin = .track(track.id)
+        #expect(session.panels.target(session)?.resolve(in: session.project)?.track.id == track.id)
+    }
+
+    @Test func projectOverviewKeepsTimeSelectionAndHeadWhileRevealingBothEnds() async throws {
+        let fixture = try Fixture(music: true)
+        defer { fixture.close() }
+        let session = fixture.session
+        let track = session.project.tracks[0]
+        let selection = session.selection
+        let initial = session.position
+        session.visibleRange = 0..<96_000
+        session.centreOverview(on: session.duration)
+        #expect(session.visibleRange == 112_000..<208_000)
+        session.centreOverview(on: 0)
+        #expect(session.visibleRange == 0..<96_000)
+        #expect(session.position == initial)
+        #expect(session.selection == selection)
+        session.selectedRegion = track.regions[0].id
+        session.panels.overview = true
+        session.panels.inspector = .beside
+        session.panels.pin = session.panels.target(session)
+        let window = fixture.window(size: NSSize(width: 1290, height: 625))
+        defer { window.close() }
+        try await waitForWaveform(in: window, track: track, visible: session.visibleRange)
+        try captureQualityWindow(window, name: "project-inspector", appearance: .aqua)
+        try captureQualityWindow(window, name: "project-inspector-dark", appearance: .darkAqua)
+        let found = Set(InterfaceShortcuts().controls(in: window).map(\.target))
+        #expect(TimelineWorkspaceButtons.targets.isSubset(of: found),
+                "\(TimelineWorkspaceButtons.targets.subtracting(found).map(\.title))")
+        window.setContentSize(.init(width: 420, height: 320))
+        try captureQualityWindow(window, name: "project-inspector-compact", appearance: .accessibilityHighContrastDarkAqua)
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(ProjectInspector(session: session), sizing: []))
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 290, height: 480))
+        panel.identifier = .init("AUdit.Surface." + ProjectInspector.title)
+        session.panels.inspector = .detached
+        try captureQualityWindow(panel, name: "project-inspector-window", appearance: .aqua)
+        let controls = found.union(InterfaceShortcuts().controls(in: panel).map(\.target))
+        #expect(ProjectInspector.targets.isSubset(of: controls), "\(ProjectInspector.targets.subtracting(controls).map(\.title))")
+    }
+}
+
+extension TrackHeaderInterfaceTests {
+    @Test func trackAndClipDefaultsOnlyAffectNewMaterial() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let session = fixture.session
+        let defaults = fixture.defaults
+        defaults.set("stereo", forKey: "newTrack.format")
+        defaults.set("Voice", forKey: "newTrack.prefix")
+        defaults.set(124, forKey: "newTrack.height")
+        defaults.set(true, forKey: "newTrack.linked")
+        defaults.set("Smooth", forKey: "newTrack.interpolation")
+        defaults.set(ClipOverlap.prevent.rawValue, forKey: "newClip.overlap")
+        defaults.set(0.0005, forKey: "fade.in")
+        defaults.set(0.001, forKey: "fade.out")
+        defaults.set(true, forKey: "fade.logIn")
+        session.addTrack()
+        let new = try #require(session.selectedTrack)
+        #expect(new.name == "Voice 3")
+        #expect(new.height == 124)
+        #expect(new.format == .stereo)
+        #expect(new.initialRamp == .smooth)
+        #expect(new.editGroup != nil)
+        session.addTrack(format: .mono)
+        #expect(session.selectedTrack?.format == .mono)
+        #expect(session.selectedTrack?.editGroup == new.editGroup)
+        let old = session.project.tracks[0]
+        #expect(old.initialRamp == .linear)
+        #expect(old.height == nil)
+        #expect(old.editGroup == nil)
+        let original = try #require(old.regions.first)
+        let fresh = session.freshClip(original)
+        #expect(fresh.fadeIn == 4 && fresh.fadeOut == 8)
+        #expect(fresh.fadeInShape == .logarithmic)
+        #expect(fresh.overlapBehaviour == ClipOverlap.prevent.rawValue)
+        #expect(original.fadeIn == 0 && original.fadeOut == 0 && original.overlapBehaviour == nil)
+        defaults.set(0, forKey: "newTrack.height")
+        defaults.set("Linear", forKey: "newTrack.interpolation")
+        #expect(session.laneHeight(new, compact: true) == 124)
+        #expect(session.selectedTrack?.initialRamp == .smooth)
+        session.groupSelection(false)
+        #expect(session.selectedTrack?.editGroup == nil)
+    }
+
+    @Test func mixerBankingAndControlsReachCurrentTrackAndMaster() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let session = fixture.session
+        var project = session.project
+        for i in 1...12 { project.tracks.append(TimelineTrack(name: "Microphone \(i)")) }
+        project.tracks[1].input = RecordingRoute(source: .system, firstChannel: 0, channels: 2)
+        project.tracks[1].automation = TrackAutomation(output: project.tracks[2].id)
+        session.load(project)
+        session.trackLevels = [project.tracks[0].id: 0.51, project.tracks[1].id: 0.18]
+        session.masterLevels = [0.52, 0.71]
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(MixerView(session: session), sizing: []))
+        panel.isReleasedWhenClosed = false
+        panel.identifier = .init("AUdit.Surface.Mixer")
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 988, height: 394))
+        await Task.yield()
+        func controls() -> [InterfaceShortcuts.Action] {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            return InterfaceShortcuts().controls(in: panel)
+        }
+        let found = Set(controls().map(\.target))
+        #expect(MixerView.targets.isSubset(of: found), "\(MixerView.targets.subtracting(found).map(\.title))")
+        func activate(_ id: String, _ command: String = "Activate") async throws {
+            let target = ShortcutTarget(kind: "control", context: MixerPanel.title, name: id, action: command)
+            let action = try #require(controls().first { $0.target == target })
+            try #require(action.enabled && action.perform())
+            await Task.yield()
+        }
+        try await activate("mixer.next")
+        #expect(session.selectedTrack?.id == project.tracks[1].id)
+        try await activate("strip.solo")
+        #expect(session.selectedTrack?.solo == true)
+        try await activate("strip.arm")
+        #expect(session.selectedTrack?.armed == true)
+        try await activate("strip.gain.slider", "Decrease")
+        #expect((session.selectedTrack?.gainDB ?? 0) < 0)
+        try await activate("master.gain.slider", "Decrease")
+        #expect(session.project.masterGainDB < 0)
+        try captureQualityWindow(panel, name: "mixer", appearance: .aqua)
+        try await activate("mixer.bankForward")
+        #expect(session.selectedTrack?.id == project.tracks[4].id)
+        try await activate("mixer.bankBack")
+        #expect(session.selectedTrack?.id == project.tracks[0].id)
+        panel.setContentSize(.init(width: 446, height: 264))
+        try captureQualityWindow(panel, name: "mixer-minimum-dark", appearance: .darkAqua)
+        panel.setContentSize(.init(width: 1630, height: 510))
+        try captureQualityWindow(panel, name: "mixer-large-dark", appearance: .accessibilityHighContrastDarkAqua)
+    }
+}

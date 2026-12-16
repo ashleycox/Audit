@@ -5,13 +5,14 @@ import UniformTypeIdentifiers
 struct TimelineView: View {
     @Bindable var session: TimelineSession
     @AppStorage("showMeter") private var showMeter = true
-    @AppStorage("meterFloor") private var meterFloor = -60
     @AppStorage("showEditorTransport") private var showEditorTransport = true
     private var display = EditorDisplay()
 
     var body: some View {
         DocumentAnalysisLayout(document: session.analysisDocument) {
-            TimelineBrowserLayout(session: session) { editorContent }
+            TimelineBrowserLayout(session: session) {
+                TimelineWorkspace(session: session) { editorContent }
+            }
         }
         .editComparison(target: .project(session))
         // A track dialog can be launched from the timeline browser. Give the dialog's finish
@@ -93,6 +94,7 @@ struct TimelineView: View {
             if session.project.tracks.isEmpty {
                 TimelineEmptyDropView(session: session)
             } else {
+                TimelineOverview(session: session)
                 TimelineLanes(session: session, compact: compact)
             }
             Divider()
@@ -116,6 +118,7 @@ struct TimelineView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, compact ? 6 : 12)
             EditorSelectionControlStrip(target: .project(session))
+            TimelineRecordingPath(session: session).padding(.horizontal, 12)
             if session.recording || session.checkingInputs {
                 RecordingInputWarningsView(warnings: session.liveWarnings).padding(.horizontal, 12)
                 if session.recording, let caption = session.liveCaption {
@@ -164,6 +167,9 @@ struct TimelineView: View {
                     Button("Trim to Selection") { session.trimToSelection() }.disabled(!session.canPerform(.trim))
                 }.fixedSize()
                 Spacer()
+                if !session.project.tracks.isEmpty {
+                    TrackStatusButton(session: session)
+                }
                 Menu("Recording") {
                     Button(session.checkingInputs ? "Finish Input Check" : "Check Armed Inputs") {
                         if session.checkingInputs { session.endInputCheck() } else { session.startRecording(checking: true) }
@@ -224,6 +230,9 @@ struct TimelineView: View {
     private func projectMenus(compact: Bool) -> some View {
         HStack {
             Menu("Tracks", systemImage: "waveform") {
+                Button("Add Track (\(session.newTrackFormat == .mono ? "Mono" : "Stereo"))") { session.addTrack() }
+                    .accessibilityIdentifier("timeline.addDefaultTrack")
+                    .disabled(!session.canPerform(.addMonoTrack))
                 command(.addMonoTrack)
                 command(.addStereoTrack)
                 Divider()
@@ -232,6 +241,11 @@ struct TimelineView: View {
                 command(.exportTracks)
                 command(.renameTrack)
                 Menu("Organise") {
+                    Button("Link Track Moves") { session.groupSelection(true) }
+                        .accessibilityIdentifier("timeline.linkMoves").disabled(!session.canGroupSelection)
+                    Button("Unlink Track Moves") { session.groupSelection(false) }
+                        .accessibilityIdentifier("timeline.unlinkMoves").disabled(!session.canUngroupSelection)
+                    Divider()
                     command(.newTrackFolder)
                     command(.newTrackSubfolder)
                     command(.renameTrackFolder)
@@ -266,6 +280,7 @@ struct TimelineView: View {
                     .disabled(session.project.pluginDescriptors.isEmpty)
                 Button("Export Mix…") { session.showAudioExport(.project) }.disabled(!session.canPerform(.exportSound))
             }
+            TimelineWorkspaceButtons(session: session)
         }
         .disabled(!session.editingAvailable && !session.canPerform(.exportSound))
         .controlSize(compact ? .regular : display.controlSize)
@@ -276,18 +291,9 @@ struct TimelineView: View {
             let layout = horizontal ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 2))
             layout {
                 ForEach(0..<2, id: \.self) { channel in
-                    let peak = session.masterLevels.indices.contains(channel) ? session.masterLevels[channel] : 0
-                    EditorPeakMeter(name: channel == 0 ? "Master left" : "Master right",
-                                    shortName: channel == 0 ? "L" : "R", current: peak,
-                                    held: session.playbackPeakHold.master[channel]?.peak ?? peak,
-                                    floor: meterFloor)
+                    TimelineMasterMeter(session: session, channel: channel)
                         .frame(width: display.numericMeters ? 172 : 128)
                 }
-            }
-            .contextMenu {
-                Button("Reset Peak Hold") { session.perform(.resetMeterPeaks) }
-                    .disabled(!session.canPerform(.resetMeterPeaks))
-                    .helpTag(EditorCommand.resetMeterPeaks.helpTagText)
             }
         }
     }
@@ -340,7 +346,7 @@ struct TimelineView: View {
             }
             if session.recording || session.checkingInputs {
                 if let problem = session.monitorStatus { Text(problem).font(.caption).foregroundStyle(.secondary) }
-                RecordingInputPeakView(peak: session.inputPeak).frame(minWidth: 160)
+                RecordingInputPeakView(peak: session.inputPeak, meters: session.playbackPeakHold.input, compact: true).frame(minWidth: 160)
             } else if !session.captureStarting {
                 selectionReadout
             }

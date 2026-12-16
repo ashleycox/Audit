@@ -3,18 +3,39 @@ import Foundation
 struct TimelinePlaybackPeakHold {
     private(set) var master: [Int: MeterHold] = [:]
     private(set) var tracks: [UUID: MeterHold] = [:]
+    var input = RecordingMeters()
+    private(set) var profiles = TimelineMeterProfiles()
+    private(set) var live = TimelineMeterLevels()
 
     var isEmpty: Bool { master.isEmpty && tracks.isEmpty }
 
-    mutating func update(_ levels: TimelinePlaybackSource.Levels, at time: TimeInterval, seconds: Int) {
-        // Track hold expiry independently for each output channel and for each track ID.
+    mutating func update(_ levels: TimelineMeterLevels, at time: TimeInterval, profiles: TimelineMeterProfiles) {
+        // Never retain a number in a different measurement system.
+        if self.profiles.master != profiles.master { master = [:] }
+        if self.profiles.track != profiles.track { tracks = [:] }
+        self.profiles = profiles
+        live = levels
         for (channel, level) in levels.master.enumerated() {
-            master[channel, default: MeterHold()].update(level, at: time, seconds: seconds)
+            master[channel, default: MeterHold()].update(level, overloaded: levels.masterOverloads.contains(channel),
+                                                        at: time, profile: profiles.master)
         }
         for (track, level) in levels.tracks {
-            tracks[track, default: MeterHold()].update(level, at: time, seconds: seconds)
+            tracks[track, default: MeterHold()].update(level, overloaded: levels.trackOverloads.contains(track),
+                                                       at: time, profile: profiles.track)
         }
     }
+
+    mutating func stop() {
+        live = TimelineMeterLevels()
+        for channel in master.keys { master[channel]?.stop(profiles.master) }
+        for track in tracks.keys { tracks[track]?.stop(profiles.track) }
+        if profiles.master.resetWhenStopped { master = master.filter(\.value.clipped) }
+        if profiles.track.resetWhenStopped { tracks = tracks.filter(\.value.clipped) }
+    }
+
+    mutating func reset() { tracks = [:]; master = [:] }
+    mutating func reset(track: UUID) { tracks[track] = nil }
+    mutating func reset(channel: Int) { master[channel] = nil }
 
     mutating func removeMissingTracks(in ids: Set<UUID>) {
         tracks = tracks.filter { ids.contains($0.key) }

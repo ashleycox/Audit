@@ -291,3 +291,23 @@ struct EffectEnvelopeTests {
         #expect(result.cueFrames == [0, 2000, endOfRamp, endOfRamp + 1000])
     }
 }
+
+extension EffectEnvelopeTests {
+    @Test func explicitFadeDurationUsesOnlyTheChosenEndAndRespectsNamedPresets() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(0.003, forKey: "fade.in")
+        defaults.set(0.004, forKey: "fade.out")
+        let input = try AudioClip(samples: [Array(repeating: 1, count: 6)], sampleRate: 1_000)
+        let attack = EffectPreferences.initial(.basic(.fadeIn), channels: 1, defaults: defaults)
+        let release = EffectPreferences.initial(.basic(.fadeOut), channels: 1, defaults: defaults)
+        let start = try await WaveEffect.fadeIn.render(input, values: attack, clipboard: nil)
+        let end = try await WaveEffect.fadeOut.render(input, values: release, clipboard: nil)
+        #expect(start.interleaved(0..<6) == [0, 0.5, 1, 1, 1, 1])
+        #expect(end.interleaved(0..<3) == [1, 1, 1])
+        #expect(end.interleaved(5..<6) == [0])
+        let preset = EffectPreferences.initial(.basic(.fadeIn), channels: 1, named: "Silence to full volume, linear", defaults: defaults)
+        #expect(preset["fadeDuration"] == 0)
+    }
+}

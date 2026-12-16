@@ -8,14 +8,10 @@ struct WaveformLayoutSettings: View {
     @AppStorage("openingZoomCustom") private var openingCustom = false
     @AppStorage("openingZoomSeconds") private var openingSeconds = 10.0
     @AppStorage("followPlayhead") private var follow = FollowPlayhead.editorDefault
-    @AppStorage("meterFloor") private var floor = -60
-    @AppStorage("meterHoldSeconds") private var peakHold = 0
-    @AppStorage("meterResetWhenStopped") private var resetWhenStopped = false
     @AppStorage("channelArrangement") private var arrangement = "stacked"
     @AppStorage("rulerUnits") private var units = "time"
     @AppStorage("amplitudeRuler") private var amplitude = "hidden"
     @AppStorage("markerColour") private var marker = WaveColour.blue
-    @AppStorage("meterStyle") private var meter = "peak"
     @AppStorage("documentLayouts") private var layouts: Data = Data()
     @State private var name = ""
 
@@ -68,18 +64,7 @@ struct WaveformLayoutSettings: View {
             Text("Match start bracket").tag("same")
             ForEach(WaveColour.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
         }.accessibilityIdentifier("finishMarkerColour")
-        Picker("Channel meters", selection: $meter) {
-            Text("Sample peak").tag("peak")
-            Text("Root mean square").tag("rms")
-        }
-        Picker("Source meter floor", selection: $floor) {
-            ForEach([-24, -48, -60, -72, -96, -120], id: \.self) { Text("\($0) dBFS").tag($0) }
-        }.accessibilityIdentifier("meterFloor")
-        Picker("Source peak hold", selection: $peakHold) {
-            Text("Until reset").tag(0)
-            ForEach([1, 3, 5, 10], id: \.self) { Text($0 == 1 ? "1 second" : "\($0) seconds").tag($0) }
-        }.accessibilityIdentifier("meterHoldSeconds")
-        Toggle("Reset source peak hold when playback stops", isOn: $resetWhenStopped).accessibilityIdentifier("meterResetWhenStopped")
+        MeterProfileSettings()
         Section("Saved layouts") {
             TextField("Layout name", text: $name)
             HStack {

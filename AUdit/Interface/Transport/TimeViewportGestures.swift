@@ -31,9 +31,9 @@ struct TimeViewportUpdate {
         magnifying = nil
     }
 
-    func scroll(_ event: NSEvent, range: Range<Int>, duration: Int, width: CGFloat) -> TimeViewportUpdate? {
+    func scroll(_ event: NSEvent, range: Range<Int>, duration: Int, width: CGFloat, reverse: Bool = false) -> TimeViewportUpdate? {
         let pointsPerUnit: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
-        return pan(horizontal: event.scrollingDeltaX * pointsPerUnit, vertical: event.scrollingDeltaY * pointsPerUnit,
+        return pan(horizontal: event.scrollingDeltaX * pointsPerUnit * (reverse ? -1 : 1), vertical: event.scrollingDeltaY * pointsPerUnit,
                    phase: event.phase, momentum: event.momentumPhase, range: range, duration: duration, width: width)
     }
 

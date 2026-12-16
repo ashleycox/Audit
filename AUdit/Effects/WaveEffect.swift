@@ -42,7 +42,8 @@ enum WaveEffect: String, CaseIterable, Identifiable, Sendable {
         case .fadeIn, .fadeOut:
             result += [.init("fromGain", "Start level (dB)", -160...24, self == .fadeIn ? -160 : 0),
                        .init("toGain", "End level (dB)", -160...24, self == .fadeIn ? 0 : -160),
-                       .init("fadeLaw", "Interpolation", 0...1, 0)]
+                       .init("fadeLaw", "Interpolation", 0...1, 0),
+                       .init("fadeDuration", "Fade duration (s)", 0...3_600, 0)]
         case .normalize:
             result.append(.init("independentChannels", "Normalise each channel independently", 0...1, 0))
         case .noise:
@@ -110,7 +111,7 @@ enum WaveEffect: String, CaseIterable, Identifiable, Sendable {
         case .normalize: return try AudioEffects.normalize(input, peakDB: value, independentChannels: values["independentChannels"] == 1)
         case .fadeIn, .fadeOut:
             return try AudioEffects.fade(input, fromDB: settings["fromGain"]!, toDB: settings["toGain"]!,
-                                         logarithmic: settings["fadeLaw"] == 1)
+                                         logarithmic: settings["fadeLaw"] == 1, seconds: settings["fadeDuration"]!, atEnd: self == .fadeOut)
         case .invert: return try AudioEffects.invert(input)
         case .reverse: return try AudioEffects.reverse(input)
         case .noise:

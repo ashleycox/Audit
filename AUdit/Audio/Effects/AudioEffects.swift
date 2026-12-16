@@ -51,12 +51,29 @@ enum AudioEffects {
         try fade(clip, fromDB: fadeIn ? -160 : 0, toDB: fadeIn ? 0 : -160, logarithmic: false)
     }
 
-    static func fade(_ clip: AudioClip, fromDB: Double, toDB: Double, logarithmic: Bool) throws -> AudioClip {
+    static func fade(_ clip: AudioClip, fromDB: Double, toDB: Double, logarithmic: Bool,
+                     seconds: Double = 0, atEnd: Bool = false) throws -> AudioClip {
         let curve = FadeCurve(fromDB: fromDB, toDB: toDB, logarithmic: logarithmic)
-        // Normalize the first and last sample positions to the curve endpoints. Use a denominator
-        // of one for a single frame.
-        let last = Double(max(1, clip.frameCount - 1))
-        return try transform(clip) { value, frame in value * curve.amplitude(at: Double(frame) / last) }
+        let span = FadeSpan(seconds: seconds, rate: clip.sampleRate, frames: clip.frameCount, atEnd: atEnd)
+        return try transform(clip) { value, frame in value * span.gain(frame, curve: curve) }
+    }
+
+    /// Keep the renderer and inspector on exactly the same sample boundaries.
+    /// Samples beyond a deliberately shortened fade are left untouched.
+    struct FadeSpan {
+        let requested: Int
+        let range: Range<Int>
+
+        init(seconds: Double, rate: Double, frames: Int, atEnd: Bool) {
+            requested = seconds > 0 ? max(1, Int(exactly: (seconds * rate).rounded()) ?? .max) : frames
+            let count = min(requested, frames)
+            range = atEnd ? (frames - count)..<frames : 0..<count
+        }
+
+        func gain(_ frame: Int, curve: FadeCurve) -> Double {
+            guard range.contains(frame) else { return 1 }
+            return curve.amplitude(at: Double(frame - range.lowerBound) / Double(max(1, range.count - 1)))
+        }
     }
 
     struct FadeCurve {

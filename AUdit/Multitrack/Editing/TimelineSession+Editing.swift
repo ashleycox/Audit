@@ -99,7 +99,7 @@ extension TimelineSession {
             paste(contents, at: start, on: ids)
         } else if let audio = reference.audio {
             if audio.sampleRate == rate {
-                paste(TimelineClipboard(audio: audio), at: start, on: ids)
+                paste(TimelineClipboard(audio: audio), at: start, on: ids, newAudio: true)
                 return
             }
             // Keep listening during conversion. Place the audio at the frame
@@ -112,13 +112,14 @@ extension TimelineSession {
                     let contents = try await TimelineClipboard.converting(audio, to: targetRate)
                     try Task.checkCancellation()
                     guard let self, self.revision == revision, documentAllowsEdits() else { return }
-                    paste(contents, at: start, on: ids)
+                    paste(contents, at: start, on: ids, newAudio: true)
                 } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
             }
         }
     }
 
-    private func paste(_ contents: TimelineClipboard, at start: Int, on ids: Set<UUID>) {
+    private func paste(_ contents: TimelineClipboard, at start: Int, on ids: Set<UUID>, newAudio: Bool = false) {
+        let group = UUID()
         var next = project
         guard (0...duration).contains(start), start <= Int.max - contents.frames else { return }
         let targets = next.tracks.indices.filter { ids.contains(next.tracks[$0].id) }
@@ -146,8 +147,7 @@ extension TimelineSession {
                     let channels = clips.compactMap { contents.media[$0.asset]?.channelCount }.max() ?? 2
                     format = channels == 1 ? .mono : (channels == 2 ? .stereo : nil)
                 }
-                var track = TimelineTrack(name: "Track \(index + 1)", format: format)
-                RecordingPreferences.applyDefault(to: &track, defaults: defaults)
+                let track = freshTrack(TimelineTrack(name: "", format: format), index: index, group: group, automaticName: true)
                 next.tracks.append(track)
             }
             var regions: [TimelineRegion] = []
@@ -166,7 +166,8 @@ extension TimelineSession {
                 clip.id = UUID()
                 clip.asset = remapped[clip.asset] ?? clip.asset
                 clip.start += start
-                regions.append(clip)
+                // Preserve the exact fades and source offsets on timeline copies.
+                regions.append(newAudio ? freshClip(clip) : clip)
             }
             if next.tracks[index].retainedEnd > start {
                 guard next.tracks[index].retainedEnd <= Int.max - contents.frames else { errorMessage = "The pasted region exceeds the timeline."; return }

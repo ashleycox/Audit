@@ -84,9 +84,14 @@ struct WaveformPlot: View {
         let length = EditorTime.string(frame: range.count, rate: rate)
         let full = preview == nil ? "Start \(start)   Finish \(finish)   Length \(length)" : "Preview \(start) – \(finish)   Length \(length)"
         let compact = preview == nil ? "\(start) – \(finish)   Length \(length)" : "Preview \(start) – \(finish)"
-        return ViewThatFits(in: .horizontal) {
-            Text(full).fixedSize()
-            Text(compact).lineLimit(1)
+        return VStack(alignment: .trailing, spacing: 3) {
+            if let label = session.navigation.snapLabel, let frame = session.navigation.snappedSelectionMarker {
+                Text("\(label)  ·  Frame \(frame)").foregroundStyle(.yellow)
+            }
+            ViewThatFits(in: .horizontal) {
+                Text(full).fixedSize()
+                Text(compact).lineLimit(1)
+            }
         }
         .font(display.timeFont)
         .foregroundStyle(.white)

@@ -64,10 +64,10 @@ import Testing
         let session = try project(in: defaults)
         defer { session.close() }
         let track = try #require(session.project.tracks.first)
-        session.playbackPeakHold.update((tracks: [track.id: 0.75], master: [1.1, 0.5]), at: 1, seconds: 0)
+        session.playbackPeakHold.update(.init(tracks: [track.id: 0.75], master: [1.1, 0.5]), at: 1, profiles: .init())
         // Advance the supplied timestamp and reduce all levels. The higher readings must still be present
         // before Reset so clearing the displayed peaks is observable.
-        session.playbackPeakHold.update((tracks: [track.id: 0.12], master: [0.1, 0.2]), at: 2, seconds: 0)
+        session.playbackPeakHold.update(.init(tracks: [track.id: 0.12], master: [0.1, 0.2]), at: 2, profiles: .init())
         #expect(session.playbackPeakHold.master[0]?.peak == 1.1)
         #expect(session.playbackPeakHold.tracks[track.id]?.peak == 0.75)
         let selection = session.selection
@@ -96,7 +96,7 @@ import Testing
         editor.meter.update(editor, at: editor.position)
         let timeline = try project(in: defaults)
         let track = try #require(timeline.project.tracks.first)
-        timeline.playbackPeakHold.update((tracks: [track.id: 1.2], master: [1.05, 0.5]), at: 1, seconds: 0)
+        timeline.playbackPeakHold.update(.init(tracks: [track.id: 1.2], master: [1.05, 0.5], trackOverloads: [track.id], masterOverloads: [0]), at: 1, profiles: .init())
         defer { editor.close(); timeline.close() }
 
         try await inspect(EditorView(session: editor).defaultAppStorage(defaults), name: "large-waveform") { content in

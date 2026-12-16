@@ -130,6 +130,16 @@ struct EffectEditor: View {
                     }.frame(maxHeight: 80)
                 }.accessibilityIdentifier("effectAutoGain.readings")
             }
+            if case .basic(let kind) = effect, kind == .fadeIn || kind == .fadeOut {
+                let span = AudioEffects.FadeSpan(seconds: values["fadeDuration"] ?? 0, rate: editor.clip.sampleRate,
+                                                 frames: editor.selection.count, atEnd: kind == .fadeOut)
+                if span.requested > span.range.count {
+                    Text("Fade shortened from \(span.requested) to \(span.range.count) frames to fit the selection.")
+                } else {
+                    Text("Fade length: \(span.range.count) frames. Set duration to 0 for the whole selection.")
+                        .foregroundStyle(.secondary)
+                }
+            }
             if case .basic(.normalize) = effect {
                 SelectionPeakReadout(editor: editor)
             }

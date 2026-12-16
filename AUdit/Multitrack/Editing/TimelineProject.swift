@@ -20,6 +20,12 @@ struct TimelineRegion: Codable, Identifiable, Hashable, Sendable {
     var source: Range<Int>
     var fadeIn = 0
     var fadeOut = 0
+    // A missing shape is a linear ramp, including in earlier projects.
+    var fadeInShape: ClipFadeShape?
+    var fadeOutShape: ClipFadeShape?
+    // The move policy travels with this clip. Earlier versions always mixed
+    // overlaps, so omitting the value retains their behaviour.
+    var overlapBehaviour: String?
     private(set) var storedGainDB: Double?
     var gainDB: Double {
         get { storedGainDB ?? 0 }
@@ -157,6 +163,12 @@ struct TimelineTrack: Codable, Identifiable, Sendable {
     var takeLane: TakeLane?
     var combinedSources: [CombinedSource]?
     var combinedFolders: [TrackFolder]?
+    // Missing presentation and grouping metadata in earlier projects keeps
+    // the standard lane appearance and independent editing behaviour.
+    var colour: String?
+    var height: Double?
+    var editGroup: UUID?
+    var automationInterpolation: String?
 
     var collectedSources: [TimelineTrack] {
         [self] + (combinedSources ?? []).flatMap { $0.track.collectedSources }

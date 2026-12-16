@@ -13,7 +13,10 @@ struct BlendMarkerSheet: View {
         let marker: BlendMarker = start > 0 ? .start : .finish
         _marker = State(initialValue: marker)
         let available = marker.limit(in: session.selection, length: session.clip.frameCount)
-        _seconds = State(initialValue: Double(min(available, max(1, Int(session.clip.sampleRate * 0.01)))) / session.clip.sampleRate)
+        let preferences = FadeDefaults(defaults: session.defaults)
+        let requested = max(1, Int((session.clip.sampleRate * preferences.bracketOverlap).rounded()))
+        _seconds = State(initialValue: Double(preferences.shorten ? min(available, requested) : requested) / session.clip.sampleRate)
+        _equalPower = State(initialValue: preferences.bracketPower)
     }
 
     private var available: Int { marker.limit(in: session.selection, length: session.clip.frameCount) }
@@ -38,8 +41,13 @@ struct BlendMarkerSheet: View {
                 LabeledContent("Maximum overlap", value: "\((Double(available) / session.clip.sampleRate).formatted(.number.precision(.fractionLength(0...9)))) s")
                 Picker("Fade curve", selection: $equalPower) {
                     Text("Equal power").tag(true)
-                    Text("Linear").tag(false)
+                    Text("Equal gain").tag(false)
                 }.accessibilityIdentifier("blend.curve")
+            }
+            if frames == nil {
+                Text("Enter at least one frame and stay within the maximum overlap.")
+            } else if frames == available, (seconds < FadeDefaults(defaults: session.defaults).bracketOverlap) {
+                Text("Overlap shortened to fit the audio beside the bracket.").foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()

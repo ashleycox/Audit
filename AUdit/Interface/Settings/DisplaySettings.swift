@@ -50,10 +50,10 @@ struct DisplaySettings: View {
                     .helpTag("Use distinct line patterns and a legend in overlaid waveforms. Stack more than four channels to keep them distinguishable.")
                 Toggle("Always show numeric meters", isOn: $numericMeters)
                     .accessibilityIdentifier(EditorDisplay.Key.numericMeters)
-                    .helpTag("Show level and peak-hold values in dBFS at the standard text size. Larger text sizes always show the numbers.")
+                    .helpTag("Show the current reading in the selected units at the standard text size. Larger text sizes always show the numbers.")
                 Toggle("Show clipping indicators", isOn: $clippingIndicator)
                     .accessibilityIdentifier(EditorDisplay.Key.clippingIndicator)
-                    .helpTag("Show a CLIP label and its held peak whenever the signal reaches full scale.")
+                    .helpTag("Show CLIP at full scale, then HELD until the overload resets.")
             }
             WaveformLayoutSettings(defaults: defaults)
         }

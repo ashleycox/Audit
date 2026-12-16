@@ -105,8 +105,9 @@ struct WaveRecorder: View {
                 .disabled(model.busy || model.active)
             if model.starting { RecordingLeadInView(schedule: model.cueSchedule) }
             if model.active {
-                RecordingInputPeakView(peak: model.peak)
-                LabeledContent(model.paused ? "Paused" : "Recording", value: Duration.seconds(model.seconds).formatted(.time(pattern: .minuteSecond(padMinuteToLength: 1))))
+                RecordingInputPeakView(peak: model.peak, meters: model.meters)
+                if model.paused { Text("Paused").font(.headline) }
+                RecordingHealthView(readings: model.meters.current)
                 RecordingInputWarningsView(warnings: model.liveWarnings)
             }
             if model.active, let caption = model.liveCaption {

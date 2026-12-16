@@ -43,13 +43,17 @@ struct TimelineCrossfadeSheet: View {
     @FocusState private var durationFocused: Bool
     @State private var unit: Unit = .milliseconds
     @State private var duration: String
+    @State private var equalPower: Bool
+    private let requested: Int
     @State private var applyFailed = false
 
     init(session: TimelineSession, draft: TimelineCrossfadeDraft) {
         self.session = session
         self.draft = draft
-        let tenMilliseconds = Int((session.rate / 100).rounded())
-        let initial = draft.initialFrames ?? min(draft.join.maximumFrames, max(draft.join.minimumFrames, tenMilliseconds))
+        let preferences = FadeDefaults(defaults: session.defaults)
+        _equalPower = State(initialValue: preferences.timelinePower)
+        requested = draft.initialFrames ?? max(2, Int((session.rate * preferences.timelineOverlap).rounded()))
+        let initial = preferences.shorten ? min(draft.join.maximumFrames, max(draft.join.minimumFrames, requested)) : requested
         _duration = State(initialValue: Unit.milliseconds.duration(initial, rate: session.rate))
     }
 
@@ -70,6 +74,12 @@ struct TimelineCrossfadeSheet: View {
         if let error = session.crossfadePreviewError { return error }
         if !session.canPreviewCrossfade(draft) { return "This track is muted or excluded by solo. Include it in the mix to preview the crossfade." }
         if session.previewingCrossfade { return session.status }
+        if requested > draft.join.maximumFrames, frames == draft.join.maximumFrames {
+            return "Shortened from \(requested) to \(draft.join.maximumFrames) frames to fit the two adjacent clips."
+        }
+        if requested < draft.join.minimumFrames, frames == draft.join.minimumFrames {
+            return "The existing fades require at least \(draft.join.minimumFrames) frames."
+        }
         return nil
     }
 
@@ -92,12 +102,16 @@ struct TimelineCrossfadeSheet: View {
                     .accessibilityHint("Enter a value from \(limits) in \(unit.rawValue.lowercased()).")
                     .focused($durationFocused)
                 LabeledContent("Available duration", value: limits)
+                Picker("Curve", selection: $equalPower) {
+                    Text("Equal gain").tag(false)
+                    Text("Equal power").tag(true)
+                }.accessibilityIdentifier("crossfade.curve")
             }
             if let message {
                 Text(message).font(.callout).foregroundStyle(.secondary)
             }
             HStack {
-                Button("Preview") { if let frames { session.previewCrossfade(draft, frames: frames) } }
+                Button("Preview") { if let frames { session.previewCrossfade(draft, frames: frames, equalPower: equalPower) } }
                     .accessibilityIdentifier("crossfade.preview")
                     .disabled(frames == nil || !session.canPreviewCrossfade(draft) || session.previewingCrossfade)
                 Button("Stop Preview") { session.stopCrossfadePreview() }
@@ -109,7 +123,7 @@ struct TimelineCrossfadeSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Apply") {
                     guard let frames else { return }
-                    if session.applyCrossfade(draft, frames: frames) { dismiss() }
+                    if session.applyCrossfade(draft, frames: frames, equalPower: equalPower) { dismiss() }
                     else { applyFailed = true }
                 }
                 .accessibilityIdentifier("crossfade.apply")
@@ -121,6 +135,7 @@ struct TimelineCrossfadeSheet: View {
         .frame(minWidth: 420)
         .shortcutScope(Self.scope)
         .onAppear { durationFocused = true }
+        .onChange(of: equalPower) { session.stopCrossfadePreview() }
         .onChange(of: frames) { _, _ in session.stopCrossfadePreview() }
         .onDisappear { session.stopCrossfadePreview() }
     }

@@ -72,6 +72,7 @@ extension TimelineSession {
         busy = true
         captureStarting = true
         recordingSeconds = 0
+        playbackPeakHold.input = RecordingMeters()
         recordingSource = armed.map(\.name).joined(separator: ", ")
         status = checking ? "Preparing input check" : "Preparing recording"
         let projectDomain = preferences?.domain
@@ -161,11 +162,14 @@ extension TimelineSession {
                         let progress = await capture.progress()
                         guard let self else { await capture.discardActiveResources(); return }
                         guard !Task.isCancelled, self.recording || self.checkingInputs else { return }
-                        self.speech.reportMeter(peak: progress.peak, name: "Recording input", state: .recording)
+                        if let readings = await capture.meterReadings() {
+                            self.playbackPeakHold.input.update(readings)
+                            self.playbackPeakHold.input.announce(to: self.speech)
+                        }
                         self.liveCaption = await capture.liveCaptionText()
                         self.liveWarnings = await capture.liveInputWarnings()
                         self.inputPeak = progress.peak
-                        self.trackLevels = progress.levels
+                        self.trackLevels = self.playbackPeakHold.input.current.values
                         self.recordingSeconds = progress.seconds
                         let health = await capture.monitorHealth()
                         guard !Task.isCancelled else { return }
@@ -195,7 +199,7 @@ extension TimelineSession {
                             self.position = max(0, self.recordOrigin + Int(progress.seconds * projectRate))
                         }
                         if progress.failed {
-                            let message = "The recording input stopped delivering audio."
+                            let message = self.playbackPeakHold.input.current.interruption ?? "The recording input stopped delivering audio."
                             if checking {
                                 self.errorMessage = message
                                 self.endInputCheck()
@@ -269,7 +273,7 @@ extension TimelineSession {
             guard start <= Int.max - source.count else { throw AudioEditError.invalidRange }
             let id = UUID()
             next.assets[id] = take.audio
-            let region = TimelineRegion(asset: id, name: "\(next.tracks[index].name) take", start: start, source: source)
+            let region = freshClip(TimelineRegion(asset: id, name: "\(next.tracks[index].name) take", start: start, source: source))
             next.tracks[index].inserts = take.inserts
             if recordingToLanes {
                 try next.addTake(region, on: take.track, pass: pass, originalPass: originalPass)

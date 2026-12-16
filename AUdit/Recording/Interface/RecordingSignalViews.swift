@@ -54,13 +54,46 @@ struct RecordingInputWarningsView: View {
 
 struct RecordingInputPeakView: View {
     let peak: Float
+    var meters = RecordingMeters()
+    var compact = false
 
     var body: some View {
-        let level = ChannelLevels.label(peak) + " dBFS"
-        LabeledContent("Recording input peak", value: level)
-            .monospacedDigit().helpTag("Read the highest input peak since the last meter update.")
-        // The accessible level is already expressed in dBFS above. Hide the visual gauge from the
-        // accessibility tree to avoid a second reading in different units.
-        ProgressView(value: Double(min(1, max(0, peak)))).accessibilityHidden(true)
+        let current = meters.current
+        let profile = current.profile
+        let value = current.values.isEmpty ? peak : current.loudest
+        VStack(alignment: .leading, spacing: 4) {
+            if !compact {
+                LabeledContent("Input · " + profile.measurementName, value: "Hold " + profile.label(max(value, meters.hold)))
+                    .monospacedDigit().font(.callout)
+            }
+            EditorPeakMeter(name: "Recording input", shortName: compact ? "In" : profile.label(value),
+                            current: value, held: max(value, meters.hold), profile: profile,
+                            liveOverload: peak >= 1 || !current.overloads.isEmpty, heldOverload: meters.clipped)
+        }
+    }
+}
+
+struct RecordingHealthView: View {
+    let readings: RecordingReadings
+
+    private func time(_ seconds: Double) -> String {
+        Duration.seconds(seconds).formatted(.time(pattern: .hourMinuteSecond))
+    }
+
+    var body: some View {
+        let times = "Elapsed \(time(readings.elapsed)) · Written \(time(readings.written))"
+        VStack(alignment: .leading, spacing: 2) {
+            Text(times).monospacedDigit()
+            if let free = readings.available, let remaining = readings.remaining {
+                Text("\(free.formatted(.byteCount(style: .file))) free · \(time(remaining)) to reserve")
+                    .foregroundStyle(.secondary)
+            }
+            if let reason = readings.interruption {
+                Label(reason, systemImage: "exclamationmark.triangle")
+            }
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }

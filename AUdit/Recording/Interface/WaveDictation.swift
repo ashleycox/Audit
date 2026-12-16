@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-protocol DictationCapture: Actor {
+protocol DictationCapture: RecordingMeterCapture {
     func beginDictation(_ route: RecordingRoute, rate: Double, at frame: Int, cue: AudioClip?, warningOptions: RecordingWarningOptions,
                         leadIn: RecordingLeadIn, cueStarted: @escaping RecordingLeadIn.CueStarted) async throws
     func sourceSummary() -> String?
@@ -48,6 +48,7 @@ extension RecordingSession: DictationCapture {
     private(set) var activeSource: String?
     private(set) var recordingSeconds = 0.0
     private(set) var peak: Float = 0
+    var meters = RecordingMeters()
     private let input: any DictationCapture
     private let presentError: @MainActor (Error) -> Void
     private let prepareLead: RecordingLeadIn.Preparation
@@ -88,6 +89,7 @@ extension RecordingSession: DictationCapture {
         channels = editor.selectedChannels
         revision = editor.waveformRevision
         peak = 0
+        meters = RecordingMeters()
         liveCaption = nil
         liveWarnings = []
         cueSchedule = nil
@@ -115,20 +117,22 @@ extension RecordingSession: DictationCapture {
                     while !Task.isCancelled {
                         guard let self, let editor else { return }
                         let progress = await input.dictationProgress()
+                        let readings = await input.meterReadings()
                         self.liveCaption = await input.liveCaptionText()
                         self.liveWarnings = await input.liveInputWarnings()
                         guard !Task.isCancelled else { return }
                         self.peak = progress.peak
+                        if let readings { self.meters.update(readings) }
                         self.recordingSeconds = progress.seconds
                         if let elapsed = Int(exactly: (progress.seconds * editor.clip.sampleRate).rounded()),
                            elapsed >= 0, elapsed <= Int.max - self.anchor {
                             self.frame = self.anchor + elapsed
                         }
                         if self.phase == .recording {
-                            editor.speech.reportMeter(peak: progress.peak, name: "Recording input", state: .recording)
+                            self.meters.announce(to: editor.speech)
                         }
                         if progress.failed {
-                            self.stop(in: editor, warning: "The recording input stopped delivering audio.")
+                            self.stop(in: editor, warning: readings?.interruption ?? "The recording input stopped delivering audio.")
                             return
                         }
                         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
@@ -169,7 +173,9 @@ extension RecordingSession: DictationCapture {
                 }
                 return true
             }
-        case .readLevels: editor.speech.speak("Recording input peak " + ChannelLevels.label(peak) + " dBFS")
+        case .readLevels:
+            let current = meters.current
+            editor.speech.speak("Recording input " + current.profile.measurementName + ", " + current.profile.label(current.loudest))
         case .readPosition: editor.speech.read("Recording position", frames: frame, rate: editor.clip.sampleRate)
         default: break
         }

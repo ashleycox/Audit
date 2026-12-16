@@ -316,3 +316,18 @@ import Testing
         }
     }
 }
+
+extension TimelineCrossfadeTests {
+    @Test func equalPowerCrossfadeChangesBothRampsOnlyAtTheChosenJoin() throws {
+        defer { close() }
+        let project = try cutProject()
+        let join = try #require(project.cutJoin(at: 6, on: project.tracks[0].id))
+        let result = try #require(project.crossfading(join, frames: 5, equalPower: true))
+        let pair = result.tracks[0].regions
+        #expect(pair[0].fadeOutShape == .equalPower)
+        #expect(pair[1].fadeInShape == .equalPower)
+        #expect(result.tracks[1].regions == project.tracks[1].regions)
+        let mix = try TimelineMixer.renderTrack(result.tracks[0], in: result, within: 4..<9)
+        #expect(abs(mix[0][2] - sqrt(0.5)) < 0.000001)
+    }
+}

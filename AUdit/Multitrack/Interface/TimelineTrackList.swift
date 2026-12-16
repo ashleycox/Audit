@@ -10,7 +10,6 @@ struct TimelineTrackList: View {
     let headerWidth: CGFloat
     let interaction: TimelineLaneInteraction
     @AppStorage("showMeter") private var showMeter = true
-    @AppStorage("meterFloor") private var meterFloor = -60
     private var display = EditorDisplay()
     private var headerDisplay = TrackHeaderDisplay()
     private var trackFont: Font { display.enlarged ? display.font : .body }
@@ -20,7 +19,8 @@ struct TimelineTrackList: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    lanes(in: nil)
+                    let states = Dictionary(uniqueKeysWithValues: TrackStatus(session).rows.map { ($0.id, $0) })
+                    lanes(in: nil, states: states)
                     ForEach(session.folderRows(visibleOnly: true)) { row in
                         let folder = row.folder
                         let descendants = session.descendantFolderIDs(folder.id)
@@ -53,7 +53,7 @@ struct TimelineTrackList: View {
                         .padding(.leading, CGFloat(min(row.depth, 6)) * 12 + 12)
                         .padding(.trailing, 12).padding(.vertical, 8)
                         .background(Color(nsColor: .controlBackgroundColor))
-                        if expanded { lanes(in: folder.id, depth: row.depth + 1) }
+                        if expanded { lanes(in: folder.id, depth: row.depth + 1, states: states) }
                     }
                 }
             }
@@ -66,13 +66,16 @@ struct TimelineTrackList: View {
         }
     }
 
-    private func lanes(in folder: UUID?, depth: Int = 0) -> some View {
+    private func lanes(in folder: UUID?, depth: Int = 0, states: [UUID: TrackStatus.Row]) -> some View {
         ForEach(session.project.tracks.filter { $0.folderID == folder }) { track in
-            let height = session.trackLaneHeights[track.id] ?? (compact ? 72 : TimelineSession.defaultTrackHeight)
+            let height = session.laneHeight(track, compact: compact)
             HStack(alignment: .top, spacing: 0) {
-                trackHeader(track, depth: depth, height: height)
+                trackHeader(track, depth: depth, height: height, row: states[track.id])
                     .frame(width: max(Self.collapsedHeaderWidth, headerWidth), height: height, alignment: .topLeading)
                     .background(session.selectedTracks.contains(track.id) ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor))
+                    .overlay(alignment: .leading) {
+                        if let colour = track.colour.flatMap(TrackColour.init(rawValue:)) { colour.shade.frame(width: 3) }
+                    }
                 VStack(spacing: 0) {
                     TimelineLane(track: track, session: session, highlight: highlight, interaction: interaction)
                         .frame(height: height)
@@ -90,7 +93,7 @@ struct TimelineTrackList: View {
         }
     }
 
-    private func trackHeader(_ track: TimelineTrack, depth: Int, height: CGFloat) -> some View {
+    private func trackHeader(_ track: TimelineTrack, depth: Int, height: CGFloat, row: TrackStatus.Row?) -> some View {
         let selected = session.selectedTracks.contains(track.id)
         let expanded = headerWidth > 0
         return VStack(alignment: .leading, spacing: 3) {
@@ -100,7 +103,7 @@ struct TimelineTrackList: View {
                     let extend = event?.type == .leftMouseUp && event?.modifierFlags.contains(.shift) == true
                     session.selectTrackFromHeader(track.id, extending: extend)
                 } label: {
-                    Label(track.name, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                    Label(row?.title ?? track.name, systemImage: selected ? "checkmark.circle.fill" : "circle")
                         .labelStyle(EditorTransportLabel(showTitle: expanded))
                         .font(trackFont.weight(.semibold)).lineLimit(1)
                 }
@@ -109,8 +112,8 @@ struct TimelineTrackList: View {
                     TimelineTrackMenuItems(session: session, trackID: track.id)
                 }
                 .accessibilityIdentifier("track.select.\(track.id)")
-                .accessibilityLabel("Select \(track.name)")
-                .accessibilityValue((selected ? "Selected" : "Unselected") + (track.locked ? ", locked" : ""))
+                .accessibilityLabel("Select \(row?.title ?? track.name)")
+                .accessibilityValue(row?.state ?? "")
                 .helpTag("Add or remove \(track.name) from the edit target.")
                 .disabled(!session.canChangeTrackSelection(track.id))
                 .padding(.leading, expanded ? CGFloat(min(depth, 3)) * 4 : 0)
@@ -129,14 +132,36 @@ struct TimelineTrackList: View {
                 .accessibilityIdentifier("track.actions.\(track.id)")
                 .helpTag("Open selection, mixing and track settings commands for \(track.name).")
             }
-            if expanded, headerDisplay.hasButtons {
+            // The state line keeps its place when a meter appears. Even the
+            // collapsed column identifies the track and the reason for silence.
+            HStack(spacing: 3) {
+                if !expanded { Text("\(row?.number ?? 0)").monospacedDigit() }
+                if track.armed { Image(systemName: "record.circle.fill").foregroundStyle(.red) }
+                if track.muted { Image(systemName: "speaker.slash.fill") }
+                if track.solo { Image(systemName: "headphones") }
+                if row?.excluded == true && !track.muted {
+                    if expanded { Text("Solo elsewhere").lineLimit(1) }
+                    else { Image(systemName: "headphones.slash") }
+                }
+                if expanded && height >= 82 {
+                    Spacer(minLength: 0)
+                    Text(track.locked ? "Locked" : (selected ? "Selected" : "")).lineLimit(1)
+                }
+                if expanded && height < 82 && headerDisplay.hasButtons {
+                    Spacer(minLength: 0)
+                    trackControls(track)
+                }
+            }
+            .font(.caption)
+            .helpTag(row?.state ?? "")
+            if expanded, height >= 82, headerDisplay.hasButtons {
                 HStack(spacing: 3) { trackControls(track) }
             }
             if expanded, headerDisplay.meter { trackMeter(track) }
         }
         .padding(.horizontal, expanded ? 8 : 5)
-        .padding(.top, 6)
-        .controlSize(headerWidth >= 184 && height >= 80 ? display.controlSize : headerWidth >= 144 ? .small : .mini)
+        .padding(.top, height < 82 ? 2 : 5)
+        .controlSize(headerWidth >= 184 && height >= 96 ? display.controlSize : headerWidth >= 144 && height >= 82 ? .small : .mini)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(track.name) track controls")
         .accessibilityIdentifier("track.header.\(track.id)")
@@ -167,9 +192,7 @@ struct TimelineTrackList: View {
         let level = session.trackLevels[track.id]
         let held = input ? level : session.playbackPeakHold.tracks[track.id]?.peak
         if (input || showMeter), level != nil || held != nil {
-            EditorPeakMeter(name: track.name + (input ? " input peak" : " playback peak"), current: level ?? 0,
-                            held: held ?? level ?? 0, floor: meterFloor,
-                            showsBar: !display.numericMeters || headerWidth >= 160)
+            TimelineTrackMeter(session: session, track: track, showsBar: !display.numericMeters || headerWidth >= 160)
                 .frame(maxWidth: 172, alignment: .leading)
         }
     }

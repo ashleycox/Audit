@@ -2,7 +2,6 @@ import SwiftUI
 
 struct EditingSettings: View {
     @AppStorage("snapMarkersToZero") private var snap = false
-    @AppStorage("snapSelectionToMarkers") private var snapToMarkers = false
     @AppStorage("closeGapAfterDelete") private var closeGap = true
     @AppStorage("timelineEditAllTracks") private var selectAllTracksOnOpen = false
     @AppStorage("classicMouse") private var classicMouse = false
@@ -35,9 +34,6 @@ struct EditingSettings: View {
                 Text("Control-click the waveform to open its action menu.").foregroundStyle(.secondary)
             }
             Section("Selection edges") {
-                Toggle("Snap selection to nearby markers", isOn: $snapToMarkers)
-                    .accessibilityIdentifier("snapSelectionToMarkers")
-                    .helpTag("Snap to a nearby named or unnamed marker when dragging a waveform selection.")
                 NavigationDistanceField("Fine nudge", .fineEdge)
                 NavigationDistanceField("Coarse nudge", .coarseEdge)
             }
@@ -50,6 +46,8 @@ struct EditingSettings: View {
                 Toggle("Show preview range on waveform", isOn: $showPreviewRange).accessibilityIdentifier("showPreviewRange")
                     .helpTag("Draw a dashed outline around the independent preview range.")
             }
+            PointerSettings()
+            FadeSettings()
             SampleRepairSettings()
             Section("Run Command") {
                 Toggle("Show unavailable commands", isOn: $paletteUnavailable).accessibilityIdentifier(CommandPalette.showUnavailableKey)

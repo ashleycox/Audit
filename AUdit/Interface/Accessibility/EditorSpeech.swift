@@ -135,7 +135,8 @@ enum EditorTime {
         lastMeter = -.infinity
     }
 
-    func reportMeter(peak: Float, name: String, state: SpeechTransport, includeLevel: Bool = true) {
+    func reportMeter(peak: Float, name: String, state: SpeechTransport, includeLevel: Bool = true,
+                     reading: @autoclosure () -> String? = nil) {
         guard voiceOverEnabled() else { return }
         let time = now()
         if peak >= 1, SpeechEvent.clipping.enabled(in: state, defaults: defaults) {
@@ -151,7 +152,7 @@ enum EditorTime {
         let interval = TransportPreferences.seconds("spokenMeterSeconds", fallback: 3, defaults: defaults)
         if time - lastMeter >= interval {
             lastMeter = time
-            post(name + ", " + ChannelLevels.label(peak) + " dBFS", .medium)
+            post(name + ", " + (reading() ?? (ChannelLevels.label(peak) + " dBFS")), .medium)
         }
     }
 

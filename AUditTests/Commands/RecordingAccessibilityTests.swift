@@ -86,3 +86,28 @@ import Testing
         }
     }
 }
+
+extension RecordingAccessibilityTests {
+    @Test func linkedMetersInheritSourceSettingsWithoutLosingIndependentValues() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("truePeak", forKey: "meterStyle")
+        defaults.set("rms", forKey: MeterProfile.Signal.input.key("meterStyle"))
+        defaults.set(300, forKey: MeterProfile.Signal.input.key("meterAverageMS"))
+        defaults.set(true, forKey: MeterProfile.Signal.input.key("linked"))
+        #expect(MeterProfile(.input, defaults).style == .truePeak)
+        defaults.set(false, forKey: MeterProfile.Signal.input.key("linked"))
+        #expect(MeterProfile(.input, defaults).style == .rms)
+        #expect(MeterProfile(.input, defaults).averageMS == 300)
+        #expect(MeterProfile(.master, defaults).style == .peak)
+        let form = Form { MeterProfileSettings() }.formStyle(.grouped).defaultAppStorage(defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(form))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        for (appearance, width) in [(NSAppearance.Name.aqua, 600), (.darkAqua, 490)] {
+            window.setContentSize(.init(width: width, height: 500))
+            try captureQualityWindow(window, name: "settings-meters-\(appearance.rawValue)", appearance: appearance)
+        }
+    }
+}

@@ -87,7 +87,7 @@ struct TransportControls: View {
             // Use input peaks during dictation and source levels otherwise. The shared meter
             // view keeps the spoken peak representation consistent between them.
             if session.dictation.active {
-                EditorPeakMeter(name: "Recording input peak", current: session.dictation.peak, held: session.dictation.peak)
+                RecordingInputPeakView(peak: session.dictation.peak, meters: session.dictation.meters, compact: true)
                     .frame(width: display.numericMeters ? 172 : 128)
             } else { SourceMeter(session: session, horizontal: horizontal) }
         }
@@ -98,7 +98,6 @@ struct TransportControls: View {
 private struct SourceMeter: View {
     let session: EditorSession
     let horizontal: Bool
-    @AppStorage("meterFloor") private var floor = -60
     @AppStorage("meterStyle") private var style = "peak"
     private var display = EditorDisplay()
 
@@ -125,7 +124,9 @@ private struct SourceMeter: View {
             }
         }
         .contextMenu {
-            Picker("Meter", selection: $style) { Text("Peak").tag("peak"); Text("RMS").tag("rms") }
+            Picker("Meter", selection: $style) {
+                ForEach(MeterProfile.Style.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+            }
             Button("Reset Peak Hold") { session.perform(.resetMeterPeaks) }
                 .helpTag(EditorCommand.resetMeterPeaks.helpTagText)
                 .disabled(!session.canPerform(.resetMeterPeaks))
@@ -139,9 +140,19 @@ private struct SourceMeter: View {
 
     private func channelMeter(_ channel: Int) -> some View {
         let level = session.meter.levels.first { $0.channel == channel }
-        let current = (style == "rms" ? level?.rms : level?.peak) ?? 0
-        let peak = session.meter.held[channel]?.peak ?? 0
-        return EditorPeakMeter(name: "Source channel \(channel + 1)", shortName: "\(channel + 1)",
-                               current: current, held: peak, floor: floor)
+        let held = session.meter.held[channel]
+        return EditorPeakMeter(name: "Source channel \(channel + 1)", shortName: "S\(channel + 1)",
+                               current: level?.value ?? 0, held: held?.peak ?? 0, profile: session.meter.profile,
+                               liveOverload: (level?.peak ?? 0) >= 1, heldOverload: held?.clipped)
+            .contextMenu {
+                Button("Reset Channel Hold") { session.meter.reset(channel: channel) }
+                    .disabled(held == nil)
+                Picker("Meter", selection: $style) {
+                    ForEach(MeterProfile.Style.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                }
+                Button("Reset Peak Hold") { session.perform(.resetMeterPeaks) }
+                    .disabled(!session.canPerform(.resetMeterPeaks))
+            }
+            .accessibilityAction(named: "Reset Channel Hold") { session.meter.reset(channel: channel) }
     }
 }

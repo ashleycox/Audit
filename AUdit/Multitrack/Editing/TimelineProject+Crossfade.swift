@@ -52,7 +52,7 @@ extension TimelineProject {
                                before: outgoing.fadeOut...before, after: incoming.fadeIn...after)
     }
 
-    func crossfading(_ join: TimelineCutJoin, frames: Int) -> TimelineProject? {
+    func crossfading(_ join: TimelineCutJoin, frames: Int, equalPower: Bool = false) -> TimelineProject? {
         guard cutJoin(at: join.frame, on: join.trackID) == join, let overlap = join.overlap(frames: frames),
               let track = tracks.firstIndex(where: { $0.id == join.trackID }),
               let outgoing = tracks[track].regions.firstIndex(where: { $0.id == join.outgoingID }),
@@ -62,6 +62,10 @@ extension TimelineProject {
         let lower = tracks[track].regions[incoming].source.lowerBound - (join.frame - overlap.lowerBound)
         result.tracks[track].regions[outgoing].crossfadeOutgoing(through: end, frames: frames)
         result.tracks[track].regions[incoming].crossfadeIncoming(from: lower, at: overlap.lowerBound, frames: frames)
+        // Replace both join curves, including a pre-existing non-linear
+        // ramp. An explicit equal-gain overlap always sums to unity.
+        result.tracks[track].regions[outgoing].fadeOutShape = equalPower ? .equalPower : nil
+        result.tracks[track].regions[incoming].fadeInShape = equalPower ? .equalPower : nil
         return result
     }
 }

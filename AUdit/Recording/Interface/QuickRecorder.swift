@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-protocol QuickRecordingCapture: Actor {
+protocol QuickRecordingCapture: RecordingMeterCapture {
     func startQuick(_ preset: QuickRecordingPreset, plan: CapturePlan, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String?
     func triggerQuick()
     func quickProgress() -> (seconds: Double, peak: Float, failed: Bool, reachedLimit: Bool)
@@ -44,6 +44,7 @@ extension RecordingSession: QuickRecordingCapture {
     private(set) var source: String?
     private(set) var seconds = 0.0
     private(set) var peak: Float = 0
+    var meters = RecordingMeters()
     private(set) var liveWarnings: [String] = []
     private(set) var recentWarningTake: RecoverableTake?
     private(set) var message: String?
@@ -84,6 +85,7 @@ extension RecordingSession: QuickRecordingCapture {
         message = nil
         seconds = 0
         peak = 0
+        meters = RecordingMeters()
         liveWarnings = []
         let preferences = SpeechAnalysisPreferences(defaults: defaults)
         let captionLocale = defaults.bool(forKey: SpeechAnalysisPreferences.Key.live) ? preferences.locale : nil
@@ -137,6 +139,7 @@ extension RecordingSession: QuickRecordingCapture {
         poll = Task { [weak self, input] in
             while !Task.isCancelled {
                 let progress = await input.quickProgress()
+                let readings = await input.meterReadings()
                 let warnings = await input.liveInputWarnings()
                 guard let self, !Task.isCancelled, canPause || waiting else { return }
                 if waiting && progress.seconds > 0 {
@@ -146,9 +149,10 @@ extension RecordingSession: QuickRecordingCapture {
                 seconds = progress.seconds
                 peak = progress.peak
                 liveWarnings = warnings
-                if phase == .recording { speech.reportMeter(peak: peak, name: "Recording input", state: .recording) }
+                if let readings { meters.update(readings) }
+                if phase == .recording { meters.announce(to: speech) }
                 if progress.failed {
-                    stop(openWhenFinished: false, warning: "The input stopped delivering audio. Review the recovered take.")
+                    stop(openWhenFinished: false, warning: readings?.interruption ?? "The input stopped delivering audio. Review the recovered take.")
                     return
                 }
                 if progress.reachedLimit {

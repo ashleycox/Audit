@@ -289,3 +289,55 @@ import Testing
         input.mouseUp(with: try event(.leftMouseUp, x: finish, window: window))
     }
 }
+
+extension WaveformVisualEditingTests {
+    @Test func priorityBreaksCompetingSnapTiesWithoutChangingTypedEdits() throws {
+        try editor(overview: false) { session, input, window in
+            let prefs = session.defaults
+            prefs.set(true, forKey: "snapSelectionToMarkers")
+            prefs.set(true, forKey: "snap.timeGrid")
+            prefs.set(25.0, forKey: "snap.gridMS")
+            session.setCues([210])
+            let scale = WaveformTimeScale(range: 0..<1000, width: 400)
+            func snap(_ priority: EditSnap.Priority, bypass: Bool = false) -> EditSnap.Match? {
+                prefs.set(priority.rawValue, forKey: "snap.priority")
+                return EditSnap(defaults: prefs).resolve(frame: 202, scale: scale, rate: 8_000, markers: [210],
+                    edges: [203], zero: 205, bypass: bypass)
+            }
+            #expect(snap(.automatic)?.frame == 210)
+            #expect(snap(.nearest)?.frame == 203)
+            #expect(snap(.grid)?.frame == 200)
+            #expect(snap(.zero)?.frame == 205)
+            #expect(snap(.grid, bypass: true) == nil)
+            session.select(202..<330)
+            #expect(session.selection == 202..<330)
+            input.mouseDown(with: try event(.leftMouseDown, x: 81, window: window))
+            input.mouseDragged(with: try event(.leftMouseDragged, x: 85, window: window))
+            #expect(session.navigation.snapLabel == "Time grid")
+            #expect(session.selection == 200..<330)
+            let release = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: .init(x: 85, y: 50),
+                modifierFlags: [.option], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            input.mouseUp(with: release)
+            #expect(session.selection == 213..<330)
+            #expect(session.navigation.snapLabel == nil)
+        }
+    }
+
+    @Test func selectedDragMovesBracketsOnlyAfterTheConfiguredThreshold() throws {
+        try editor(overview: false) { session, input, window in
+            session.defaults.set(12, forKey: "pointer.dragThreshold")
+            session.defaults.set(PointerPolicy.Drag.move.rawValue, forKey: "pointer.selectedDrag")
+            let audio = session.clip.sampleIdentity
+            session.select(200..<600)
+            input.mouseDown(with: try event(.leftMouseDown, x: 160, window: window))
+            input.mouseDragged(with: try event(.leftMouseDragged, x: 170, window: window))
+            #expect(session.selection == 200..<600)
+            input.mouseDragged(with: try event(.leftMouseDragged, x: 380, window: window))
+            #expect(session.selection == 600..<1000)
+            input.keyDown(with: try escape(in: window))
+            #expect(session.selection == 200..<600)
+            #expect(session.clip.sampleIdentity == audio)
+        }
+    }
+}

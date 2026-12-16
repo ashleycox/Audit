@@ -153,10 +153,12 @@ enum TimelineMixer {
                     let position = source + index
                     var level = gain
                     if let attack, attack.contains(position) {
-                        level *= Double(position - attack.lowerBound) / Double(max(1, attack.count - 1))
+                        let progress = Double(position - attack.lowerBound) / Double(max(1, attack.count - 1))
+                        level *= (region.fadeInShape ?? .linear).amplitude(progress)
                     }
                     if let release, release.contains(position) {
-                        level *= Double(release.upperBound - position - 1) / Double(max(1, release.count - 1))
+                        let progress = Double(release.upperBound - position - 1) / Double(max(1, release.count - 1))
+                        level *= (region.fadeOutShape ?? .linear).amplitude(progress)
                     }
                     let offset = index * channels
                     var left = samples[offset], right = left

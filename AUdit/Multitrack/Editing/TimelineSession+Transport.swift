@@ -71,7 +71,7 @@ extension TimelineSession {
         if playing {
             masterLevels = []
             trackLevels = [:]
-            if defaults.bool(forKey: "meterResetWhenStopped") { playbackPeakHold = TimelinePlaybackPeakHold() }
+            playbackPeakHold.stop()
         }
         playing = false
     }
@@ -96,7 +96,9 @@ extension TimelineSession {
         playbackOrigin = previous
         if keepsPlayhead { meterRead?.cancel() }
         let snapshot = purpose.previewProject ?? project
-        let ready = previewingEdit ? nil : cachedPlayback, frozen = frozenTracks, recent = recentAudio
+        let profiles = TimelineMeterProfiles(defaults)
+        let ready = previewingEdit || cachedPlayback?.profiles != profiles ? nil : cachedPlayback
+        let frozen = cachedPlayback?.frozen ?? frozenTracks, recent = recentAudio
         let availability = pluginCheck
         auditionSpan = boundary.map { PlaybackSpan(start: start, finish: $0) }
         if keepsPlayhead {
@@ -117,7 +119,7 @@ extension TimelineSession {
                 let direct: TimelineForwardPlayback?
                 // A new forward-only stream can advance processor histories as it plays. Reverse
                 // playback and sequences that revisit source ranges need seekable output.
-                if ready == nil, velocity > 0, sequence == nil { direct = try await TimelineForwardPlayback.prepare(snapshot) } else { direct = nil }
+                if ready == nil, velocity > 0, sequence == nil { direct = try await TimelineForwardPlayback.prepare(snapshot, profiles: profiles) } else { direct = nil }
                 let readMeters: @Sendable (Int) -> TimelinePlaybackSource.Levels
                 if let direct {
                     try Task.checkCancellation()
@@ -130,7 +132,7 @@ extension TimelineSession {
                 } else {
                     let source: TimelinePlaybackSource
                     if let ready { source = ready }
-                    else { source = try await TimelinePlaybackSource.prepare(snapshot, reusing: frozen, recent: recent) }
+                    else { source = try await TimelinePlaybackSource.prepare(snapshot, reusing: frozen, recent: recent, profiles: profiles) }
                     try Task.checkCancellation()
                     guard let self else { return }
                     // Keep the prepared source for later playback only while it still belongs to
@@ -149,7 +151,7 @@ extension TimelineSession {
                 }
                 guard let self else { return }
                 self.playing = true
-                self.activeMeterRead = self.keepsPlayhead || direct != nil ? readMeters : nil
+                self.activeMeterRead = readMeters
                 self.status = self.playbackPurpose.status(rate: velocity)
                 self.ticker = Task { [weak self] in
                     while !Task.isCancelled {
@@ -172,10 +174,11 @@ extension TimelineSession {
                         self.trackLevels = levels.tracks
                         if !levels.master.isEmpty || !levels.tracks.isEmpty {
                             self.playbackPeakHold.update(levels, at: ProcessInfo.processInfo.systemUptime,
-                                                         seconds: self.defaults.integer(forKey: "meterHoldSeconds"))
+                                                         profiles: profiles)
                         }
                         if !self.timelineRulerScrubbing, let peak = levels.master.max() {
-                            self.speech.reportMeter(peak: peak, name: "Master output", state: self.speechState)
+                            self.speech.reportMeter(peak: levels.masterOverloads.isEmpty ? 0 : 1, name: "Master output",
+                                                    state: self.speechState, reading: profiles.master.label(peak))
                         }
                         if !self.keepsPlayhead {
                             self.position = min(self.duration, max(0, audibleFrame))
@@ -439,7 +442,7 @@ extension TimelineSession {
         case .readTrack: readTracks()
         case .readLevels: readPlaybackLevels()
         case .resetMeterPeaks:
-            playbackPeakHold = TimelinePlaybackPeakHold()
+            playbackPeakHold.reset()
             speech.resetMeterAnnouncements()
         case .readStart: speech.read("Selection start", frames: selection.lowerBound, rate: rate)
         case .readFinish: speech.read("Selection finish", frames: selection.upperBound, rate: rate)
@@ -480,12 +483,15 @@ extension TimelineSession {
     private func readPlaybackLevels() {
         // The readout may need to prepare playback off the main actor. Measure the captured project
         // and frame, then compare revisions before speaking.
-        let snapshot = project, time = position, revision = self.revision, ready = cachedPlayback, frozen = frozenTracks, recent = recentAudio, check = pluginCheck
+        let profiles = TimelineMeterProfiles(defaults)
+        let snapshot = project, time = position, revision = self.revision
+        let ready = cachedPlayback?.profiles == profiles ? cachedPlayback : nil
+        let frozen = cachedPlayback?.frozen ?? frozenTracks, recent = recentAudio, check = pluginCheck
         let tracks = snapshot.tracks.filter { selectedTracks.contains($0.id) }
         meterRead?.cancel()
         if keepsPlayhead && !playing { speech.speak(status); return }
         if playing, let activeMeterRead {
-            speakPlaybackLevels(activeMeterRead(transport.currentFrame), tracks: tracks)
+            speakPlaybackLevels(activeMeterRead(transport.currentFrame), tracks: tracks, profiles: playbackPeakHold.profiles)
             return
         }
         meterRead = WorkingFolders.task(in: defaults) { [weak self] in
@@ -496,32 +502,39 @@ extension TimelineSession {
                     let unavailable = try await check?.value ?? []
                     try Task.checkCancellation()
                     let project = snapshot.playbackSnapshot(omitting: unavailable)
-                    if let forward = try await TimelineForwardPlayback.prepare(project) {
+                    if let forward = try await TimelineForwardPlayback.prepare(project, profiles: profiles) {
                         defer { forward.cancel() }
                         let levels = try await forward.levels(at: min(time, max(0, project.duration - 1)), in: project)
                         try Task.checkCancellation()
                         guard let self, revision == self.revision else { return }
-                        speakPlaybackLevels(levels, tracks: tracks)
+                        speakPlaybackLevels(levels, tracks: tracks, profiles: profiles)
                         return
                     }
-                    source = try await TimelinePlaybackSource.prepare(project, reusing: frozen, recent: recent)
+                    source = try await TimelinePlaybackSource.prepare(project, reusing: frozen, recent: recent, profiles: profiles)
                 }
                 try Task.checkCancellation()
                 let levels = try await source.levels(at: min(time, max(0, source.frameCount - 1)))
                 try Task.checkCancellation()
                 guard let self, revision == self.revision else { return }
                 if check == pluginCheck { cachedPlayback = source; frozenTracks.removeAll(); recentAudio = nil }
-                speakPlaybackLevels(levels, tracks: tracks)
+                speakPlaybackLevels(levels, tracks: tracks, profiles: profiles)
             } catch is CancellationError {} catch {
                 if !Task.isCancelled { self?.errorMessage = error.localizedDescription }
             }
         }
     }
 
-    private func speakPlaybackLevels(_ levels: TimelinePlaybackSource.Levels, tracks: [TimelineTrack]) {
-        let names = ["Master left", "Master right"] + tracks.map(\.name)
-        let values = levels.master + tracks.map { levels.tracks[$0.id] ?? 0 }
-        speech.speak(zip(names, values).map { "\($0), \(ChannelLevels.label($1)) dBFS" + ($1 >= 1 ? ", clipped" : "") }.joined(separator: ". "))
+    private func speakPlaybackLevels(_ levels: TimelineMeterLevels, tracks: [TimelineTrack], profiles: TimelineMeterProfiles) {
+        var fields = levels.master.enumerated().map { side, value in
+            let name = side == 0 ? "Master left" : "Master right"
+            return "\(name), \(profiles.master.measurementName), \(profiles.master.label(value))"
+                + (levels.masterOverloads.contains(side) ? ", clipped" : "")
+        }
+        for track in tracks {
+            fields.append("\(track.name), \(profiles.track.measurementName), \(profiles.track.label(levels.tracks[track.id] ?? 0))"
+                          + (levels.trackOverloads.contains(track.id) ? ", clipped" : ""))
+        }
+        speech.speak(fields.joined(separator: ". "))
     }
 
     private func readTracks() {
@@ -530,7 +543,11 @@ extension TimelineSession {
             if track.muted { fields.append("muted") }
             if track.solo { fields.append("solo") }
             if track.armed { fields.append("armed") }
-            if let peak = trackLevels[track.id] { fields.append("\(recording || checkingInputs ? "Input" : "Track") peak \(ChannelLevels.label(peak)) dBFS") }
+            if let value = trackLevels[track.id] {
+                let input = recording || checkingInputs
+                let profile = input ? playbackPeakHold.input.current.profile : playbackPeakHold.profiles.track
+                fields.append("\(input ? "Input" : "Track") \(profile.measurementName) \(profile.label(value))")
+            }
             return fields.joined(separator: ", ")
         }
         speech.speak(descriptions.joined(separator: ". "))

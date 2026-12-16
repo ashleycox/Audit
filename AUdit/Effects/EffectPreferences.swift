@@ -39,6 +39,18 @@ enum EffectPreferences {
         } else if choice == "last" {
             values = defaults.dictionary(forKey: "effect.last." + effect.title) as? [String: Double] ?? [:]
         }
+        // An explicit preset always wins. A chosen fade duration or
+        // curve supersedes remembered controls but leaves its levels alone.
+        if name == nil, case .basic(let kind) = effect, kind == .fadeIn || kind == .fadeOut {
+            let fade = FadeDefaults(defaults: defaults)
+            let rising = kind == .fadeIn
+            if defaults.object(forKey: rising ? "fade.in" : "fade.out") != nil {
+                values["fadeDuration"] = rising ? fade.fadeIn : fade.fadeOut
+            }
+            if defaults.object(forKey: rising ? "fade.logIn" : "fade.logOut") != nil {
+                values["fadeLaw"] = (rising ? fade.logIn : fade.logOut) ? 1 : 0
+            }
+        }
         // Overlay saved values on the current defaults. Older presets may omit a control and
         // still need its default for the current channel count.
         return effect.defaults(channels: channels).merging(values) { _, saved in saved }

@@ -88,8 +88,8 @@ struct QuickRecordingView: View {
                     Text("Keeping up to " + recorder.plan.historySeconds.formatted() + " preceding seconds in memory.")
                     Button("Write Now") { recorder.writeNow() }.accessibilityIdentifier("quickRecording.write")
                 }
-                LabeledContent("Recorded time", value: recorder.duration).monospacedDigit()
-                RecordingInputPeakView(peak: recorder.peak)
+                RecordingHealthView(readings: recorder.meters.current)
+                RecordingInputPeakView(peak: recorder.peak, meters: recorder.meters)
                 RecordingInputWarningsView(warnings: recorder.liveWarnings)
             }
             if !recorder.active, preset != nil { configuration }

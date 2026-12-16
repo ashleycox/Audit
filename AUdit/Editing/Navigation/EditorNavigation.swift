@@ -25,6 +25,7 @@ enum NavigationDialog: Hashable, Identifiable {
     @ObservationIgnored var viewportGesture: (id: UUID, snapshot: WaveformViewportSnapshot)?
     var isDraggingSelection = false
     var snappedSelectionMarker: Int?
+    var snapLabel: String?
     var amplitudeScale = 1.0
     var activePlayCommand: EditorCommand?
     var normalRate = 1.0

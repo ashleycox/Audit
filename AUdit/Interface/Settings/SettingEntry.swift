@@ -260,6 +260,9 @@ import Foundation
         for key in defaults.dictionaryRepresentation().keys.sorted() where key.hasPrefix("plugin.editor.") {
             add(.effects, key, "Editor · " + String(key.dropFirst("plugin.editor.".count)), "default")
         }
+        items += waveformEntries(in: defaults)
+        items += recordingEntries(in: defaults)
+        items += trackEntries(in: defaults)
         return items
     }
 }

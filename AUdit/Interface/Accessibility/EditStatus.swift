@@ -50,14 +50,14 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
             if let timeline = document?.activeTimeline {
                 let tracks = timeline.project.tracks.filter { timeline.selectedTracks.contains($0.id) }
                 let target = tracks.isEmpty ? "No tracks selected" : tracks.map(\.name).joined(separator: ", ") + " · " + timeline.passageChannel.title
-                let clipped = timeline.playbackPeakHold.master.keys.sorted().filter { (timeline.playbackPeakHold.master[$0]?.peak ?? 0) >= 1 }
+                let clipped = timeline.playbackPeakHold.master.keys.sorted().filter { timeline.playbackPeakHold.master[$0]?.clipped == true }
                 let warnings = clipped.map { "Master channel \($0 + 1) reached full scale." } + timeline.liveWarnings
                 return EditStatusSnapshot(transport: timeline.status, playhead: timeline.currentPosition(), range: timeline.selection,
                                           rate: timeline.rate, target: target, lastEdit: lastEdit,
                                           warnings: warnings + [timeline.monitorStatus, timeline.errorMessage].compactMap { $0 })
             }
             if let sound = (document as? SoundDocument)?.session {
-                let clipped = sound.meter.held.keys.sorted().filter { (sound.meter.held[$0]?.peak ?? 0) >= 1 }
+                let clipped = sound.meter.held.keys.sorted().filter { sound.meter.held[$0]?.clipped == true }
                 let position = sound.dictation.active ? sound.dictation.frame : sound.position
                 let state = sound.dictation.phase == .starting ? "Preparing recording" : sound.transportLabel
                 return EditStatusSnapshot(transport: state, playhead: position, range: sound.selection,

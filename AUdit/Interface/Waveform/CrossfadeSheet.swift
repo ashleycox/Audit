@@ -15,7 +15,10 @@ struct CrossfadeSheet: View {
         self.session = session
         let selectedDuration = Double(session.selection.count) / session.clip.sampleRate
         let clipboardDuration = EditorSession.clipboard.map { Double($0.frameCount) / $0.sampleRate } ?? 0
-        _duration = State(initialValue: min(1, selectedDuration, clipboardDuration))
+        let preferences = FadeDefaults(defaults: session.defaults)
+        _equalPower = State(initialValue: preferences.clipboardPower)
+        _duration = State(initialValue: preferences.shorten ? min(preferences.clipboardOverlap, selectedDuration, clipboardDuration)
+                                                           : preferences.clipboardOverlap)
     }
 
     private var limit: Double {
@@ -36,8 +39,13 @@ struct CrossfadeSheet: View {
                 }
                 TextField("Overlap in seconds", value: $duration, format: .number.precision(.fractionLength(0...6)))
                 Picker("Fade curve", selection: $equalPower) {
-                    Text("Equal power").tag(true); Text("Linear").tag(false)
+                    Text("Equal power").tag(true); Text("Equal gain").tag(false)
                 }
+            }
+            if !valid {
+                Text("Enter an overlap from 0 to \(limit.formatted(.number.precision(.fractionLength(0...9)))) seconds.")
+            } else if duration == limit, FadeDefaults(defaults: session.defaults).clipboardOverlap > limit {
+                Text("Overlap shortened to fit the selection and clipboard.").foregroundStyle(.secondary)
             }
             if let previewError { Text(previewError).foregroundStyle(.red) }
             HStack {
@@ -59,7 +67,11 @@ struct CrossfadeSheet: View {
                 }.keyboardShortcut(.defaultAction)
                     .disabled(!valid)
             }
-        }.padding(20).frame(width: 390).shortcutScope("Crossfade").onDisappear { stopPreview() }
+        }.padding(20).frame(width: 410).shortcutScope("Crossfade")
+        .onChange(of: duration) { stopPreview() }
+        .onChange(of: prepend) { stopPreview() }
+        .onChange(of: equalPower) { stopPreview() }
+        .onDisappear { stopPreview() }
     }
 
     // Cancel any render and stop the independent preview transport. The crossfade edit is

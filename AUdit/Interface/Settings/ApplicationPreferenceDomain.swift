@@ -38,6 +38,10 @@ import Foundation
         var filtered = source.filter { schema.accepts($0.key, value: $0.value) }
         // Recovery also runs from a project. Retention is always the machine's
         // policy. Do not duplicate unrelated global state such as shortcuts.
+        for key in ["pointer.dragThreshold", "pointer.edgeSpeed", "pointer.reverseScroll"] {
+            filtered[key] = source[key] as? NSNumber
+        }
+        for key in SettingEntry.recordingSharedKeys { filtered[key] = source[key] }
         filtered["archivedTakeRetention"] = source["archivedTakeRetention"] as? Int
         for encoding in AudioEncoding.allCases {
             let key = EncoderSettings.key(encoding)

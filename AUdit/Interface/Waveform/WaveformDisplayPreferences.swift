@@ -37,6 +37,25 @@ enum FollowPlayhead: String, CaseIterable {
 struct MeterHold {
     private(set) var peak: Float = 0
     private var peakTime: TimeInterval = 0
+    private(set) var clipped = false
+    private var clipTime: TimeInterval = 0
+
+    /// An RMS or loudness value below zero can still contain a full-scale
+    /// sample. Preserve the overload latch independently from the held value.
+    mutating func update(_ value: Float, overloaded: Bool, at time: TimeInterval, profile: MeterProfile) {
+        update(value, at: time, seconds: profile.holdSeconds)
+        if overloaded {
+            clipped = true
+            clipTime = time
+        } else if profile.clipReset == .hold, profile.holdSeconds > 0, time - clipTime >= Double(profile.holdSeconds) {
+            clipped = false
+        }
+    }
+
+    mutating func stop(_ profile: MeterProfile) {
+        if profile.resetWhenStopped { peak = 0; peakTime = 0 }
+        if profile.clipReset == .stop || (profile.resetWhenStopped && profile.clipReset == .hold) { clipped = false }
+    }
 
     // Refresh a held peak when a higher measurement arrives or the hold expires. The display
     // converts linear amplitude to dBFS separately.

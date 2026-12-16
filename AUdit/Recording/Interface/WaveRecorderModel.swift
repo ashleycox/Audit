@@ -13,6 +13,7 @@ final class WaveRecorderModel {
     let defaults: UserDefaults
     let speech: EditorSpeech
     var peak: Float = 0
+    var meters = RecordingMeters()
     let sampleRate: Double
     let startFrame: Int
     let maximumDuration: Double?
@@ -103,9 +104,10 @@ final class WaveRecorderModel {
         guard active else { return }
         seconds = progress.seconds
         peak = progress.peak
-        if !paused { speech.reportMeter(peak: peak, name: "Recording input", state: .recording) }
+        if let readings = await capture.meterReadings() { meters.update(readings) }
+        if !paused { meters.announce(to: speech) }
         if progress.failed || progress.reachedLimit {
-            let warning = progress.failed ? "The input device stopped delivering audio. Available samples were recovered." : nil
+            let warning = progress.failed ? meters.current.interruption ?? "The recording input stopped delivering audio." : nil
             // Finishing changes the view's polling task ID. Keep decoding and writing
             // independent of cancellation of that task.
             Task { await stop(warning: warning) }

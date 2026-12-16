@@ -146,3 +146,91 @@ struct PlaybackMeterTests {
     }
 
 }
+
+extension PlaybackMeterTests {
+    @Test func intersampleOverloadMatchesOfflineTruePeakAcrossMeterBlocks() async throws {
+        let wave: [Float] = (0..<9_600).map { $0 % 4 < 2 ? 0.85 : -0.85 }
+        let clip = try AudioClip(samples: [wave], sampleRate: 48_000)
+        var profile = MeterProfile()
+        let range = profile.measuredRange(at: 4_799, count: wave.count, rate: clip.sampleRate)
+        let samples = await ChannelLevels.measure(clip, channels: [0], range: range)
+        profile.style = .truePeak
+        let readings = await ChannelLevels.measure(clip, channels: [0], range: range, profile: profile)
+        let reference = try TruePeakAnalysis.measure(clip, range: range)[0]
+        #expect(samples[0].value < 1 && readings[0].value > 1)
+        #expect(abs(Double(readings[0].value) - reference.amplitude) < 0.000001)
+        #expect(profile.label(readings[0].value).hasSuffix("dBTP"))
+    }
+
+    @Test func momentaryReadingAgreesWithFourUngatedHops() async throws {
+        let tone = (0..<19_200).map { Float(sin(2 * Double.pi * 1_000 * Double($0) / 48_000)) * 0.1 }
+        let clip = try AudioClip(samples: [tone], sampleRate: 48_000)
+        var profile = MeterProfile()
+        profile.style = .momentary
+        let range = profile.measuredRange(at: 19_199, count: tone.count, rate: clip.sampleRate)
+        let values = await ChannelLevels.measure(clip, channels: [0], range: range, profile: profile)
+        let reference = try #require(try LevelAnalysis.measure(clip, loudness: true).level)
+        #expect(abs(20 * log10(Double(values[0].value)) - reference) < 0.01)
+        #expect(profile.label(values[0].value).hasSuffix("LUFS"))
+    }
+}
+
+extension PlaybackMeterTests {
+    @Test func separateMeterProfilesMeasureTheSameUnchangedMix() async throws {
+        let wave: [Float] = (0..<9_600).map { $0 % 4 < 2 ? 0.85 : -0.85 }
+        let audio = try AudioClip(samples: [wave], sampleRate: 48_000)
+        let id = UUID()
+        let track = TimelineTrack(name: "Interview", regions: [.init(asset: id, name: "Speech", start: 0, source: wave.indices)])
+        let project = TimelineProject(tracks: [track], assets: [id: audio])
+        var profiles = TimelineMeterProfiles()
+        profiles.master.style = .truePeak
+        profiles.track.style = .rms
+        profiles.track.averageMS = 300
+        let measured = try await TimelinePlaybackSource.prepare(project, profiles: profiles)
+        let levels = try await measured.levels(at: 3_000)
+        #expect(levels.masterOverloads == [0, 1] && levels.trackOverloads.isEmpty)
+        #expect(abs((levels.tracks[track.id] ?? 0) - 0.85) < 0.0001)
+        let original = try await TimelinePlaybackSource.prepare(project)
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_000))
+        buffer.frameLength = 4_000
+        #expect(try measured.fill(buffer, within: 1_200..<5_200))
+        let left = try #require(buffer.floatChannelData?[0])
+        let output = Array(UnsafeBufferPointer(start: left, count: 4_000))
+        #expect(try original.fill(buffer, within: 1_200..<5_200))
+        #expect(output == Array(UnsafeBufferPointer(start: left, count: 4_000)))
+    }
+
+    @Test func inputTapReadsBothChannelsAndNeverChangesRecordingSamples() {
+        var profile = MeterProfile()
+        profile.style = .truePeak
+        let tap = InputMeterTap(channels: 2, rate: 48_000, profile: profile)
+        let pipe = MonitorPipe(track: UUID(), first: 1, count: 2, monitored: false, meter: tap)
+        let packed: [Float] = (0..<2400).flatMap { [Float(0), 0.25, $0 % 4 < 2 ? 0.85 : -0.85] }
+        pipe.receive(packed, frames: 2400, inputChannels: 3)
+        var readings = RecordingReadings(profile: profile)
+        readings.measure([pipe], peaks: [pipe.track: 0.85])
+        #expect(readings.overloads == [pipe.track])
+        #expect(readings.loudest > 1 && packed[2] == 0.85)
+        #expect(tap.read() == 0)
+    }
+
+    @Test func meterResetDoesNotClearUnrelatedChannelsOrSignals() {
+        let id = UUID()
+        var hold = TimelinePlaybackPeakHold()
+        var profiles = TimelineMeterProfiles()
+        profiles.master.clipReset = .manual
+        profiles.master.resetWhenStopped = true
+        profiles.track.holdSeconds = 1
+        hold.update(.init(tracks: [id: 0.5], master: [1.1, 0.9], masterOverloads: [0]), at: 0, profiles: profiles)
+        hold.reset(channel: 1)
+        #expect(hold.master[1] == nil && hold.master[0]?.clipped == true)
+        #expect(hold.tracks[id]?.peak == 0.5)
+        hold.stop()
+        #expect(hold.master[0]?.peak == 0 && hold.master[0]?.clipped == true)
+        hold.update(.init(tracks: [id: 0.2]), at: 1.1, profiles: profiles)
+        #expect(hold.tracks[id]?.peak == 0.2)
+        hold.reset(track: id)
+        #expect(hold.tracks[id] == nil && hold.master[0]?.clipped == true)
+    }
+}

@@ -18,7 +18,7 @@ final class TimelineForwardPlayback: Sendable {
         cancelled = Atomic(false)
     }
 
-    @concurrent static func prepare(_ project: TimelineProject, metering: Bool = true) async throws -> TimelineForwardPlayback? {
+    @concurrent static func prepare(_ project: TimelineProject, metering: Bool = true, profiles: TimelineMeterProfiles = .init()) async throws -> TimelineForwardPlayback? {
         // Automation and bus summing must use the same absolute frame
         // clock on both sides of a seek, including stateful insert tails.
         guard !project.automatedMix else { return nil }
@@ -28,7 +28,7 @@ final class TimelineForwardPlayback: Sendable {
         // when inserts or depth processing need history across blocks.
         guard !inserts.isEmpty || tracks.contains(where: { $0.depth > 0 }) else { return nil }
         try project.validate()
-        let meters = metering ? MeterHistory(rate: project.sampleRate, tracks: tracks.map(\.id)) : nil
+        let meters = metering ? MeterHistory(rate: project.sampleRate, profiles: profiles, tracks: tracks.map(\.id)) : nil
         var streams: [TrackStream] = []
         var workers: [VSTOfflineCancellation] = []
         for track in tracks {
@@ -58,7 +58,7 @@ final class TimelineForwardPlayback: Sendable {
         return TimelineForwardPlayback(State(read: master), meters: meters, workers: workers)
     }
 
-    func cachedLevels(at frame: Int) -> Levels { meters?.values(at: frame) ?? ([:], [0, 0]) }
+    func cachedLevels(at frame: Int) -> Levels { meters?.values(at: frame) ?? Levels() }
 
     func cancel() {
         cancelled.store(true, ordering: .releasing)
@@ -87,8 +87,9 @@ final class TimelineForwardPlayback: Sendable {
                 let audio = try state.read(count)
                 let received = audio[0].count
                 guard received <= count, audio[1].count == received else { throw AudioEditError.invalidFormat }
+                // A seek still has to prime the loudness and RMS windows.
+                if received > 0 { meters?.addMaster(audio, at: state.position) }
                 if !skipping && received > 0 {
-                    meters?.addMaster(audio, at: state.position)
                     for side in 0..<2 {
                         audio[side].withUnsafeBufferPointer { planes[side].advanced(by: written).update(from: $0.baseAddress!, count: received) }
                     }
@@ -145,7 +146,7 @@ final class TimelineForwardPlayback: Sendable {
         let start = frame - frame % stride
         let count = min(stride, project.duration - start)
         guard count > 0, let format = AVAudioFormat(standardFormatWithSampleRate: project.sampleRate, channels: 2),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(count)) else { return ([:], [0, 0]) }
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(count)) else { return Levels() }
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             buffer.frameLength = UInt32(count)
@@ -187,7 +188,7 @@ final class TimelineForwardPlayback: Sendable {
                 guard !input[0].isEmpty else { continue }
                 length = max(length, input[0].count)
                 if let meters {
-                    track.pan.mix(input, into: &sum) { _, values in meters.addTrack(track.id, channel: values, at: self.frame) }
+                    track.pan.mix(input, into: &sum) { side, values in meters.addTrack(track.id, side: side, channel: values, at: self.frame) }
                 } else { track.pan.mix(input, into: &sum) }
             }
             for side in 0..<2 {
@@ -232,45 +233,75 @@ final class TimelineForwardPlayback: Sendable {
         }
     }
 
-    /// Playback reads peaks on the main actor while the producer prepares the
-    /// next buffers. Keep only recent 50 ms bins and synchronise outside device I/O.
+    /// Collect per-channel windows only on the offline producer. Publish
+    /// compact bin summaries for the transport's audible clock.
     private final class MeterHistory: Sendable {
-        private struct Bin: Sendable { var tracks: [UUID: Float] = [:]; var master: [Float] = [0, 0] }
+        private struct Channel: Hashable, Sendable {
+            let track: UUID?
+            let side: Int
+        }
+        private struct Bin: Sendable {
+            var channels: [Channel: Float] = [:]
+            var overloads: Set<Channel> = []
+        }
         private let bins = Mutex<[Int: Bin]>([:])
-        let stride: Int
+        private let streams = Mutex<[Channel: MeterStream]>([:])
+        private let stride: Int
+        private let rate: Double
+        private let profiles: TimelineMeterProfiles
         private let silent: [UUID: Float]
-        init(rate: Double, tracks: [UUID]) {
+
+        init(rate: Double, profiles: TimelineMeterProfiles, tracks: [UUID]) {
+            self.rate = rate
+            self.profiles = profiles
             stride = max(1, Int(rate / 20))
             silent = Dictionary(uniqueKeysWithValues: tracks.map { ($0, 0) })
         }
 
-        func addTrack(_ id: UUID, channel: [Float], at frame: Int) {
-            accumulate(channel, at: frame) { bin, peak in bin.tracks[id] = max(bin.tracks[id] ?? 0, peak) }
+        func addTrack(_ id: UUID, side: Int, channel: [Float], at frame: Int) {
+            accumulate(channel, at: frame, channel: Channel(track: id, side: side), profile: profiles.track)
         }
+
         func addMaster(_ audio: [[Float]], at frame: Int) {
             for side in 0..<2 {
-                accumulate(audio[side], at: frame) { bin, peak in bin.master[side] = max(bin.master[side], peak) }
+                accumulate(audio[side], at: frame, channel: Channel(track: nil, side: side), profile: profiles.master)
             }
         }
-        private func accumulate(_ samples: [Float], at frame: Int, update: (inout Bin, Float) -> Void) {
+
+        private func accumulate(_ samples: [Float], at frame: Int, channel: Channel, profile: MeterProfile) {
             var offset = 0
             while offset < samples.count {
                 let start = frame + offset, index = start / stride
-                // Split a meter block at absolute bin boundaries. Different read sizes can then
-                // contribute to the same 50 ms bin.
                 let count = min(stride - start % stride, samples.count - offset)
-                var peak: Float = 0
-                samples.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + offset, 1, &peak, vDSP_Length(count)) }
+                let part = samples[offset..<(offset + count)]
+                let peak = vDSP.maximumMagnitude(part)
+                let value = profile.style == .peak ? peak : streams.withLock {
+                    $0[channel, default: MeterStream()].append(part, at: start, rate: rate, profile: profile)
+                }
                 bins.withLock { values in
-                    update(&values[index, default: Bin()], peak)
+                    if profile.style == .peak || profile.style == .truePeak {
+                        let previous = values[index]?.channels[channel] ?? 0
+                        values[index, default: Bin()].channels[channel] = max(value, previous)
+                    } else {
+                        // The last partial write owns the trailing average.
+                        values[index, default: Bin()].channels[channel] = value
+                    }
+                    if peak >= 1 || (profile.style == .truePeak && value >= 1) {
+                        values[index, default: Bin()].overloads.insert(channel)
+                    }
                     if values.count > 256 { values = values.filter { $0.key >= index - 192 } }
                 }
                 offset += count
             }
         }
+
         func values(at frame: Int) -> Levels {
-            let value = bins.withLock { $0[max(0, frame) / stride] ?? Bin() }
-            return (value.tracks.count == silent.count ? value.tracks : silent.merging(value.tracks) { _, measured in measured }, value.master)
+            let bin = bins.withLock { $0[max(0, frame) / stride] ?? Bin() }
+            var result = Levels(tracks: silent)
+            for (channel, value) in bin.channels {
+                result.set(value, overloaded: bin.overloads.contains(channel), track: channel.track, side: channel.side)
+            }
+            return result
         }
     }
 }

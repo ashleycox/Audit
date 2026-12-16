@@ -20,6 +20,23 @@ enum TruePeakAnalysis {
          0.1373291015625, -0.0594482421875, 0.033203125, -0.0196533203125, 0.010986328125, 0.001708984375]
     ]
 
+    /// The meters use the same twelve taps and phase convention as offline
+    /// analysis. Include neighbouring samples when a meter block abuts a click.
+    static func amplitude(_ samples: [Float], within range: Range<Int>) -> Float {
+        guard !range.isEmpty else { return 0 }
+        let lower = max(0, range.lowerBound - 5)
+        let upper = min(samples.count, range.upperBound + 6)
+        var input = [Double](repeating: 0, count: range.count + 11)
+        for index in lower..<upper { input[5 + index - range.lowerBound] = Double(samples[index]) }
+        var value = vDSP.maximumMagnitude(samples[range])
+        var result = [Double](repeating: 0, count: range.count)
+        for phase in phases {
+            vDSP_convD(input, 1, phase, 1, &result, 1, vDSP_Length(range.count), 12)
+            value = max(value, Float(vDSP.maximumMagnitude(result)))
+        }
+        return value
+    }
+
     static func measure(_ clip: AudioClip, range: Range<Int>) throws -> [Peak] {
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= clip.frameCount else { throw AudioEditError.invalidRange }
         let channels = clip.channelCount

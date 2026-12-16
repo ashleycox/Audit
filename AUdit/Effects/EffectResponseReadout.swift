@@ -19,7 +19,7 @@ struct EffectResponseReadout: View {
             }.accessibilityIdentifier("effect.response.disclosure")
         case .basic(let kind) where kind == .fadeIn || kind == .fadeOut:
             DisclosureGroup("Inspect Fade Gain", isExpanded: $expanded) {
-                if expanded { fade }
+                if expanded { fade(atEnd: kind == .fadeOut) }
             }.accessibilityIdentifier("effect.response.disclosure")
         default: EmptyView()
         }
@@ -78,14 +78,12 @@ struct EffectResponseReadout: View {
 
     // Use the renderer's fade curve at a percentage of the selection so the text reading and
     // displayed response describe the same gain law.
-    @ViewBuilder private var fade: some View {
+    @ViewBuilder private func fade(atEnd: Bool) -> some View {
         let curve = AudioEffects.FadeCurve(fromDB: settings["fromGain"] ?? -160, toDB: settings["toGain"] ?? 0,
                                           logarithmic: settings["fadeLaw"] == 1)
         let last = Double(max(0, frames - 1))
-        let points = (0...32).map { n in
-            let frame = (Double(n) / 32 * last).rounded()
-            return EnvelopePoint(frame / rate, 100 * curve.amplitude(at: last == 0 ? 0 : frame / last))
-        }
+        let span = AudioEffects.FadeSpan(seconds: settings["fadeDuration"] ?? 0, rate: rate, frames: frames, atEnd: atEnd)
+        let points = fadePoints(curve, span: span)
         VStack(alignment: .leading, spacing: 8) {
             Chart(Array(points.enumerated()), id: \.offset) { _, p in
                 LineMark(x: .value("Seconds", p.x), y: .value("Gain (%)", p.y))
@@ -99,10 +97,20 @@ struct EffectResponseReadout: View {
             }
             if (0...100).contains(percent) {
                 let frame = (last * percent / 100).rounded()
-                let amp = curve.amplitude(at: last == 0 ? 0 : frame / last)
+                let amp = span.gain(Int(frame), curve: curve)
                 Text("Frame \(Int(frame).formatted()) in selection, gain \(amp.formatted(.percent.precision(.fractionLength(0...3)))).")
             } else { Text("Enter a position from 0 to 100 percent.") }
         }
+    }
+
+    private func fadePoints(_ curve: AudioEffects.FadeCurve, span: AudioEffects.FadeSpan) -> [EnvelopePoint] {
+        guard !span.range.isEmpty else { return [] }
+        var framesToPlot: Set<Int> = [0, frames - 1, max(0, span.range.lowerBound - 1), min(frames - 1, span.range.upperBound)]
+        for index in 0...32 {
+            let fraction = Double(index) / 32
+            framesToPlot.insert(span.range.lowerBound + Int((fraction * Double(span.range.count - 1)).rounded()))
+        }
+        return framesToPlot.sorted().map { EnvelopePoint(Double($0) / rate, 100 * span.gain($0, curve: curve)) }
     }
 
     private func gainChart(_ points: [EnvelopePoint]) -> some View {

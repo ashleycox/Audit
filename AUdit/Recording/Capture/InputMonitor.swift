@@ -10,6 +10,7 @@ final class MonitorPipe: @unchecked Sendable {
     let first: Int
     let count: Int
     let peak = Atomic<UInt32>(0)
+    let meter: InputMeterTap?
     let dropped = Atomic<Int>(0)
     // Only the render consumer accesses this flag.
     private var hasReceivedAudio = false
@@ -18,7 +19,8 @@ final class MonitorPipe: @unchecked Sendable {
     private let readIndex = Atomic<Int>(0)
     private let writeIndex = Atomic<Int>(0)
 
-    init(track: UUID, first: Int, count: Int, monitored: Bool) {
+    init(track: UUID, first: Int, count: Int, monitored: Bool, meter: InputMeterTap? = nil) {
+        self.meter = meter
         self.track = track
         self.first = first
         self.count = count
@@ -53,6 +55,7 @@ final class MonitorPipe: @unchecked Sendable {
         }
         if toCopy > 0 { writeIndex.store(written + toCopy, ordering: .releasing) }
         _ = peak.max(maximum.bitPattern, ordering: .relaxed)
+        meter?.receive(input + first, frames: frames, stride: inputChannels)
     }
 
     func supply(_ frames: Int, to list: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {

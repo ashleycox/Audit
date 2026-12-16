@@ -208,7 +208,7 @@ enum LevelAnalysis {
 
     // K weighting is specified as an analogue shelf and high-pass pair. Recalculate their digital
     // coefficients for the rate of the source.
-    private static func kWeighting(rate: Double) -> (shelf: Biquad, highpass: Biquad) {
+    static func kWeighting(rate: Double) -> (shelf: Biquad, highpass: Biquad) {
         let k = tan(.pi * 1_681.974450955533 / rate)
         let q = 0.7071752369554196
         let high = pow(10, 3.999843853973347 / 20), mid = pow(high, 0.4996667741545416)

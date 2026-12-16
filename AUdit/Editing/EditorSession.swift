@@ -146,7 +146,9 @@ final class EditorSession {
         EditAuditions.shared.stop(for: self)
         if moving, !keepsPlayhead { position = min(clip.frameCount, max(0, capturedFrame ?? audio.currentFrame)) }
         stopPlayback()
-        if defaults.bool(forKey: "meterResetWhenStopped") { resetMeter() }
+        let profile = MeterProfile(.source, defaults)
+        meter.stopped(profile)
+        if profile.resetWhenStopped || profile.clipReset == .stop { speech.resetMeterAnnouncements() }
         transportLabel = state
     }
 
@@ -468,12 +470,14 @@ final class EditorSession {
         case .readLevels:
             let source = clip, channels = selectedChannels, revision = waveformRevision
             let levelFrame = keepsPlayhead ? audio.currentFrame : position
-            let start = min(max(0, levelFrame), max(0, source.frameCount - 1))
-            let length = min(source.frameCount - start, ChannelLevels.windowSize(for: source.sampleRate))
+            let profile = MeterProfile(.source, defaults)
+            let range = profile.measuredRange(at: levelFrame, count: source.frameCount, rate: source.sampleRate)
             Task { [weak self] in
-                let levels = await ChannelLevels.measure(source, channels: channels, range: start..<(start + length))
+                let levels = await ChannelLevels.measure(source, channels: channels, range: range, profile: profile)
                 guard let self, waveformRevision == revision else { return }
-                speech.speak(levels.map { "Channel \($0.channel + 1), \(ChannelLevels.label($0.peak)) dBFS" + ($0.peak >= 1 ? ", clipped" : "") }.joined(separator: ". "))
+                speech.speak(levels.map {
+                    "Channel \($0.channel + 1), \(profile.measurementName), \(profile.label($0.value))" + ($0.peak >= 1 ? ", clipped" : "")
+                }.joined(separator: ". "))
             }
         case .readEditTarget:
             let start = EditorTime.string(frame: selection.lowerBound, rate: clip.sampleRate)

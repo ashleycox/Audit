@@ -73,7 +73,8 @@ class TimelineNavigationResponder: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard let session, session.canSeekTimelineRuler,
-              let update = gestures.scroll(event, range: session.visibleRange, duration: session.duration, width: bounds.width) else {
+              let update = gestures.scroll(event, range: session.visibleRange, duration: session.duration, width: bounds.width,
+                                           reverse: PointerPolicy(defaults: session.defaults, timeline: true).reverseScroll) else {
             super.scrollWheel(with: event)
             return
         }
@@ -82,7 +83,9 @@ class TimelineNavigationResponder: NSView {
 
     override func magnify(with event: NSEvent) {
         guard let session, session.canSeekTimelineRuler,
-              let update = gestures.magnify(event, at: convert(event.locationInWindow, from: nil).x,
+              let update = gestures.magnify(event, at: PointerPolicy(defaults: session.defaults, timeline: true).zoomX(
+                pointer: convert(event.locationInWindow, from: nil).x, playhead: session.position, selection: session.selection,
+                scale: WaveformTimeScale(range: session.visibleRange, width: bounds.width), alternate: event.modifierFlags.contains(.option)),
                                             range: session.visibleRange, duration: session.duration, width: bounds.width) else {
             super.magnify(with: event)
             return

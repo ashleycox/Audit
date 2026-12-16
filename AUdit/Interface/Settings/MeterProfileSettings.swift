@@ -1,0 +1,115 @@
+import SwiftUI
+
+struct MeterProfileSettings: View {
+    @State private var signal = MeterProfile.Signal.source
+
+    static func fallback(for key: String, in defaults: UserDefaults) -> String? {
+        let signal = MeterProfile.Signal.allCases.first { $0 != .source && key.hasPrefix($0.key("")) } ?? .source
+        if signal != .source && defaults.bool(forKey: signal.key("linked")) { return signal.key("linked") }
+        if key == signal.key("meterAverageMS") { return signal.key("meterStyle") }
+        if key == signal.key("meterReference") { return signal.key("meterRelative") }
+        return nil
+    }
+
+    var body: some View {
+        Section("Level meters") {
+            Picker("Signal", selection: $signal) {
+                ForEach(MeterProfile.Signal.allCases, id: \.self) { signal in
+                    Text(signal.rawValue).tag(signal)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("meter.signal")
+            MeterProfileFields(signal: signal).id(signal)
+        }
+        .onSettingsReveal { key in
+            // Recreate the fields with the right property wrappers before
+            // Settings moves focus to a result in another meter profile.
+            if key.hasPrefix("meter") {
+                signal = MeterProfile.Signal.allCases.first { $0 != .source && key.hasPrefix($0.key("")) } ?? .source
+            }
+        }
+    }
+}
+
+private struct MeterProfileFields: View {
+    let signal: MeterProfile.Signal
+    @AppStorage private var linked: Bool
+    @AppStorage private var style: MeterProfile.Style
+    @AppStorage private var floor: Int
+    @AppStorage private var hold: Int
+    @AppStorage private var reset: Bool
+    @AppStorage private var overload: MeterProfile.ClipReset
+    @AppStorage private var average: Int
+    @AppStorage private var relative: Bool
+    @AppStorage private var reference: Int
+
+    init(signal: MeterProfile.Signal) {
+        self.signal = signal
+        _linked = AppStorage(wrappedValue: false, signal.key("linked"))
+        _style = AppStorage(wrappedValue: .peak, signal.key("meterStyle"))
+        _floor = AppStorage(wrappedValue: -60, signal.key("meterFloor"))
+        _hold = AppStorage(wrappedValue: 0, signal.key("meterHoldSeconds"))
+        _reset = AppStorage(wrappedValue: false, signal.key("meterResetWhenStopped"))
+        _overload = AppStorage(wrappedValue: .hold, signal.key("meterClipReset"))
+        _average = AppStorage(wrappedValue: 50, signal.key("meterAverageMS"))
+        _relative = AppStorage(wrappedValue: false, signal.key("meterRelative"))
+        _reference = AppStorage(wrappedValue: -18, signal.key("meterReference"))
+    }
+
+    var body: some View {
+        let name = signal.rawValue
+        if signal != .source {
+            Toggle("Use source settings for \(name.lowercased()) meters", isOn: $linked)
+                .accessibilityIdentifier(signal.key("linked"))
+        }
+        if signal == .source || !linked {
+            Picker(signal == .source ? "Channel meters" : "\(name) meters", selection: $style) {
+                ForEach(MeterProfile.Style.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .accessibilityIdentifier(signal.key("meterStyle"))
+            if style == .rms {
+                Picker("\(name) RMS averaging", selection: $average) {
+                    ForEach(MeterProfile.averages, id: \.self) { Text("\($0) ms").tag($0) }
+                }
+                .accessibilityIdentifier(signal.key("meterAverageMS"))
+            }
+            Picker("\(name) meter units", selection: $relative) {
+                Text(style.unit).tag(false)
+                Text(style == .momentary ? "LU relative to reference" : "dB relative to reference").tag(true)
+            }
+            .accessibilityIdentifier(signal.key("meterRelative"))
+            if relative {
+                Picker("\(name) meter reference", selection: $reference) {
+                    ForEach(MeterProfile.references, id: \.self) { Text("\($0) \(style.unit)").tag($0) }
+                }
+                .accessibilityIdentifier(signal.key("meterReference"))
+            }
+            Picker("\(name) meter floor", selection: $floor) {
+                ForEach(MeterProfile.floors, id: \.self) { Text("\($0) \(style.unit)").tag($0) }
+            }
+            .accessibilityIdentifier(signal.key("meterFloor"))
+            Picker("\(name) peak hold", selection: $hold) {
+                Text("Until reset").tag(0)
+                ForEach(MeterProfile.durations.dropFirst(), id: \.self) { Text($0 == 1 ? "1 second" : "\($0) seconds").tag($0) }
+            }
+            .accessibilityIdentifier(signal.key("meterHoldSeconds"))
+            Picker("\(name) overload reset", selection: $overload) {
+                ForEach(MeterProfile.ClipReset.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .accessibilityIdentifier(signal.key("meterClipReset"))
+            Toggle(signal == .source ? "Reset source peak hold when playback stops" : "Reset \(name.lowercased()) peak hold when stopped", isOn: $reset)
+                .accessibilityIdentifier(signal.key("meterResetWhenStopped"))
+        }
+        Text(helpText).font(.callout).foregroundStyle(.secondary)
+    }
+
+    private var helpText: String {
+        switch signal {
+        case .source: "Source meters read the selected channels before playback volume, balance and channel mode."
+        case .input: "Input meters read the incoming signal before software monitoring. Start a new take or input check to use changed settings."
+        case .track: "Track meters read the louder side after track gain and pan. Changes apply on the next playback."
+        case .master: "Master meters read each side of the final mix before listening controls. Changes apply on the next playback."
+        }
+    }
+}

@@ -141,6 +141,13 @@ actor RecordingSession {
     private var folder: URL?
     private var manifest: TakeManifest?
     private var standaloneCapture = false
+    private var readings = RecordingReadings()
+    private var recordingStart = ContinuousClock.now
+    private var diskCheck = ContinuousClock.now
+    private var reserve: Int64 = 0
+    private var fileChannels = 0
+
+    func meterReadings() -> RecordingReadings? { readings }
 
     static func recoveryDirectory() throws -> URL {
         try WorkingFolders.takes()
@@ -234,8 +241,10 @@ actor RecordingSession {
                 RecordingSignalWarnings(channel: channel, threshold: warningOptions.threshold, quietFrames: quietFrames,
                                         dropoutFrames: earliestDropout...latestDropout)
             }
+            let profile = MeterProfile(.input, defaults)
             let pipes = zip(inputs, offsets).map { input, offset in
-                MonitorPipe(track: input.track, first: offset, count: input.route.channels, monitored: input.monitors)
+                let tap = profile.style == .peak ? nil : InputMeterTap(channels: input.route.channels, rate: hardwareRate, profile: profile)
+                return MonitorPipe(track: input.track, first: offset, count: input.route.channels, monitored: input.monitors, meter: tap)
             }
             try await monitor.prepare(inputs, pipes: pipes, rate: hardwareRate, mix: mix, cue: cue, projectDomain: projectDomain)
             try Task.checkCancellation()
@@ -320,6 +329,11 @@ actor RecordingSession {
             self.manifest = manifest
             self.standaloneCapture = standalone
             self.recorder = capture
+            readings = RecordingReadings(profile: profile)
+            recordingStart = .now
+            diskCheck = recordingStart
+            fileChannels = channels
+            reserve = Int64(min(1_000_000, max(0, defaults.integer(forKey: "minimumRecordingSpaceMB")))) * 1_000_000
         } catch {
             stagedCaptions?.ended.store(true, ordering: .releasing)
             stagedCaptionTask?.cancel()
@@ -372,7 +386,26 @@ actor RecordingSession {
         let reachedLimit = recorder.gate.frameLimit.map { frames >= $0 } ?? false
         let stalled = !recorder.gate.isPaused && !reachedLimit && lastProgress.duration(to: .now) > .seconds(3)
         let levels = readLevels(at: Int(frames))
-        let failed = !alive || stalled || recorder.status != noErr
+        readings.measure(pipes, peaks: levels)
+        let elapsed = recordingStart.duration(to: .now).components
+        readings.elapsed = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        readings.written = Double(frames) / recorder.sampleRate
+        // Keep filesystem work away from the writer. Check at most once per
+        // second and use actual aggregate channels, including unused channels.
+        if let folder, ContinuousClock.now >= diskCheck {
+            diskCheck = .now + .seconds(1)
+            let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            readings.available = values?.volumeAvailableCapacityForImportantUsage
+            readings.remaining = readings.available.flatMap {
+                RecordingReadings.remaining(bytes: $0, reserve: reserve, channels: fileChannels, rate: recorder.sampleRate)
+            }
+            if let free = readings.available, free <= reserve {
+                readings.interruption = "Recording stopped at the disk space reserve."
+            }
+        }
+        if recorder.status != noErr { readings.interruption = "The recording device or file writer reported an error." }
+        if !alive || stalled { readings.interruption = "The recording input stopped delivering audio." }
+        let failed = readings.interruption != nil
         if failed { reportInputInterruption(at: Int(frames)) }
         return (Double(frames) / recorder.sampleRate, levels.values.max() ?? 0, levels, failed, reachedLimit)
     }
@@ -404,13 +437,14 @@ actor RecordingSession {
     }
 
     private func reportInputInterruption(at frame: Int) {
-        guard recordingWarningOptions.enabled, !interruptionReported, let channels = inputSignals.first else { return }
+        guard !interruptionReported else { return }
         interruptionReported = true
-        let text = "The recording input stream was interrupted"
+        let text = readings.interruption ?? "The recording input stream was interrupted"
+        let channel = inputSignals.first?.channel ?? manifest?.offsets.first ?? 0
         let start = max(0, frame - 1)
         inputWarnings["interrupt"] = EditorTime.string(frame: start, rate: recorder?.sampleRate ?? 48_000) + " · " + text
         (captionFeed?.history ?? cueHistory)?.warning(.init(kind: .warning, range: start..<(start + 1), text: text,
-            source: "Recording input", channelRange: channels.channel..<(channels.channel + 1)))
+            source: "Recording input", channelRange: channel..<(channel + 1)))
     }
 
     private static func signalSource(_ input: ArmedInput, index: Int) -> String {

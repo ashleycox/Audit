@@ -11,6 +11,8 @@ struct TrackRenderIdentity: Equatable, Sendable {
         let range: Range<Int>
         let attack: Range<Int>?
         let release: Range<Int>?
+        let attackShape: ClipFadeShape?
+        let releaseShape: ClipFadeShape?
         let gainDB: Double
 
         init(_ region: TimelineRegion, source: AudioClip?) {
@@ -20,6 +22,8 @@ struct TrackRenderIdentity: Equatable, Sendable {
             range = region.source
             attack = region.fadeInRange
             release = region.fadeOutRange
+            attackShape = region.fadeInShape
+            releaseShape = region.fadeOutShape
             gainDB = region.gainDB
         }
     }
@@ -84,7 +88,7 @@ struct FrozenTrack: Sendable {
 /// Read-ahead happens on the transport producer. Unprocessed tracks can be heard
 /// at any timeline position without constructing or writing a master audio file.
 final class TimelinePlaybackSource: Sendable {
-    typealias Levels = (tracks: [UUID: Float], master: [Float])
+    typealias Levels = TimelineMeterLevels
     private struct Block: Sendable {
         let audio: [[Float]]
         let levels: Levels
@@ -106,6 +110,7 @@ final class TimelinePlaybackSource: Sendable {
             let audio: [[Float]]
             let levels: Levels
         }
+        fileprivate let profiles: TimelineMeterProfiles
         fileprivate let rate: Double
         fileprivate let gain: Double
         fileprivate let blocks: [Entry]
@@ -127,10 +132,12 @@ final class TimelinePlaybackSource: Sendable {
     private let busIDs: Set<UUID>
     private let regionIndices: [UUID: TimelineRegionIndex]
     private let masterGain: Float
+    let profiles: TimelineMeterProfiles
     private let blockSize: Int
     private let cache = Mutex(Cache())
 
-    private init(_ project: TimelineProject, frozen: [UUID: FrozenTrack], master: AudioClip? = nil) {
+    private init(_ project: TimelineProject, frozen: [UUID: FrozenTrack], master: AudioClip? = nil, profiles: TimelineMeterProfiles = .init()) {
+        self.profiles = profiles
         self.project = project
         self.frozen = frozen
         self.master = master
@@ -144,7 +151,7 @@ final class TimelinePlaybackSource: Sendable {
         blockSize = max(1, min(8192, Int(project.sampleRate / 20)))
     }
 
-    @concurrent static func prepare(_ project: TimelineProject, reusing old: [UUID: FrozenTrack] = [:], recent: RecentAudio? = nil) async throws -> TimelinePlaybackSource {
+    @concurrent static func prepare(_ project: TimelineProject, reusing old: [UUID: FrozenTrack] = [:], recent: RecentAudio? = nil, profiles: TimelineMeterProfiles = .init()) async throws -> TimelinePlaybackSource {
         try project.validate()
         guard project.duration > 0 else { throw TimelineFailure.invalid("Add audio to the project before playing or exporting it.") }
         var frozen: [UUID: FrozenTrack] = [:]
@@ -210,7 +217,7 @@ final class TimelinePlaybackSource: Sendable {
             }
         }
 
-        let source = TimelinePlaybackSource(project, frozen: frozen)
+        let source = TimelinePlaybackSource(project, frozen: frozen, profiles: profiles)
         guard project.masterInserts.contains(where: { !$0.bypassed }) else {
             if let recent, !project.automatedMix { source.reuse(recent) }
             return source
@@ -222,7 +229,7 @@ final class TimelinePlaybackSource: Sendable {
         }
         let master = try await TimelineMixer.process(input, inserts: project.masterInserts, owner: "Master")
         guard master.channelCount == 2, master.sampleRate == project.sampleRate else { throw AudioEditError.incompatibleFormat }
-        return TimelinePlaybackSource(project, frozen: frozen, master: master)
+        return TimelinePlaybackSource(project, frozen: frozen, master: master, profiles: profiles)
     }
 
     func matches(_ other: TimelineProject) -> Bool {
@@ -266,19 +273,19 @@ final class TimelinePlaybackSource: Sendable {
         let entries = blocks.map { index, block in
             let start = index * blockSize
             let range = start..<(start + block.audio[0].count)
-            return RecentAudio.Entry(range: range, tracks: contributors(in: range), audio: block.audio, levels: block.levels)
+            return RecentAudio.Entry(range: range, tracks: contributors(in: profiles.context(for: range, rate: project.sampleRate, count: frameCount)), audio: block.audio, levels: block.levels)
         }
-        return RecentAudio(rate: project.sampleRate, gain: project.masterGainDB, blocks: entries)
+        return RecentAudio(profiles: profiles, rate: project.sampleRate, gain: project.masterGainDB, blocks: entries)
     }
 
     private func reuse(_ recent: RecentAudio) {
-        guard recent.rate == project.sampleRate, recent.gain == project.masterGainDB else { return }
+        guard recent.profiles == profiles, recent.rate == project.sampleRate, recent.gain == project.masterGainDB else { return }
         for entry in recent.blocks {
             let start = entry.range.lowerBound
             guard start < frameCount, entry.range.count == min(blockSize, frameCount - start),
                   // Validate the identity of the regions that contributed to this block. Edits
                   // outside those contributions can still leave the cached block usable.
-                  contributors(in: entry.range) == entry.tracks else { continue }
+                  contributors(in: profiles.context(for: entry.range, rate: project.sampleRate, count: frameCount)) == entry.tracks else { continue }
             store(Block(audio: entry.audio, levels: entry.levels), at: start / blockSize)
         }
     }
@@ -289,8 +296,12 @@ final class TimelinePlaybackSource: Sendable {
         let index = frame / blockSize
         if let hit = cache.withLock({ $0.blocks[index] }) { return hit }
         let start = index * blockSize
-        let result = try planes(within: start..<(start + min(blockSize, frameCount - start)), metering: true)
-        let block = Block(audio: result.audio, levels: result.levels)
+        let requested = start..<(start + min(blockSize, frameCount - start))
+        let context = profiles.context(for: requested, rate: project.sampleRate, count: frameCount)
+        let slice = (start - context.lowerBound)..<(requested.upperBound - context.lowerBound)
+        let result = try planes(within: context, metering: true, meterSlice: slice)
+        let audio = requested == context ? result.audio : result.audio.map { Array($0[slice]) }
+        let block = Block(audio: audio, levels: result.levels)
         store(block, at: index)
         return block
     }
@@ -313,12 +324,12 @@ final class TimelinePlaybackSource: Sendable {
     }
 
     func cachedLevels(at frame: Int) -> Levels {
-        guard frame >= 0 && frame < frameCount else { return ([:], [0, 0]) }
-        return cache.withLock { $0.meters[frame / blockSize] } ?? ([:], [0, 0])
+        guard frame >= 0 && frame < frameCount else { return Levels() }
+        return cache.withLock { $0.meters[frame / blockSize] } ?? Levels()
     }
 
     @concurrent func levels(at frame: Int) async throws -> Levels {
-        guard frame >= 0 && frame < frameCount else { return ([:], [0, 0]) }
+        guard frame >= 0 && frame < frameCount else { return Levels() }
         return try block(at: frame).levels
     }
 
@@ -360,9 +371,13 @@ final class TimelinePlaybackSource: Sendable {
         return true
     }
 
-    func planes(within range: Range<Int>, metering: Bool, destination: UUID? = nil) throws -> (audio: [[Float]], levels: Levels) {
+    func planes(within range: Range<Int>, metering: Bool, destination: UUID? = nil, meterSlice: Range<Int>? = nil) throws -> (audio: [[Float]], levels: Levels) {
         var sum = Array(repeating: [Float](repeating: 0, count: range.count), count: 2)
-        var peaks: [UUID: Float] = [:]
+        let block = meterSlice ?? 0..<range.count
+        var levels = Levels()
+        func measure(_ id: UUID, _ side: Int, _ samples: [Float]) {
+            levels.measure(samples, track: id, side: side, block: block, rate: self.project.sampleRate, profile: self.profiles.track)
+        }
         for track in tracks {
             try Task.checkCancellation()
             let route = track.automation?.output.flatMap { trackIDs.contains($0) ? $0 : nil }
@@ -374,16 +389,20 @@ final class TimelinePlaybackSource: Sendable {
             let input: [[Float]]
             if let wet = frozen[track.id]?.audio {
                 let end = min(wet.frameCount, range.upperBound)
-                guard range.lowerBound < end else { if metering { peaks[track.id] = 0 }; continue }
-                input = (0..<2).map { wet.samples(channel: $0, in: range.lowerBound..<end) }
+                guard range.lowerBound < end else { if metering { levels.tracks[track.id] = 0 }; continue }
+                input = (0..<2).map { side in
+                    var samples = wet.samples(channel: side, in: range.lowerBound..<end)
+                    if metering, end < range.upperBound { samples += repeatElement(0, count: range.upperBound - end) }
+                    return samples
+                }
             } else {
                 let regions = regionIndices[track.id]?.overlapping(range) ?? []
-                guard !regions.isEmpty else { if metering { peaks[track.id] = 0 }; continue }
+                guard !regions.isEmpty else { if metering { levels.tracks[track.id] = 0 }; continue }
                 input = try TimelineMixer.renderTrack(track, in: project, within: range, regions: regions)
             }
             if track.automation?.gain.active == true || track.automation?.pan.active == true || send != nil {
                 let post = track.postFader(input, at: range.lowerBound, send: send)
-                if metering { peaks[track.id] = max(vDSP.maximumMagnitude(post[0]), vDSP.maximumMagnitude(post[1])) }
+                if metering { for side in 0..<2 { measure(track.id, side, post[side]) } }
                 if routed && master == nil {
                     for side in 0..<2 {
                         for i in post[side].indices { sum[side][i] += post[side][i] }
@@ -392,13 +411,11 @@ final class TimelinePlaybackSource: Sendable {
                 continue
             }
             let pan = TrackPan(gainDB: track.gainDB, pan: track.pan, stereo: track.usesStereoPan)
-            var peak: Float = 0
             if metering {
                 // Track peaks can still come from the individual post-fader signals when a frozen
                 // master supplies the audible sum.
-                pan.mix(input, into: &sum, adding: routed && master == nil) { _, channel in peak = max(peak, vDSP.maximumMagnitude(channel)) }
+                pan.mix(input, into: &sum, adding: routed && master == nil) { side, channel in measure(track.id, side, channel) }
             } else { pan.mix(input, into: &sum, adding: routed && master == nil) }
-            if metering { peaks[track.id] = peak }
         }
         if let master { sum = (0..<2).map { master.samples(channel: $0, in: range) } }
         else if destination == nil && masterGain != 1 {
@@ -409,7 +426,11 @@ final class TimelinePlaybackSource: Sendable {
                 }
             }
         }
-        let masterLevels = metering ? sum.map { $0.isEmpty ? 0 : vDSP.maximumMagnitude($0) } : []
-        return (sum, (peaks, masterLevels))
+        if metering {
+            for side in 0..<2 {
+                levels.measure(sum[side], track: nil, side: side, block: block, rate: project.sampleRate, profile: profiles.master)
+            }
+        } else { levels.master = [] }
+        return (sum, levels)
     }
 }

@@ -5,44 +5,62 @@ struct EditorPeakMeter: View {
     var shortName: String? = nil
     let current: Float
     let held: Float
-    var floor = -60
     var showsBar = true
+    var profile = MeterProfile()
+    var liveOverload: Bool?
+    var heldOverload: Bool?
     private var display = EditorDisplay()
 
-    // Keep the clip indicator visible while a full-scale peak is held, even if the
-    // instantaneous bar has dropped.
-    private var clipped: Bool { max(current, held) >= 1 }
+    private var live: Bool { liveOverload ?? (current >= 1) }
+    private var clipped: Bool { live || (heldOverload ?? (held >= 1)) }
     private var showsClip: Bool { display.showClipping && clipped }
-    private var heldText: String { ChannelLevels.label(held) + " dBFS" }
+
+    /// The fill and numeric level follow the signal. The narrow tick stays at
+    /// the maximum, independently of the live and latched overload indicators.
+    private var levelBar: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(live ? Color.red : Color.accentColor)
+                    .frame(width: width * MeterHold.fraction(current, floor: profile.floor))
+                if let reference = profile.referenceFraction {
+                    Rectangle().fill(.secondary).frame(width: 1).offset(x: max(0, width - 1) * reference)
+                }
+                if held > 0 {
+                    Rectangle().frame(width: 2)
+                        .offset(x: max(0, width - 2) * MeterHold.fraction(held, floor: profile.floor))
+                }
+            }
+        }
+        .frame(minWidth: 12, maxWidth: .infinity)
+        .frame(height: display.enlarged ? 8 : 5)
+    }
 
     var body: some View {
+        let state = live ? ", clipping now" : clipped ? ", held overload" : ""
+        let details = "\(profile.measurementName), \(profile.label(current)), hold \(profile.label(held))" + state
         HStack(spacing: 4) {
-            if let shortName { Text(shortName).font(display.timeFont) }
-            if showsBar {
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.quaternary)
-                        Capsule().fill(clipped ? Color.red : Color.accentColor)
-                            .frame(width: geometry.size.width * MeterHold.fraction(current, floor: floor))
-                    }
-                }
-                .frame(minWidth: 16, maxWidth: .infinity)
-                .frame(height: display.enlarged ? 8 : 5)
-            }
+            if let shortName { Text(shortName).font(display.timeFont).fixedSize() }
+            if showsBar { levelBar }
             if showsClip {
-                Text("CLIP")
+                Text(live ? "CLIP" : "HELD")
                     .font(display.font.weight(.bold))
-                    .padding(.horizontal, 3)
+                    .padding(.horizontal, 2)
                     .background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
                     .fixedSize()
             }
-            if display.numericMeters || showsClip || !showsBar {
-                Text(heldText).font(display.timeFont).fixedSize()
+            if display.numericMeters || !showsBar {
+                Text(profile.label(current)).font(display.timeFont)
+            } else {
+                Text(profile.unit).font(.caption).foregroundStyle(.secondary)
             }
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue("\(ChannelLevels.label(current)) dBFS, peak hold \(heldText)" + (clipped ? ", clipped" : ""))
-        .helpTag("\(name). Held peak \(heldText)." + (clipped ? " Reached full scale." : ""))
+        .accessibilityValue(details)
+        .helpTag("\(name). \(details).")
     }
 }

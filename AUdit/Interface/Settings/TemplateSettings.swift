@@ -79,6 +79,7 @@ struct TemplateSettings: View {
                     .foregroundStyle(.secondary)
                 if let error { Text(error) }
             }
+            TrackDefaultsSettings()
             TimelineBrowserSettings()
         }.formStyle(.grouped)
     }

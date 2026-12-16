@@ -83,7 +83,7 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
     private var rangeDrag: RangeDrag?
     private let viewportGestures = TimeViewportGestures()
     private let edgeScroll = TimeViewportEdgeScroll()
-    private enum Edge { case start, finish }
+    private enum Edge { case start, finish, move }
     private enum ViewportPart { case body, start, finish }
     private struct ViewportDrag {
         let part: ViewportPart
@@ -99,7 +99,7 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         let previousSelection: Range<Int>?
         let viewport: WaveformViewportSnapshot
         var x: CGFloat
-        var snappedAnchor: Int?
+        var bypass = false
         var panned = false
     }
 
@@ -139,7 +139,8 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
     override func scrollWheel(with event: NSEvent) {
         guard !overview, rangeDrag == nil, secondaryAnchor == nil, let session, !session.isBusy,
               let update = viewportGestures.scroll(event, range: session.visibleRange, duration: session.clip.frameCount,
-                                                   width: bounds.width) else {
+                                                   width: bounds.width, reverse: PointerPolicy(defaults: session.defaults).reverseScroll
+                                                   && !event.modifierFlags.contains(.option)) else {
             super.scrollWheel(with: event)
             return
         }
@@ -148,12 +149,18 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
 
     override func magnify(with event: NSEvent) {
         guard !overview, rangeDrag == nil, secondaryAnchor == nil, let session, !session.isBusy,
-              let update = viewportGestures.magnify(event, at: location(event), range: session.visibleRange,
+              let update = viewportGestures.magnify(event, at: zoomAnchor(event, in: session), range: session.visibleRange,
                                                     duration: session.clip.frameCount, width: bounds.width) else {
             super.magnify(with: event)
             return
         }
         session.applyViewportGesture(update)
+    }
+
+    private func zoomAnchor(_ event: NSEvent, in session: EditorSession) -> CGFloat {
+        let scale = WaveformTimeScale(range: session.visibleRange, width: bounds.width)
+        return PointerPolicy(defaults: session.defaults).zoomX(pointer: location(event), playhead: session.position,
+            selection: session.selection, scale: scale, alternate: event.modifierFlags.contains(.option))
     }
 
     override func keyDown(with event: NSEvent) {
@@ -233,13 +240,22 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         if markerPress != nil { return }
         let classic = session.defaults.bool(forKey: "classicMouse")
         let preview = session.navigation.isPreviewRangeToolActive
-        rangeDrag = RangeDrag(target: preview ? .preview : .selection(classic ? nil : selectionEdge(at: x, session: session)),
+        let alternate = event.modifierFlags.contains(.option)
+        var edge = classic ? nil : selectionEdge(at: x, session: session)
+        if !classic, edge == nil, session.selection.contains(anchor), !alternate {
+            switch PointerPolicy(defaults: session.defaults).selectedDrag {
+            case .select: break
+            case .extend: edge = anchor - session.selection.lowerBound <= session.selection.upperBound - anchor ? .start : .finish
+            case .move: edge = .move
+            }
+        }
+        rangeDrag = RangeDrag(target: preview ? .preview : .selection(edge),
                               anchor: anchor, revision: session.waveformRevision, selection: session.selection,
                               previousSelection: session.navigation.previousSelection, viewport: WaveformViewportSnapshot(session), x: x)
         // Classic mouse mode sets the selection start immediately. The preview range tool
         // always uses its own gesture behavior.
         if classic && !preview {
-            setStart(anchor, in: session)
+            setStart(anchor, in: session, bypass: alternate)
         }
     }
 
@@ -248,7 +264,8 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         // presses never enter the primary drag path.
         guard let session, !primaryContextClick, !primaryPressCancelled else { return }
         let x = location(event)
-        guard dragged || abs(x - downX) >= 3 else { return }
+        let policy = PointerPolicy(defaults: session.defaults)
+        guard dragged || abs(x - downX) >= policy.dragThreshold else { return }
         dragged = true
         let frame = frame(at: x)
         if overview {
@@ -275,9 +292,11 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
             } else if !session.isBusy { session.seek(to: frame, input: .dragging) }
             return
         }
+        rangeDrag?.bypass = event.modifierFlags.contains(.option)
         guard updateRangeDrag(at: x, in: session) else { return }
+        guard policy.edgeSpeed > 0 else { edgeScroll.stop(); return }
         edgeScroll.update(at: x, width: bounds.width) { [weak self] distance in
-            self?.scrollRangeDrag(by: distance) == true
+            self?.scrollRangeDrag(by: distance * policy.edgeSpeed) == true
         }
     }
 
@@ -294,22 +313,44 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
             return true
         }
         session.navigation.isDraggingSelection = true
-        let snapped = snappedFrame(frame, in: session, snappingToZero: snappingToZero)
-        session.navigation.snappedSelectionMarker = snapped.marker
-        switch edge {
-        case .start:
-            let finish = drag.selection.upperBound
-            if snapped.frame > finish { session.navigation.snappedSelectionMarker = nil }
-            session.select(min(finish, snapped.frame)..<finish)
-        case .finish:
-            let start = drag.selection.lowerBound
-            if snapped.frame < start { session.navigation.snappedSelectionMarker = nil }
-            session.select(start..<max(start, snapped.frame))
-        case nil:
-            let start = drag.snappedAnchor ?? snappedFrame(drag.anchor, in: session, snappingToZero: snappingToZero).frame
-            rangeDrag?.snappedAnchor = start
-            session.select(min(start, snapped.frame)..<max(start, snapped.frame))
+        func target(_ value: Int) -> EditSnap.Match? {
+            snappedFrame(value, in: session, snappingToZero: snappingToZero, bypass: drag.bypass)
         }
+        let first = drag.selection.lowerBound, last = drag.selection.upperBound
+        var snap: EditSnap.Match?
+        switch edge {
+        case .move:
+            // A rigid selection move may snap either end but never change
+            // its duration or slide the opposite end out of the document.
+            let limit = session.clip.frameCount - last
+            var delta = min(limit, max(-first, frame - drag.anchor))
+            var distance = Int.max
+            for value in [first + delta, last + delta] {
+                guard let candidate = target(value) else { continue }
+                let offset = candidate.frame - value
+                guard offset >= -(first + delta), offset <= limit - delta,
+                      (candidate.priority, abs(offset)) < (snap?.priority ?? Int.max, abs(distance)) else { continue }
+                snap = candidate
+                distance = offset
+            }
+            if snap != nil { delta += distance }
+            session.select((first + delta)..<(last + delta))
+        case .start:
+            snap = target(frame)
+            if let match = snap, match.frame > last { snap = nil }
+            session.select(min(last, snap?.frame ?? frame)..<last)
+        case .finish:
+            snap = target(frame)
+            if let match = snap, match.frame < first { snap = nil }
+            session.select(first..<max(first, snap?.frame ?? frame))
+        case nil:
+            snap = target(frame)
+            let start = target(drag.anchor)?.frame ?? drag.anchor
+            let finish = snap?.frame ?? frame
+            session.select(min(start, finish)..<max(start, finish))
+        }
+        session.navigation.snappedSelectionMarker = snap?.frame
+        session.navigation.snapLabel = snap?.label
         return true
     }
 
@@ -345,6 +386,7 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
             return
         }
         guard !session.isBusy else { finishRangeDrag(cancelled: true); return }
+        rangeDrag?.bypass = event.modifierFlags.contains(.option)
         if !dragged, let markerPress {
             if event.clickCount > 1 { session.editMarker(at: markerPress) }
             else { session.goToMarker(at: markerPress) }
@@ -365,6 +407,7 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         guard let session, let drag else { return }
         session.navigation.previewDragRange = nil
         session.navigation.snappedSelectionMarker = nil
+        session.navigation.snapLabel = nil
         session.navigation.isDraggingSelection = false
         guard drag.revision == session.waveformRevision else { return }
         if cancelled {
@@ -400,7 +443,7 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         viewportGestures.reset()
         contextFrame = frame(at: location(event))
         if session.defaults.bool(forKey: "classicMouse") && !event.modifierFlags.contains(.control) {
-            setFinish(contextFrame, in: session)
+            setFinish(contextFrame, in: session, bypass: event.modifierFlags.contains(.option))
         } else {
             secondaryAnchor = location(event)
             secondaryRevision = session.waveformRevision
@@ -411,7 +454,7 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         guard let secondaryAnchor, let session, session.canPerform(.setPreviewRange),
               secondaryRevision == session.waveformRevision else { return }
         let x = location(event)
-        guard secondaryEnd != nil || abs(x - secondaryAnchor) >= 3 else { return }
+        guard secondaryEnd != nil || abs(x - secondaryAnchor) >= PointerPolicy(defaults: session.defaults).dragThreshold else { return }
         secondaryEnd = x
         needsDisplay = true
     }
@@ -519,16 +562,16 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
     @objc private func startHere() { if let session { setStart(contextFrame, in: session) } }
     @objc private func finishHere() { if let session { setFinish(contextFrame, in: session) } }
 
-    private func setStart(_ value: Int, in session: EditorSession) {
+    private func setStart(_ value: Int, in session: EditorSession, bypass: Bool = false) {
         guard !session.isBusy else { return }
-        let value = session.markerFrame(value)
+        let value = snappedFrame(value, in: session, snappingToZero: true, bypass: bypass)?.frame ?? value
         let end = session.selection.upperBound
         session.select(value..<(value > end ? session.clip.frameCount : end))
     }
 
-    private func setFinish(_ value: Int, in session: EditorSession) {
+    private func setFinish(_ value: Int, in session: EditorSession, bypass: Bool = false) {
         guard !session.isBusy else { return }
-        let value = session.markerFrame(value)
+        let value = snappedFrame(value, in: session, snappingToZero: true, bypass: bypass)?.frame ?? value
         let start = session.selection.lowerBound
         session.select((value < start ? 0 : start)..<value)
     }
@@ -579,11 +622,21 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         return session.nearestMarker(to: frame, within: radius, visibleIn: session.visibleRange)
     }
 
-    private func snappedFrame(_ frame: Int, in session: EditorSession, snappingToZero: Bool) -> (frame: Int, marker: Int?) {
-        if session.defaults.bool(forKey: "snapSelectionToMarkers"), let marker = nearbyMarker(frame, session: session) {
-            return (marker, marker)
+    private func snappedFrame(_ frame: Int, in session: EditorSession, snappingToZero: Bool, bypass: Bool) -> EditSnap.Match? {
+        guard !bypass else { return nil }
+        let policy = EditSnap(defaults: session.defaults)
+        let scale = WaveformTimeScale(range: session.visibleRange, width: bounds.width)
+        // The marker index does a binary search. Never enumerate a whole
+        // recording's cues at pointer-event frequency.
+        let marker = policy.markers == nil ? nil : session.nearestMarker(to: frame, within: .max, visibleIn: session.visibleRange)
+        var zero: Int?
+        if snappingToZero, session.defaults.bool(forKey: "snapMarkersToZero"), frame > 0, frame < session.clip.frameCount,
+           let channel = session.zeroCrossingChannel {
+            zero = SoundSearch.nearestZeroCrossing(in: session.clip, near: frame, channel: channel,
+                milliseconds: session.zeroCrossingMilliseconds, within: 0...session.clip.frameCount)
         }
-        return (snappingToZero ? session.markerFrame(frame) : frame, nil)
+        return policy.resolve(frame: frame, scale: scale, rate: session.clip.sampleRate, markers: marker.map { [$0] } ?? [],
+                              edges: [], zero: zero, bypass: false, bounds: 0...session.clip.frameCount)
     }
 
     private func updateCursor(at point: NSPoint) {
