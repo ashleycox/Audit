@@ -131,7 +131,9 @@ enum SoundToolID: String, CaseIterable, Sendable {
                 }
             }
         case .batchSplit:
-            let setup = BatchSplitSetup(job: job)
+            let source = (document ?? ApplicationActions.current).map { AnalysisSource(document: $0) }
+            let defaults = source?.timeline?.defaults ?? source?.waveform?.defaults ?? .standard
+            let setup = BatchSplitSetup(job: job, defaults: defaults)
             contents = ShortcutSurface.hosting(BatchSplitAudioView(job: job, setup: setup))
             close = setup.close
         case .album:

@@ -364,3 +364,61 @@ import Testing
         }
     }
 }
+
+extension WaveformMarkerWorkflowTests {
+    @Test func minimumRunHysteresisAndPaddingUseTheChosenChannel() async throws {
+        let clip = try AudioClip(samples: [[0, 0.11, 0.09, 0, 0.15, 0, 0, 0, 0.2, 0, 0], Array(repeating: 0.5, count: 11)], sampleRate: 1_000)
+        let options = DetectionOptions(threshold: -20, minimum: 0.004, gap: 0.002, leading: 0.002,
+                                       trailing: 0.001, hysteresis: 3, channels: .one)
+        let runs = try await SoundSearch.matches(in: clip, range: 0..<11, channels: [0, 1], options: options, quiet: false)
+        #expect(runs == [0..<6])
+        var all = options
+        all.channels = .all
+        let quiet = try await SoundSearch.matches(in: clip, range: 0..<11, channels: [0, 1], options: all, quiet: true)
+        #expect(quiet.isEmpty)
+    }
+
+    @MainActor @Test func findingSilenceCanBeHeardAndCancelledWithoutMovingAnything() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let source = try AudioClip(samples: [[1, 0, 0, 1, 1, 0, 0, 0], Array(repeating: 1, count: 8)], sampleRate: 8_000)
+        let session = EditorSession(clip: source, displayName: "audit-demo.wav",
+            speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }), defaults: defaults)
+        defer { session.close(); defaults.removePersistentDomain(forName: domain) }
+        let player = SilentPlayback()
+        session.seek(to: 4)
+        session.select(3..<5)
+        let review = PassageReview(session: session, tool: .find, player: player)
+        review.quiet = true
+        review.settings.channels = .one
+        review.search()
+        await review.task?.value
+        #expect(review.matches == [1..<3, 5..<8])
+        #expect(review.current == 5..<8)
+        review.step(-1)
+        review.listen()
+        #expect(player.start == 1 && player.finish == 3 && player.channels == [0])
+        review.clear()
+        #expect(!player.isRunning)
+        #expect(session.selection == 3..<5)
+        #expect(session.position == 4)
+    }
+
+    @Test func copyingDetectionSettingsKeepsAllFourProfilesIndependent() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var find = DetectionTool.find.options(defaults)
+        find.threshold = -33
+        find.channels = .all
+        DetectionTool.find.store(find, in: defaults)
+        #expect(DetectionTool.markers.options(defaults) == DetectionTool.markers.factory)
+        #expect(DetectionTool.split.options(defaults) == DetectionTool.split.factory)
+        #expect(DetectionTool.pauses.options(defaults) == DetectionTool.pauses.factory)
+        DetectionTool.markers.store(find, in: defaults)
+        find.threshold = -55
+        DetectionTool.find.store(find, in: defaults)
+        #expect(DetectionTool.markers.options(defaults).threshold == -33)
+        #expect(DetectionTool.markers.options(defaults).channels == .all)
+    }
+}

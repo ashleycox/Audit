@@ -802,21 +802,22 @@ struct AnalysisResults {
             } else { audio = try await self.audio() }
             let range = range.clamped(to: 0..<audio.frameCount)
             guard !range.isEmpty else { throw AudioEditError.invalidRange }
-            @MainActor func padding(_ key: String, _ fallback: Double) -> Int {
-                let seconds = defaults.object(forKey: key) as? Double ?? fallback
-                return Int((min(10, max(0, seconds.isFinite ? seconds : fallback)) * audio.sampleRate).rounded())
-            }
-            let lo = loop ? range.lowerBound : range.lowerBound - min(range.lowerBound, padding("analysis.leadIn", 0.3))
-            let hi = loop ? range.upperBound : range.upperBound + min(audio.frameCount - range.upperBound, padding("analysis.leadOut", 0.3))
+            let settings = AuditionContext(.finding, defaults)
+            let span = settings.span(around: range, in: 0..<audio.frameCount, rate: audio.sampleRate)
+            // An explicit Loop command isolates the exact finding. The
+            // ordinary audition may repeat its configured surroundings.
+            let lo = loop ? range.lowerBound : span.range.lowerBound
+            let hi = loop ? range.upperBound : span.range.upperBound
             let listening = dialogueFocus ? try await DialogueFocus.preview(audio.sliced(lo..<hi)) : audio
             try validateOperation()
             // Dialogue Focus renders a sliced clip whose first frame is zero. Keep the document-frame offset so
             // caption highlighting follows playback in the original coordinates.
             let origin = dialogueFocus ? lo : 0
             let playbackRange = (lo - origin)..<(hi - origin)
-            let sequence = loop ? try PlaybackSequence([playbackRange], repeatBeginningAt: 0) : nil
+            let sequence = try settings.sequence(for: playbackRange, rate: audio.sampleRate, looping: loop || settings.loop)
+            let state = sequence == nil ? "Auditioning" : "Looping selected passage"
             try startAnalysisPlayback(listening, range: playbackRange, origin: origin, sequence: sequence,
-                                      message: loop ? "Looping selected passage" : "Auditioning")
+                                      message: !loop && span.shortened ? state + " · Context shortened at file edge" : state)
         }
     }
 

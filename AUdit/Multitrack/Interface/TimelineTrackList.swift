@@ -85,6 +85,9 @@ struct TimelineTrackList: View {
                                              visible: session.visibleRange, trackName: track.name, compact: compact)
                     }
                     heightGrip(track, height: height)
+                    if session.panels.envelopes.contains(track.id) {
+                        AutomationLane(session: session, track: track)
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -141,7 +144,7 @@ struct TimelineTrackList: View {
                 if track.solo { Image(systemName: "headphones") }
                 if row?.excluded == true && !track.muted {
                     if expanded { Text("Solo elsewhere").lineLimit(1) }
-                    else { Image(systemName: "headphones.slash") }
+                    else { Text("S–") }
                 }
                 if expanded && height >= 82 {
                     Spacer(minLength: 0)

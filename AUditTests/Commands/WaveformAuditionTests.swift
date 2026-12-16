@@ -1,3 +1,4 @@
+import AVFAudio
 import AppKit
 import Testing
 @testable import AUdit
@@ -305,5 +306,54 @@ extension WaveformAuditionTests {
         let output = try TimePitchEffect.process(source, semitones: correction, speed: 1)
         let middle = output.samples(channel: 0, in: 24_000..<72_000)
         return Double(zip(middle, middle.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count)
+    }
+}
+
+extension WaveformAuditionTests {
+    @Test(.timeLimit(.minutes(1)))
+    func pauseStopAndSelectionCompletionKeepIndependentDestinations() async throws {
+        defer { close() }
+        defaults.set(PlaybackRules.Stop.start.rawValue, forKey: "transport.stopRule")
+        defaults.set(PlaybackRules.End.origin.rawValue, forKey: "transport.selectionEnd")
+        editor.select(5..<11)
+        editor.seek(to: 3)
+        editor.perform(.playSelection)
+        playback.elapsedFrames = 2
+        editor.perform(.pause)
+        #expect(editor.position == 7)
+        editor.perform(.play)
+        #expect(playback.start == 7)
+        playback.elapsedFrames = 3
+        editor.perform(.stop)
+        #expect(editor.position == 7)
+        editor.perform(.playSelection)
+        try #require(playback.finish == 11)
+        await withCheckedContinuation { completion in
+            playback.didStop = { playback.didStop = nil; completion.resume() }
+            playback.elapsedFrames = 6
+            playback.isRunning = false
+        }
+        #expect(editor.position == 7)
+        #expect(editor.selection == 5..<11)
+    }
+}
+
+extension WaveformAuditionTests {
+    @Test func pausesOnlySeparateWholePassesAndDoNotAdvanceTheSourceClock() throws {
+        let source = try AudioClip(samples: [[0.5, 0.25, 0, 0.75, 0.125]], sampleRate: 8_000)
+        let sequence = try PlaybackSequence.repeating([0..<2, 3..<5], count: 3, pauseFrames: 2)
+        #expect(sequence.length == 16)
+        #expect(sequence.segment(at: 4) == 5..<5)
+        #expect(sequence.segment(at: 5) == 5..<5)
+        #expect(sequence.segment(at: 6) == 0..<2)
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+        let block = try #require(AudioTransport.buffer(clip: source, sequence: sequence, offset: 0, length: 16, format: format, selectedChannels: nil))
+        let channel = try #require(block.floatChannelData?[0])
+        let samples = Array(UnsafeBufferPointer(start: channel, count: 16))
+        #expect(samples == [0.5, 0.25, 0.75, 0.125, 0, 0, 0.5, 0.25, 0.75, 0.125, 0, 0, 0.5, 0.25, 0.75, 0.125])
+        let loop = try PlaybackSequence.repeating([2..<4], count: 0, pauseFrames: 2, intro: 0..<2)
+        #expect(loop.segment(at: 6) == 2..<4)
+        #expect(loop.chunk(at: 5).silence == 1)
+        #expect(loop.seeking(to: 4, after: 5)?.segment(at: 1) == 2..<4)
     }
 }

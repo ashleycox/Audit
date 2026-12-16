@@ -10,6 +10,9 @@ struct TemplateSettings: View {
     @AppStorage("projectTemplates") private var data: Data?
     @State private var name = ""
     @State private var error: String?
+    @State private var choices = TemplateChoices()
+    @State private var review: TemplateReview?
+    @State private var choosing = false
     private var library: [ProjectTemplate]? {
         _ = data
         return try? DocumentDefaults.templates(in: libraryDefaults)
@@ -18,14 +21,14 @@ struct TemplateSettings: View {
     // The source comes from the owner. The startup choice stays unchanged.
     private var libraryDefaults: UserDefaults { navigation?.project?.local ?? defaults }
 
-    private var project: TimelineProject? {
+    private var session: TimelineSession? {
         if let navigation, navigation.project != nil {
             guard let owner = navigation.owner, owner.editingAvailable, navigation.ownerWindow != nil else { return nil }
-            return owner.project
+            return owner
         }
         let doc = ApplicationActions.lastEditorWindow?.windowController?.document ?? ApplicationActions.current
         let timeline = (doc as? TimelineDocument)?.session ?? (doc as? SoundDocument)?.timelineSession
-        return timeline?.editingAvailable == true ? timeline?.project : nil
+        return timeline?.editingAvailable == true ? timeline : nil
     }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -61,27 +64,60 @@ struct TemplateSettings: View {
                     }
                 }
                 TextField("Template name", text: $name).accessibilityLabel("Template name").accessibilityIdentifier("templates.name")
-                Button("Save Current Project as Template") {
-                    guard let project else { return }
-                    do {
-                        let current = try DocumentDefaults.templates(in: libraryDefaults)
-                        // Template names are the selection keys. Reject duplicates so the
-                        // default remains unambiguous.
-                        guard !current.contains(where: { $0.name == title }) else { return }
-                        let item = ProjectTemplate(name: title, project: project)
-                        try item.project.validate()
-                        try store((current + [item]).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
-                        if navigation?.project == nil { selected = title }
-                        name = ""
-                    } catch { self.error = error.localizedDescription }
-                }.disabled(library == nil || project == nil || title.isEmpty || templates.contains { $0.name == title })
-                Text("Templates keep track order, folders, routing, mix settings and effects. Each new project starts with empty tracks.")
-                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Template Options…") { choosing = true }
+                        .accessibilityIdentifier("templates.options")
+                    Text(choices.standard ? "Setup only" : "\(choices.panes.count) settings sections")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Save Current Project as Template") { prepare() }
+                        .disabled(library == nil || session == nil || title.isEmpty)
+                }
+                if templates.contains(where: { $0.name == title }) {
+                    Text("Review the changes before replacing this template.").font(.callout)
+                }
+                Text("Templates keep track order, folders, routing, levels and effects. Tracks start empty and unarmed.")
+                    .font(.callout).foregroundStyle(.secondary)
                 if let error { Text(error) }
             }
             TrackDefaultsSettings()
             TimelineBrowserSettings()
         }.formStyle(.grouped)
+        .sheet(isPresented: $choosing) {
+            TemplateOptions(initial: choices) { choices = $0 }
+        }
+        .sheet(item: $review) { item in
+            TemplateReviewSheet(review: item) { save(item) }
+        }
+    }
+
+    private func prepare() {
+        guard let session, !title.isEmpty else { return }
+        do {
+            let existing = try DocumentDefaults.templates(in: libraryDefaults).first { $0.name == title }
+            let item = try choices.capture(session, name: title)
+            let pending = TemplateReview(item: item, previous: existing, session: session, defaults: libraryDefaults)
+            if existing == nil && choices.standard { save(pending) }
+            else { review = pending }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func save(_ pending: TemplateReview) {
+        defer { review = nil }
+        guard session?.revision == pending.sourceRevision,
+              libraryDefaults.data(forKey: "projectTemplates") == pending.library else {
+            error = "The project or template library changed. Review the template again."
+            return
+        }
+        do {
+            let current = try DocumentDefaults.templates(in: libraryDefaults)
+            var next = current.filter { $0.name != pending.item.name }
+            next.append(pending.item)
+            try store(next.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+            if navigation?.project == nil && !pending.replacing { selected = pending.item.name }
+            choices = TemplateChoices()
+            name = ""
+        } catch { self.error = error.localizedDescription }
     }
 
     private func ratePicker(_ title: String, value: Binding<Int>) -> some View {

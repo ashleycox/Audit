@@ -126,6 +126,7 @@ private struct TimelineRulerInput: NSViewRepresentable {
 final class TimelineRulerResponder: TimelineNavigationResponder {
     private var tracing = false
     private var lastScrub: TimeInterval?
+    private var gesture: ScrubGesture?
     private var startFrame = 0
     private var keyMonitor: Any?
 
@@ -134,11 +135,16 @@ final class TimelineRulerResponder: TimelineNavigationResponder {
         tracing = true
         lastScrub = nil
         startFrame = frame(at: event)
+        let alternate = event.modifierFlags.contains(.command)
+        gesture = session.rulerScrubEnabled || alternate ? ScrubGesture(session.defaults, temporary: alternate) : nil
+        if gesture?.mode == .continuous {
+            _ = gesture?.plan(at: startFrame, time: event.timestamp, rate: session.rate, duration: session.duration)
+        }
         session.seekTimelineRuler(startFrame)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard tracing, let session, session.canSeekTimelineRuler, session.editingAvailable, session.rulerScrubEnabled,
+        guard tracing, let session, session.canSeekTimelineRuler, session.editingAvailable, gesture != nil,
               session.timelineRulerScrubbing || !session.playing && session.status != "Preparing playback" else { return }
         let frame = frame(at: event)
         if lastScrub == nil {
@@ -150,9 +156,10 @@ final class TimelineRulerResponder: TimelineNavigationResponder {
             }
         }
         session.position = frame
-        if let lastScrub, event.timestamp - lastScrub < 0.12 { return }
         lastScrub = event.timestamp
-        session.scrubTimelineRuler(at: frame)
+        if let plan = gesture?.plan(at: frame, time: event.timestamp, rate: session.rate, duration: session.duration) {
+            session.scrubTimelineRuler(at: frame, plan: plan)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -172,6 +179,7 @@ final class TimelineRulerResponder: TimelineNavigationResponder {
     private func finishGesture(restoringPosition: Bool = false) {
         guard tracing else { return }
         tracing = false
+        gesture = nil
         let scrubbed = lastScrub != nil
         lastScrub = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }

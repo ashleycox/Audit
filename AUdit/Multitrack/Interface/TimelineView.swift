@@ -464,12 +464,22 @@ private struct TimelineLanes: View {
 
     private func singleLane(_ track: TimelineTrack, highlight: AnalysisHighlight?, findings: AnalysisWorkspace?,
                             audible: Set<UUID>) -> some View {
-        VStack(spacing: 0) {
+        let expanded = session.panels.envelopes.contains(track.id)
+        let content = VStack(spacing: 0) {
             TimelineLane(track: track, session: session, highlight: highlight, interaction: interaction)
+                .frame(minHeight: expanded ? 84 : 0)
+            if expanded { AutomationLane(session: session, track: track) }
             if let findings {
                 AnalysisFindingsLane(model: findings, rows: findings.laneRows(for: track.id, includesMix: audible.contains(track.id)),
                                      visible: session.visibleRange, trackName: track.name)
             }
         }.padding(.horizontal, 12).padding(.vertical, 4)
+        return Group {
+            if expanded {
+                GeometryReader { geometry in
+                    ScrollView { content.frame(minHeight: geometry.size.height) }
+                }
+            } else { content }
+        }
     }
 }

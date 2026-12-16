@@ -341,3 +341,106 @@ extension WaveformVisualEditingTests {
         }
     }
 }
+
+extension WaveformVisualEditingTests {
+    private func demonstration(_ length: Int = 32_000) throws -> AudioClip {
+        // Two notes separated by a rest. The tone changes pitch and
+        // timbre so the waveform and spectrogram show distinct details.
+        var samples = [Float](repeating: 0, count: length)
+        for frame in samples.indices {
+            let t = Double(frame) / 8_000
+            guard t < 1.5 || t >= 2.25 else { continue }
+            let phase = 2 * Double.pi * (t < 1.5 ? 330 : 440) * t
+            samples[frame] = Float(0.58 * sin(phase + 2 * sin(phase * 2.5)) * exp(-0.7 * t.truncatingRemainder(dividingBy: 1.5)))
+        }
+        return try AudioClip(samples: [samples, samples.map { $0 * 0.68 }], sampleRate: 8_000)
+    }
+
+    @Test func inspectDetectionFieldsAndEditingPreferences() async throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let session = EditorSession(clip: try demonstration(), displayName: "audit-demo.wav",
+            speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }), defaults: defaults)
+        defer { session.close(); defaults.removePersistentDomain(forName: domain) }
+        session.select(0..<session.clip.frameCount)
+        func capture(_ content: some View, _ name: String, width: Double, height: Double) throws {
+            let controller = ShortcutSurface.hosting(content.defaultAppStorage(defaults))
+            let window = NSWindow(contentViewController: controller)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            for (suffix, appearance) in [("", NSAppearance.Name.aqua), ("-dark", .darkAqua), ("-contrast", .accessibilityHighContrastAqua)] {
+                window.setContentSize(.init(width: width, height: height))
+                #expect(!window.isVisible)
+                try captureQualityWindow(window, name: name + suffix, appearance: appearance)
+            }
+        }
+        for tool in [DetectionTool.find, .markers] {
+            let review = PassageReview(session: session, tool: tool, player: SilentPlayback())
+            review.settings.minimum = 0.2
+            review.settings.channels = .one
+            review.quiet = tool == .find
+            review.search()
+            await review.task?.value
+            try capture(PassageSearchView(review: review), tool == .find ? "find-audio" : "auto-markers", width: 514, height: 510)
+        }
+        try capture(Form { PointerSettings() }.formStyle(.grouped), "pointer-settings", width: 600, height: 670)
+        try capture(Form { FadeSettings(); PostEditSettings() }.formStyle(.grouped), "fade-settings", width: 600, height: 810)
+        try capture(Form { DetectionSettings(.find) }.formStyle(.grouped), "find-settings", width: 580, height: 510)
+        try capture(Form { ScrubSettings() }.formStyle(.grouped), "scrub-settings", width: 580, height: 315)
+        try capture(Form { AuditionContextSettings() }.formStyle(.grouped), "context-settings", width: 580, height: 905)
+        let previous = AudioClipboard.shared.reference
+        defer { AudioClipboard.shared.replace(with: previous) }
+        AudioClipboard.shared.replace(with: session.clip.sliced(0..<10_000))
+        session.select(8_000..<16_000)
+        try capture(CrossfadeSheet(session: session), "waveform-crossfade", width: 410, height: 255)
+        try capture(BlendMarkerSheet(session: session), "waveform-blend", width: 420, height: 245)
+    }
+}
+
+extension WaveformVisualEditingTests {
+    @Test func silentDragRevertsOnEscapeAndLeavesTheSelectionIntact() throws {
+        try editor(overview: false) { session, input, window in
+            session.defaults.set(ScrubGesture.Mode.silent.rawValue, forKey: "scrub.mode")
+            session.seek(to: 110)
+            session.select(100..<320)
+            input.rulerHeight = 25
+            func ruler(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: .init(x: x, y: 90), modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            input.mouseDown(with: try ruler(.leftMouseDown, 30))
+            input.mouseDragged(with: try ruler(.leftMouseDragged, 400))
+            #expect(session.position == session.clip.frameCount)
+            input.keyDown(with: try escape(in: window))
+            input.mouseUp(with: try ruler(.leftMouseUp, 400))
+            #expect(session.position == 110)
+            #expect(session.selection == 100..<320)
+        }
+    }
+
+    @Test func rulerScrubClampsSnippetsAndRespondsImmediatelyToRapidReversals() throws {
+        try editor(overview: false) { session, _, _ in
+            let defaults = session.defaults
+            var temporary = ScrubGesture(defaults, temporary: true)
+            #expect(temporary.mode == .snippets)
+            let endPlan = temporary.plan(at: 1_000, time: 0, rate: 8_000, duration: 1_000)
+            let end = try #require(endPlan)
+            #expect(end.finish == 1_000 && end.start == 580 && end.speed == 1)
+            defaults.set(ScrubGesture.Mode.continuous.rawValue, forKey: "scrub.mode")
+            defaults.set(1.5, forKey: "scrub.limit")
+            defaults.set(-6.0, forKey: "scrub.gain")
+            var continuous = ScrubGesture(defaults)
+            #expect(continuous.plan(at: 0, time: 0, rate: 8_000, duration: 1_000) == nil)
+            let forwardPlan = continuous.plan(at: 1_000, time: 0.02, rate: 8_000, duration: 1_000)
+            let forward = try #require(forwardPlan)
+            #expect(forward.start == 999 && forward.finish == 1_000 && forward.speed == 1.5)
+            #expect(abs(forward.gain - 0.5012) < 0.0001)
+            let reversePlan = continuous.plan(at: 0, time: 0.021, rate: 8_000, duration: 1_000)
+            let reverse = try #require(reversePlan)
+            #expect(reverse.start == 1 && reverse.finish == 0 && reverse.speed == -1.5)
+            #expect(ScrubGesture(defaults, temporary: true).mode == .silent)
+            #expect(ScrubGesture(defaults).mode == .continuous)
+        }
+    }
+}

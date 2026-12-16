@@ -389,6 +389,13 @@ extension TrackHeaderInterfaceTests {
         #expect(session.visibleRange == 0..<96_000)
         #expect(session.position == initial)
         #expect(session.selection == selection)
+        let clip = NSWindow(contentViewController: ShortcutSurface.hosting(
+            ClipInspector(session: session, trackID: track.id, region: track.regions[0])))
+        clip.isReleasedWhenClosed = false
+        defer { clip.close() }
+        clip.setContentSize(.init(width: 450, height: 435))
+        try captureQualityWindow(clip, name: "clip-inspector", appearance: .aqua)
+        try captureQualityWindow(clip, name: "clip-inspector-dark", appearance: .darkAqua)
         session.selectedRegion = track.regions[0].id
         session.panels.overview = true
         session.panels.inspector = .beside
@@ -506,5 +513,53 @@ extension TrackHeaderInterfaceTests {
         try captureQualityWindow(panel, name: "mixer-minimum-dark", appearance: .darkAqua)
         panel.setContentSize(.init(width: 1630, height: 510))
         try captureQualityWindow(panel, name: "mixer-large-dark", appearance: .accessibilityHighContrastDarkAqua)
+    }
+}
+
+extension TrackHeaderInterfaceTests {
+    @Test func automationMovesSelectedPointsTogetherWithoutCrossingOtherPointsOrLocks() async throws {
+        let fixture = try Fixture(music: true)
+        defer { fixture.close() }
+        let session = fixture.session
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        session.undoManager = manager
+        let track = session.project.tracks[0]
+        var envelope = MixEnvelope(points: [
+            .init(frame: 24_000, value: -3, ramp: .smooth), .init(frame: 64_000, value: -22),
+            .init(frame: 88_000, value: -9, ramp: .hold), .init(frame: 188_000, value: 0)
+        ])
+        let selection = AutomationSelection(parameter: .gain, frames: [24_000, 64_000])
+        manager.beginUndoGrouping()
+        try #require(session.writeLane(envelope, on: track, selection: selection))
+        manager.endUndoGrouping()
+        #expect(envelope.moving(selection.frames, by: 24_000, amount: 0, within: -96...24, duration: session.duration) == nil)
+        #expect(envelope.moving(selection.frames, by: .max, amount: 0, within: -96...24, duration: session.duration) == nil)
+        #expect(envelope.moving(selection.frames, by: 0, amount: 29, within: -96...24, duration: session.duration) == nil)
+        session.toggleAutomationLane(track.id)
+        let window = fixture.window(size: NSSize(width: 1160, height: 680))
+        defer { window.close() }
+        try await waitForWaveform(in: window, track: track, visible: session.visibleRange)
+        try captureQualityWindow(window, name: "track-automation", appearance: .aqua)
+        try captureQualityWindow(window, name: "track-automation-dark", appearance: .darkAqua)
+        let controls = InterfaceShortcuts().controls(in: window)
+        let found = Set(controls.map(\.target))
+        #expect(AutomationLane.targets.isSubset(of: found), "\(AutomationLane.targets.subtracting(found).map(\.title))")
+        let move = try #require(controls.first {
+            $0.target == ShortcutTarget(kind: "control", context: "Multitrack", name: "envelope.later", action: "Activate")
+        })
+        manager.beginUndoGrouping()
+        let moved = move.enabled && move.perform()
+        manager.endUndoGrouping()
+        try #require(moved)
+        #expect(session.project.tracks[0].automation?.gain.points.map(\.frame) == [24_001, 64_001, 88_000, 188_000])
+        manager.undo()
+        #expect(session.project.tracks[0].automation?.gain == envelope)
+        manager.beginUndoGrouping()
+        session.updateTrack(track.id, action: "Lock") { $0.locked = true }
+        manager.endUndoGrouping()
+        envelope.points.removeAll()
+        #expect(!session.writeLane(envelope, on: session.project.tracks[0], selection: selection))
+        #expect(session.project.tracks[0].automation?.gain.points.count == 4)
     }
 }

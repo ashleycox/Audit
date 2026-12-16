@@ -47,9 +47,12 @@ extension EditorSession {
 
     func auditionAroundMarker(at frame: Int) {
         guard canUseMarker(at: frame) else { return }
-        let context = markerPreviewFrames
-        play(rate: navigation.normalRate, from: frame - min(context, frame),
-             until: frame + min(context, clip.frameCount - frame))
+        let context = AuditionContext(.marker, defaults)
+        let span = context.span(around: frame..<frame, in: 0..<clip.frameCount, rate: clip.sampleRate)
+        guard !span.range.isEmpty else { return }
+        play(rate: navigation.normalRate, from: span.range.lowerBound, until: span.range.upperBound,
+             sequence: try? context.sequence(for: span.range, rate: clip.sampleRate))
+        if let message = span.message { speech.speak(message) }
     }
 
     func editMarker(at frame: Int) {

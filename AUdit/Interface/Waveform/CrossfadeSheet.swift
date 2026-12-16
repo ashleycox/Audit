@@ -13,6 +13,7 @@ struct CrossfadeSheet: View {
 
     init(session: EditorSession) {
         self.session = session
+        _previewAudio = State(initialValue: AudioTransport(defaults: session.defaults))
         let selectedDuration = Double(session.selection.count) / session.clip.sampleRate
         let clipboardDuration = EditorSession.clipboard.map { Double($0.frameCount) / $0.sampleRate } ?? 0
         let preferences = FadeDefaults(defaults: session.defaults)
@@ -91,8 +92,10 @@ struct CrossfadeSheet: View {
         let channels = session.selectedChannels, count = session.clip.channelCount
         let rate = session.clip.sampleRate, seconds = duration, before = prepend, curve = equalPower
         let source = session.clip.sliced(session.selection)
+        let context = AuditionContext(.clipboard, session.defaults)
         func excerpt(_ clip: AudioClip, tail: Bool) -> AudioClip {
-            let frames = Int(min(Double(clip.frameCount), ((seconds + 2) * clip.sampleRate).rounded(.up)))
+            let padding = tail ? context.leadIn : context.leadOut
+            let frames = Int(min(Double(clip.frameCount), ((seconds + padding) * clip.sampleRate).rounded(.up)))
             return clip.sliced(tail ? (clip.frameCount - frames)..<clip.frameCount : 0..<frames)
         }
         let outgoing = excerpt(source, tail: !before), incoming = excerpt(clipboard, tail: before)
@@ -105,7 +108,8 @@ struct CrossfadeSheet: View {
                                                                channels: channels, sourceCount: count, before: before, equalPower: curve)
                 let routed = try await ChannelEditing.audition(output, channels: channels, sourceCount: count)
                 try Task.checkCancellation()
-                try previewAudio.start(routed, at: 0, rate: 1, until: routed.frameCount)
+                let sequence = try context.sequence(for: 0..<routed.frameCount, rate: routed.sampleRate)
+                try previewAudio.start(routed, at: 0, rate: 1, until: routed.frameCount, sequence: sequence)
                 while previewAudio.isRunning { try await Task.sleep(for: .milliseconds(100)) }
                 previewing = false
             } catch is CancellationError {} catch {

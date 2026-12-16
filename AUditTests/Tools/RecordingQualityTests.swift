@@ -215,3 +215,19 @@ struct RecordingQualityTests {
         }
     }
 }
+
+extension RecordingQualityTests {
+    @Test func pauseRulesUseIndividualRMSLevelsAndRespectAnalysisBounds() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = DetectionOptions(threshold: -40, minimum: 0.2, leading: 0.2, trailing: 0.05, channels: .one)
+        DetectionTool.pauses.store(settings, in: defaults)
+        var left = [Float](repeating: 0.5, count: 500)
+        left.replaceSubrange(100..<300, with: repeatElement(0, count: 200))
+        let input = try AudioClip(samples: [left, Array(repeating: 0.25, count: 500)], sampleRate: 1_000)
+        let report = try await RecordingQualityAnalysis.analyse(input, range: 0..<500, channels: [0, 1], settings: .init(defaults: defaults))
+        #expect(report.pauseCount == 1)
+        #expect(report.findings.first { $0.kind == .pause }?.range == 0..<350)
+    }
+}

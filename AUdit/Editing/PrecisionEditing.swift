@@ -27,11 +27,12 @@ import SwiftUI
     var issue: String?
     init(defaults: UserDefaults) { player = AudioTransport(defaults: defaults) }
 
-    func play(_ audio: AudioClip, range: Range<Int>? = nil, loop: Bool = false) {
+    func play(_ audio: AudioClip, range: Range<Int>? = nil, loop: Bool = false, pause: Double = 0) {
         stop()
         do {
             let bounds = range ?? 0..<audio.frameCount
-            let sequence = loop ? try PlaybackSequence([bounds], repeatBeginningAt: 0) : nil
+            let sequence = loop ? try PlaybackSequence.repeating([bounds], count: 0,
+                pauseFrames: Int((audio.sampleRate * pause).rounded())) : nil
             try player.start(audio, at: bounds.lowerBound, rate: 1, until: bounds.upperBound, sequence: sequence)
             issue = nil
         } catch { issue = error.localizedDescription }
@@ -312,7 +313,7 @@ struct SampleEditor: View {
         _repair = State(initialValue: SampleRepair(source: editor.clip, frame: editor.position, channel: editor.selectedChannels.first ?? 0))
         _length = State(initialValue: options.length)
         _threshold = State(initialValue: options.threshold)
-        _context = State(initialValue: options.context)
+        _context = State(initialValue: AuditionContext(.sample, editor.defaults).source == .standard ? options.context : -1)
         _span = State(initialValue: options.span)
         _fitted = State(initialValue: options.fitted)
         _preview = State(initialValue: EditPreviewPlayer(defaults: editor.defaults))
@@ -412,6 +413,7 @@ struct SampleEditor: View {
     private var playback: some View {
         HStack {
             Picker("Context", selection: $context) {
+                Text("Settings").tag(-1.0)
                 ForEach(SampleRepairDefaults.durations, id: \.self) { Text("\($0.formatted()) s") }
             }.fixedSize()
             Button("Play Original") { if validate() { listen(repair.patch.source) } }
@@ -459,9 +461,12 @@ struct SampleEditor: View {
     }
 
     private func listen(_ clip: AudioClip) {
-        let padding = Int(context * clip.sampleRate)
-        let span = max(1, min(8192, length))
-        preview.play(clip, range: max(0, frame - padding)..<min(clip.frameCount, frame + span + padding))
+        let settings = AuditionContext(.sample, editor.defaults)
+        let finish = frame + min(max(1, min(8192, length)), clip.frameCount - frame)
+        let span = settings.span(around: frame..<finish, in: 0..<clip.frameCount, rate: clip.sampleRate,
+                                 override: context < 0 ? nil : context)
+        preview.play(clip, range: span.range, loop: settings.loop, pause: settings.pause)
+        message = span.message ?? ""
     }
 
     private func process(_ action: Action) {

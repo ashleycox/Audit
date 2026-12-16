@@ -1,6 +1,7 @@
 import Foundation
 
 struct QualityAnalysisSettings: Sendable {
+    let pauses: DetectionOptions
     let pauseSeconds: Double
     let quietLevelDB: Double
     let dropoutMinimumMS: Double
@@ -15,6 +16,7 @@ struct QualityAnalysisSettings: Sendable {
                   limits.contains(value.doubleValue) else { return fallback }
             return value.doubleValue
         }
+        pauses = DetectionTool.pauses.options(defaults)
         pauseSeconds = setting("pauseSeconds", 2, 0.1...60)
         quietLevelDB = setting("quietLevelDB", -50, -90 ... -12)
         dropoutMinimumMS = setting("dropoutMinimumMS", 5, 1...500)
@@ -36,6 +38,8 @@ struct RecordingQualityReport: Codable, Sendable {
     let findings: [AnalysisFinding]
     let envelope: [RecordingLevelPoint]
     let sampleRate: Double
+    var detectedPauses: Int?
+    var pauseCount: Int { detectedPauses ?? findings.count { $0.kind == .pause } }
 }
 
 enum RecordingQualityAnalysis {
@@ -154,7 +158,8 @@ enum RecordingQualityAnalysis {
         let channels: [Int]
         let rate: Double
         let positiveFullScale: Double
-        let quietAmplitude: Double
+        var pauses: PassageDetector
+        var channelPowers: [Double]
         let toneAmplitude: Double
         let settings: QualityAnalysisSettings
         var channelState: [Channel]
@@ -179,17 +184,18 @@ enum RecordingQualityAnalysis {
             var largestStep: Double
         }
 
-        var quietStart: Int?
         var toneStart: Int?
         var tonePeak = 0.0
         var bestTone: (range: Range<Int>, peak: Double)?
         var omitted = 0
         // Prevent a clipped or corrupt file from creating millions of interface rows.
         var counts: [AnalysisKind: Int] = [:]
+        var detectedPauses = 0
 
         init(range: Range<Int>, channels: [Int], rate: Double, positiveFullScale: Double, settings: QualityAnalysisSettings) {
             self.range = range; self.channels = channels; self.rate = rate; self.positiveFullScale = positiveFullScale; self.settings = settings
-            quietAmplitude = pow(10, settings.quietLevelDB / 20)
+            pauses = PassageDetector(settings.pauses, rate: rate, bounds: range, quiet: true)
+            channelPowers = Array(repeating: 0, count: channels.count)
             toneAmplitude = pow(10, settings.roomToneCeilingDB / 20)
             channelState = Array(repeating: Channel(), count: channels.count)
         }
@@ -202,6 +208,7 @@ enum RecordingQualityAnalysis {
 
         mutating func accept(_ value: Double, channel: Int, frame: Int) {
             channelState[channel].totals.accept(value, frame: frame)
+            if value.isFinite { channelPowers[channel] += value * value }
             if value.isFinite && (value >= positiveFullScale || value <= -1) {
                 if channelState[channel].fullScaleStart == nil { channelState[channel].fullScaleStart = frame }
             } else { finishOverload(channel, end: frame) }
@@ -247,9 +254,20 @@ enum RecordingQualityAnalysis {
                 }
                 leftPower = 0; rightPower = 0
             }
-            if valid && rms <= quietAmplitude {
-                if quietStart == nil { quietStart = start }
-            } else { finishQuiet(end: start) }
+            // Keep the existing summed RMS path bit-for-bit for the
+            // standard analysis. Other channel policies use per-channel RMS.
+            let quietLevel: Double
+            if settings.pauses.channels == .combined {
+                quietLevel = rms
+            } else {
+                let levels = channels.indices.compactMap { index -> Double? in
+                    if settings.pauses.channels == .one && channels[index] != settings.pauses.channel - 1 { return nil }
+                    return sqrt(channelPowers[index] / Double(window.frames))
+                }
+                quietLevel = pauses.magnitude(levels)
+            }
+            for index in channels.indices { channelPowers[index] = 0 }
+            if let run = pauses.consume(valid ? quietLevel : .nan, range: start..<end) { addPause(run) }
             if valid, rms > 0.00001, rms <= toneAmplitude, window.peak <= min(1, toneAmplitude * sqrt(10)) {
                 if toneStart == nil { toneStart = start }
                 tonePeak = max(tonePeak, window.peak)
@@ -324,17 +342,17 @@ enum RecordingQualityAnalysis {
             louderSide = nil
         }
 
-        mutating func finishQuiet(end: Int) {
-            guard let start = quietStart else { return }
-            if Double(end - start) >= rate * settings.pauseSeconds {
-                add(.pause, start..<end, "Quiet passage", "Window RMS stays at or below \(settings.quietLevelDB.formatted()) dBFS for \((Double(end - start) / rate).formatted(.number.precision(.fractionLength(2)))) seconds.")
-            }
-            quietStart = nil
+        mutating func addPause(_ run: Range<Int>) {
+            detectedPauses += 1
+            let duration = (Double(run.count) / rate).formatted(.number.precision(.fractionLength(2)))
+            let rule = settings.pauses.channels == .one ? "Channel \(settings.pauses.channel)" : settings.pauses.channels.rawValue
+            add(.pause, pauses.padded(run), "Quiet passage",
+                "\(rule). Window RMS threshold \(settings.quietLevelDB.formatted()) dBFS. Detected duration \(duration) seconds.")
         }
 
         mutating func finish(frequencyNotes: [String]) -> RecordingQualityReport {
             finishFade()
-            finishQuiet(end: range.upperBound)
+            if let run = pauses.finish() { addPause(run) }
             finishImbalance(end: range.upperBound)
             for i in channels.indices { finishOverload(i, end: range.upperBound) }
             if let tone = bestTone {
@@ -376,7 +394,8 @@ enum RecordingQualityAnalysis {
             sections += frequencyNotes
             if omitted > 0 { sections.append("\(omitted.formatted()) additional events exceed the limit of 500 per category.") }
             findings.sort { ($0.range.lowerBound, $0.range.upperBound, $0.title) < ($1.range.lowerBound, $1.range.upperBound, $1.title) }
-            return RecordingQualityReport(summary: sections.joined(separator: " "), findings: findings, envelope: envelope, sampleRate: rate)
+            return RecordingQualityReport(summary: sections.joined(separator: " "), findings: findings, envelope: envelope,
+                                          sampleRate: rate, detectedPauses: detectedPauses)
         }
     }
 }

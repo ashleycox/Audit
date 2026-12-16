@@ -15,7 +15,7 @@ struct MixAutomationView: View {
     ].map { ShortcutTarget(kind: "control", context: title, name: "automation." + $0.0, action: "Activate", label: $0.1) })
         .union(["frame": "Frame", "value": "Value", "fade": "Ramp frames", "level": "Send level (dB)"].map {
             ShortcutTarget(kind: "control", context: title, name: "automation." + $0.key, action: "Focus", label: $0.value)
-        })
+        }).union([ShortcutTarget(kind: "control", context: title, name: "automation.points", action: "Activate", label: "Points")])
 
     let session: TimelineSession
     let track: TimelineTrack
@@ -23,6 +23,7 @@ struct MixAutomationView: View {
     @State private var revision: UUID
     @State private var mix: TrackAutomation
     @State private var parameter = TrackAutomation.Parameter.gain
+    @State private var selected: Set<Int>
     @State private var frame: String
     @State private var value = "-6"
     @State private var fade: String
@@ -37,8 +38,13 @@ struct MixAutomationView: View {
         self.close = close
         _revision = State(initialValue: session.revision)
         _mix = State(initialValue: track.automation ?? TrackAutomation())
-        _ramp = State(initialValue: track.initialRamp)
-        _frame = State(initialValue: String(session.position))
+        let selection = session.automationSelection(for: track)
+        let point = track.automation?[selection.parameter].points.first { selection.frames.contains($0.frame) }
+        _parameter = State(initialValue: selection.parameter)
+        _selected = State(initialValue: selection.frames)
+        _ramp = State(initialValue: point?.ramp ?? track.initialRamp)
+        _frame = State(initialValue: String(point?.frame ?? session.position))
+        if let point { _value = State(initialValue: SpectralSelectionSheet.frequencyText(point.value)) }
         _fade = State(initialValue: String(max(1, Int(session.rate * 0.1))))
         let first = track.automation?.sends.keys.min { $0.uuidString < $1.uuidString }
         _send = State(initialValue: first)
@@ -79,7 +85,18 @@ struct MixAutomationView: View {
                 Toggle("Bypass lane", isOn: Binding(get: { lane.bypass }, set: { mix[parameter].bypass = $0 }))
                     .accessibilityIdentifier("automation.bypass")
             }
-            Text(pointSummary).monospacedDigit().accessibilityLabel(pointSummary)
+            HStack {
+                Text(pointSummary).monospacedDigit().accessibilityLabel(pointSummary)
+                Spacer()
+                Picker("Points", selection: Binding(get: { selected.min() }, set: { target in
+                    if let point = lane.points.first(where: { $0.frame == target }) { choose(point) }
+                })) {
+                    Text("Choose a point").tag(Int?.none)
+                    ForEach(lane.points, id: \.frame) { point in
+                        Text("\(point.frame) · \(point.value.formatted()) · \(point.ramp.rawValue)").tag(Optional(point.frame))
+                    }
+                }.frame(maxWidth: 212).disabled(lane.points.isEmpty).accessibilityIdentifier("automation.points")
+            }
             HStack {
                 Button("Previous Point") { navigate(-1) }.disabled(previous == nil).accessibilityIdentifier("automation.previous")
                 Button("Next Point") { navigate(1) }.disabled(next == nil).accessibilityIdentifier("automation.next")
@@ -99,6 +116,7 @@ struct MixAutomationView: View {
                 Button("Write Point") { write() }.accessibilityIdentifier("automation.write")
                 Button("Remove Point") {
                     guard let index else { return }
+                    selected.remove(lane.points[index].frame)
                     mix[parameter].points.remove(at: index)
                     report("Point removed.")
                 }.disabled(index == nil).accessibilityIdentifier("automation.remove")
@@ -131,6 +149,8 @@ struct MixAutomationView: View {
         .shortcutScope(Self.title)
         .onChange(of: parameter) {
             status = ""
+            selected = []
+            ramp = track.initialRamp
             if let point = lane.points.first { choose(point) }
             else { value = parameter == .gain ? "-6" : SpectralSelectionSheet.frequencyText(fallback) }
         }
@@ -190,6 +210,7 @@ struct MixAutomationView: View {
     }
 
     private func choose(_ point: MixEnvelope.Point) {
+        selected = [point.frame]
         frame = String(point.frame)
         value = SpectralSelectionSheet.frequencyText(point.value)
         ramp = point.ramp
@@ -260,7 +281,13 @@ struct MixAutomationView: View {
     private func apply() {
         do {
             let project = try candidate()
-            if session.commit(project, action: "Mix Automation") { close() }
+            if session.commit(project, action: "Mix Automation") {
+                session.panels.pointSelection[track.id] = AutomationSelection(parameter: parameter, frames: selected)
+                if session.panels.envelopes.contains(track.id), let time = selected.min(), !session.visibleRange.contains(time) {
+                    session.centreOverview(on: time)
+                }
+                close()
+            }
             else { report(session.errorMessage ?? "Could not save automation.") }
         } catch { report(error.localizedDescription) }
     }

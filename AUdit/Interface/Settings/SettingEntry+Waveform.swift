@@ -33,6 +33,32 @@ import Foundation
         for family in PostEditFamily.allCases {
             add(.editing, family.key, family.title, PostEditFamily.Rule.standard.rawValue, "after edit selection cursor join")
         }
+        add(.analysis, "detection.find.quiet", "Find silence", false, "audio")
+        for tool in DetectionTool.allCases {
+            let query = tool.title + " sound silence detection"
+            add(.analysis, tool.key("channels"), tool.title + " channel rule", tool.factory.channels.rawValue, query)
+            add(.analysis, tool.key("channel"), tool.title + " channel number", 1, query)
+            for field in DetectionOptions.numbers {
+                // The original pause level and minimum are already catalogued.
+                if tool == .pauses && ["minimum", "threshold"].contains(field.name) { continue }
+                add(.analysis, tool.key(field.name), tool.title + " · " + tool.label(field),
+                    tool.factory[keyPath: field.path], query)
+            }
+        }
+        add(.transport, "transport.stopRule", "Stop", PlaybackRules.Stop.here.rawValue, "return restart")
+        add(.transport, "transport.selectionEnd", "At the end of a selection", PlaybackRules.End.finish.rawValue)
+        add(.transport, "transport.passPause", "Pause between passes (seconds)", 0.0, "loop playback")
+        for tool in AuditionContext.Tool.allCases {
+            add(.transport, tool.key("source"), tool.rawValue + " context", AuditionContext.Source.standard.rawValue, "audition preview")
+            add(.transport, tool.key("in"), tool.rawValue + " before (seconds)", tool.standard, "lead in audition")
+            add(.transport, tool.key("out"), tool.rawValue + " after (seconds)", tool.standard, "lead out audition")
+            add(.transport, tool.key("loop"), tool.rawValue + " loop", false, "audition")
+            add(.transport, tool.key("pause"), tool.rawValue + " pause (seconds)", 0.0, "audition loop")
+        }
+        add(.transport, "scrub.mode", "Drag feedback", ScrubGesture.Mode.standard.rawValue, "ruler scrub varispeed")
+        add(.transport, "scrub.duration", "Snippet length (seconds)", 0.105, "ruler scrub")
+        add(.transport, "scrub.gain", "Scrub gain (dB)", 0.0)
+        add(.transport, "scrub.limit", "Maximum scrub speed", 4.0)
         return entries
     }
 }

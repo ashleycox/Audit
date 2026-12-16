@@ -146,6 +146,10 @@ struct BatchSplitAudioView: View {
                         numberField("Maximum shift (seconds)", text: $setup.searchSeconds, id: "batchSplit.searchSeconds")
                     }
                 }
+                if setup.snapToSilence {
+                    Text("Quiet threshold \(setup.detection.threshold.formatted()) dBFS · Minimum \(setup.detection.minimum.formatted()) s · \(setup.detection.channels.rawValue)")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if setup.snapToSilence && setup.criterion(locale: locale) != nil && setup.options(locale: locale) == nil {
                     Text("Enter a maximum shift greater than zero.").font(.callout).foregroundStyle(.secondary)
                 }

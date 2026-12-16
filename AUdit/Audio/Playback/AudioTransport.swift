@@ -41,6 +41,19 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
     private var player: AVAudioPlayerNode?
     var preserveSpeechPitch = false
     private var correction: AVAudioUnitTimePitch?
+    private var varispeed: AVAudioUnitVarispeed?
+    private var scrub: ScrubGesture.Plan?
+
+    /// Apply feedback gain and speed to one start only. Shared output
+    /// balance, normal playback and rendered samples remain unchanged.
+    func prepareScrub(_ plan: ScrubGesture.Plan) { scrub = plan }
+
+    func adjustScrub(_ plan: ScrubGesture.Plan, tolerance: Int) -> Bool {
+        guard let varispeed, isRunning, plan.continuous, direction == (plan.speed < 0 ? -1 : 1),
+              abs(currentFrame - plan.start) <= tolerance else { return false }
+        varispeed.rate = Float(abs(plan.speed))
+        return true
+    }
 
     /// The player still queues one frame per source frame at the chosen clock
     /// rate. Only the pitch changes downstream. Using the unit's rate control
@@ -152,13 +165,15 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         guard sampleRate.isFinite, sampleRate > 0, rate.isFinite, rate != 0,
               let channelCount = UInt32(exactly: channels), channelCount > 0, frame >= 0, boundary >= 0,
               sequence != nil || (rate > 0 ? boundary >= frame : boundary <= frame) else { throw AudioEditError.invalidFormat }
+        let audition = scrub
+        scrub = nil
         stop()
         self.sequence = sequence
         self.anchor = frame
         self.boundary = boundary
         self.direction = rate < 0 ? -1 : 1
         guard sequence != nil || boundary != frame else { return }
-        let clockRate = sampleRate * abs(rate)
+        let clockRate = sampleRate * (audition?.continuous == true ? 1 : abs(rate))
         guard clockRate.isFinite, let format = AVAudioFormat(standardFormatWithSampleRate: clockRate, channels: channelCount) else {
             throw AudioEditError.invalidFormat
         }
@@ -180,7 +195,14 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         engine.attach(player)
         do {
             let cents = preserveSpeechPitch ? Self.correctionCents(for: rate) : 0
-            if cents == 0 {
+            if let audition, audition.continuous {
+                let unit = AVAudioUnitVarispeed()
+                unit.rate = Float(abs(audition.speed))
+                engine.attach(unit)
+                varispeed = unit
+                try engine.connectForProcessing(player, to: unit, format: format)
+                try engine.connectForProcessing(unit, to: engine.mainMixerNode, format: format)
+            } else if cents == 0 {
                 try engine.connectForProcessing(player, to: engine.mainMixerNode, format: format)
             } else {
                 let unit = AVAudioUnitTimePitch()
@@ -196,6 +218,7 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         } catch {
             engine.detach(player)
             if let correction { engine.detach(correction); self.correction = nil }
+            if let varispeed { engine.detach(varispeed); self.varispeed = nil }
             throw error
         }
         let output = PlaybackOutput.shared
@@ -219,6 +242,12 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         queue.feed(format: format, blockSize: blockSize, total: total, frame: frame, direction: direction,
                    sequence: editable || sequence != nil, startAutomatically: true) { buffer, range, offset in
             guard try fill(buffer, range, offset) else { return false }
+            if let audition, audition.gain < 1, let planes = buffer.floatChannelData {
+                var scale = audition.gain
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    vDSP_vsmul(planes[channel], 1, &scale, planes[channel], 1, vDSP_Length(buffer.frameLength))
+                }
+            }
             listening?.mode.apply(to: buffer)
             return true
         }
@@ -231,7 +260,17 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         guard offset >= 0, length > 0, length <= sequence.streamLength - offset else { return false }
         var written = 0
         while written < length {
-            let segment = sequence.segment(at: offset + written)
+            let chunk = sequence.chunk(at: offset + written)
+            if chunk.silence > 0 {
+                let count = min(length - written, chunk.silence)
+                guard !buffer.format.isInterleaved, let planes = buffer.floatChannelData else { return false }
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    planes[channel].advanced(by: written).update(repeating: 0, count: count)
+                }
+                written += count
+                continue
+            }
+            let segment = chunk.audio
             // A queued audio buffer can straddle a sequence join. Keep filling from successive
             // source ranges until its requested length is reached.
             let count = min(length - written, segment.count)
@@ -288,6 +327,8 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
             engine.detach(player)
         }
         if let correction { engine.detach(correction); self.correction = nil }
+        if let varispeed { engine.detach(varispeed); self.varispeed = nil }
+        scrub = nil
         player = nil
         sequence = nil
         anchor = last

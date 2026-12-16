@@ -11,6 +11,9 @@ enum BatchSplit {
 
     struct SilenceSnap: Codable, Equatable, Sendable {
         var searchSeconds: Double
+        // Earlier presets have no detector metadata and retain the
+        // original 50 ms, −40 dBFS rule on every channel.
+        var detection: DetectionOptions?
     }
 
     struct Progress: Sendable {

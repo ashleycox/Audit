@@ -7,6 +7,9 @@ struct TransportSettings: View {
     @AppStorage("fastForwardSpeed") private var forward = 3.0
     // Each numbered play command has a separately configured region. Repeat and preview
     // settings follow below and use the same preferences as dispatch.
+    @AppStorage("transport.stopRule") private var stop = PlaybackRules.Stop.here
+    @AppStorage("transport.selectionEnd") private var selectionEnd = PlaybackRules.End.finish
+    @AppStorage("transport.passPause") private var pause = 0.0
     @AppStorage("playOneRegion") private var playOne = PlaybackRegion.all
     @AppStorage("playTwoRegion") private var playTwo = PlaybackRegion.selection
     @AppStorage("playThreeRegion") private var playThree = PlaybackRegion.continueToEnd
@@ -42,10 +45,21 @@ struct TransportSettings: View {
                 speedControl("Fast-forward speed", value: $forward)
             }
             Section("Playback") {
+                Picker("Stop", selection: $stop) {
+                    ForEach(PlaybackRules.Stop.allCases, id: \.self) { Text($0.rawValue) }
+                }.accessibilityIdentifier("transport.stopRule")
+                Picker("At the end of a selection", selection: $selectionEnd) {
+                    ForEach(PlaybackRules.End.allCases, id: \.self) { Text($0.rawValue) }
+                }.accessibilityIdentifier("transport.selectionEnd")
+                TextField("Pause between passes (seconds)", value: $pause, format: .number)
+                    .accessibilityIdentifier("transport.passPause")
+                    .onSubmit { pause = min(60, max(0, pause)) }
                 regionPicker(.playOne, selection: $playOne)
                 regionPicker(.playTwo, selection: $playTwo)
                 regionPicker(.playThree, selection: $playThree)
             }
+            ScrubSettings()
+            AuditionContextSettings()
             Section("Recording") {
                 Toggle("Use Record Dictation for the waveform Record button", isOn: $dictationButton)
             }

@@ -25,6 +25,8 @@ enum InspectorTarget: Equatable {
     enum Location { case closed, beside, detached }
     @ObservationIgnored var mixer: MixerPanel?
     var overview = false
+    var envelopes = Set<UUID>()
+    var pointSelection = [UUID: AutomationSelection]()
     var inspector = Location.closed
     var pin: InspectorTarget?
     @ObservationIgnored weak var editor: NSWindow?

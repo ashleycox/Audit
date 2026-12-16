@@ -28,6 +28,9 @@ struct TimelineTrackMenuItems: View {
             item(.muteTracks, title: track.muted ? "Unmute" : "Mute")
             item(.soloTracks, title: track.solo ? "Unsolo" : "Solo")
             item(.armTracks, title: track.armed ? "Disarm for recording" : "Arm for recording")
+            Button(session.panels.envelopes.contains(trackID) ? "Hide Automation Lane" : "Show Automation Lane") {
+                session.toggleAutomationLane(trackID)
+            }.disabled(!session.timelineNavigationAvailable)
             item(.trackSettings)
             item(.renameTrack)
             item(.trackEffects)

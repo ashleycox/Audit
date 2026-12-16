@@ -28,6 +28,7 @@ import Observation
     var count = 30.formatted(.number.grouping(.never))
     var duration = 60.formatted(.number.grouping(.never))
     var snapToSilence = false
+    var detection: DetectionOptions
     var searchSeconds = 2.formatted(.number.grouping(.never))
     var naming = BatchSplit.Naming()
     var trashOriginals = false
@@ -65,7 +66,9 @@ import Observation
     @ObservationIgnored private(set) var auditionTask: Task<Void, Never>?
     @ObservationIgnored private var closed = false
 
-    init(job: ToolWork, announce: ((String) -> Void)? = nil, player: any WaveformPlayback = AudioTransport()) {
+    init(job: ToolWork, announce: ((String) -> Void)? = nil, player: any WaveformPlayback = AudioTransport(),
+         defaults: UserDefaults = .standard) {
+        detection = DetectionTool.split.options(defaults)
         self.job = job
         self.announce = announce ?? EditorSpeech().speak
         self.player = player
@@ -88,7 +91,7 @@ import Observation
         var silence: BatchSplit.SilenceSnap?
         if mode != .cues && snapToSilence {
             guard let seconds = Self.positiveSeconds(searchSeconds, locale: locale) else { return nil }
-            silence = .init(searchSeconds: seconds)
+            silence = .init(searchSeconds: seconds, detection: detection == DetectionTool.split.factory ? nil : detection)
         }
         return .init(criterion: criterion, silence: silence, naming: naming.normalized)
     }
@@ -104,7 +107,10 @@ import Observation
         case .cues: mode = .cues
         }
         snapToSilence = options.silence != nil && mode != .cues
-        if let silence = options.silence { searchSeconds = Self.secondsText(silence.searchSeconds, locale: locale) }
+        if let silence = options.silence {
+            searchSeconds = Self.secondsText(silence.searchSeconds, locale: locale)
+            detection = silence.detection ?? DetectionTool.split.factory
+        }
         naming = options.naming
     }
 

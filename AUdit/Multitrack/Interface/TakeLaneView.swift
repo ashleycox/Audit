@@ -18,6 +18,7 @@ struct TakeLaneView: View {
         self.session = session
         self.destination = destination
         self.close = close
+        _loop = State(initialValue: AuditionContext(.takes, session.defaults).loop)
         let takes = session.project.takes(for: destination)
         let lane = takes.first(where: { session.selectedTracks.contains($0.id) }) ?? takes.last
         _selected = State(initialValue: lane?.id)
@@ -144,9 +145,13 @@ struct TakeLaneView: View {
                 if targets.contains(track.id) || track.takeLane != nil { snapshot.tracks[index].muted = true }
             }
         }
-        let padding = proposed ? Int(session.rate * 0.35) : 0
-        let span = max(0, range.lowerBound - padding)..<min(session.duration, range.upperBound + padding)
-        let sequence = loop ? try? PlaybackSequence([span], repeatBeginningAt: 0) : nil
+        let settings = AuditionContext(.takes, session.defaults)
+        let contextSpan = settings.span(around: range, in: 0..<session.duration, rate: session.rate)
+        // A raw take belongs to one pass. Only the edited mix may
+        // legitimately include audio before or after the chosen passage.
+        let span = proposed ? contextSpan.range : range
+        result = proposed ? contextSpan.message ?? "" : ""
+        let sequence = try? settings.sequence(for: span, rate: session.rate, looping: loop)
         session.play(1, from: span.lowerBound, until: span.upperBound, purpose: .browserAudition(snapshot), sequence: sequence)
     }
 

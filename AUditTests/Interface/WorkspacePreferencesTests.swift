@@ -189,3 +189,82 @@ import AudioToolbox
         }
     }
 }
+
+extension WorkspacePreferencesTests {
+    @Test func templateCopiesCheckedPortableValuesAndNeverArmsOrCopiesTakeMaterial() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let session = TimelineSession(speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                      defaults: defaults, transport: SilentTimelinePlayback())
+        defer { session.close(); defaults.removePersistentDomain(forName: suite) }
+        defaults.set("Voice", forKey: "newTrack.prefix")
+        defaults.set(123, forKey: "markerPreviewSeconds")
+        defaults.set(Data([1, 2]), forKey: "scratchFolder")
+        defaults.set("test-device", forKey: "playbackDevice")
+        let input = RecordingRoute(source: .device("test-input"), firstChannel: 0, channels: 1)
+        let bus = TimelineTrack(name: "Return")
+        let track = TimelineTrack(name: "Narration", armed: true, monitorsInput: true, input: input,
+                                  automation: TrackAutomation(gain: .init(points: [.init(frame: 1, value: -3)]),
+                                                              sends: [bus.id: -12]), colour: "Orange")
+        let lane = TimelineTrack(name: "Take", takeLane: .init(destination: track.id, pass: UUID()))
+        session.load(TimelineProject(tracks: [track, lane, bus]))
+        let setup = try TemplateChoices().capture(session, name: "Voice")
+        #expect(setup.settings == nil && setup.tracks.count == 2)
+        #expect(setup.tracks[0].colour == nil && !setup.tracks[0].monitorsInput && !setup.tracks[0].armed)
+        #expect(setup.tracks[0].automation?.sends == [bus.id: -12])
+        #expect(setup.tracks[0].automation?.gain.points == [])
+        let choices = TemplateChoices(inputs: false, monitoring: true, colours: true, panes: [.templates, .devices, .storage])
+        let next = try choices.capture(session, name: setup.name)
+        let review = TemplateReview(item: next, previous: setup, session: session, defaults: defaults)
+        #expect(review.replacing && !review.changes.isEmpty)
+        defaults.set(try JSONEncoder().encode([next]), forKey: "projectTemplates")
+        defaults.set(setup.name, forKey: "newProjectTemplate")
+        let copy = DocumentDefaults.newProject(in: defaults)
+        let payload = try #require(copy.preferences)
+        let values = try #require(try PropertyListSerialization.propertyList(from: payload, format: nil) as? [String: Any])
+        #expect(values["newTrack.prefix"] as? String == "Voice")
+        for key in ["markerPreviewSeconds", "scratchFolder", "playbackDevice", "shortcutLibrary.v1", "projectTemplates"] {
+            #expect(values[key] == nil)
+        }
+        #expect(copy.tracks[0].colour == "Orange" && copy.tracks[0].input == nil)
+        #expect(!copy.tracks[0].armed && !copy.tracks[0].monitorsInput)
+        #expect(copy.assets.isEmpty && copy.duration == 0 && copy.tracks.allSatisfy { $0.takeLane == nil })
+        #expect(session.project.tracks.first?.armed == true)
+    }
+
+    @Test func templateReviewShowsOnlyDeliberateChoicesAndCanBeCancelled() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let session = TimelineSession(speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }),
+                                      defaults: defaults, transport: SilentTimelinePlayback())
+        defer { session.close(); defaults.removePersistentDomain(forName: suite) }
+        session.load(TimelineProject(tracks: [TimelineTrack(name: "Interview", colour: "Blue")]))
+        let settingsHost = ShortcutSurface.hosting(TemplateSettings(defaults: defaults).defaultAppStorage(defaults), sizing: [])
+        let settingsWindow = NSWindow(contentViewController: settingsHost)
+        settingsWindow.isReleasedWhenClosed = false
+        defer { settingsWindow.close() }
+        settingsWindow.setContentSize(.init(width: 675, height: 858))
+        try captureQualityWindow(settingsWindow, name: "settings-templates", appearance: .aqua)
+        settingsWindow.setContentSize(.init(width: 570, height: 450))
+        try captureQualityWindow(settingsWindow, name: "settings-templates-dark", appearance: .darkAqua)
+        let choices = TemplateChoices(colours: true, panes: [.editing, .analysis, .files])
+        let previous = ProjectTemplate(name: "Podcast", project: session.project)
+        let item = try choices.capture(session, name: previous.name)
+        let review = TemplateReview(item: item, previous: previous, session: session, defaults: defaults)
+        let options = NSWindow(contentViewController: ShortcutSurface.hosting(TemplateOptions(initial: choices) { _ in }))
+        let sheet = NSWindow(contentViewController: ShortcutSurface.hosting(TemplateReviewSheet(review: review) {}))
+        for (window, name) in [(options, "template-options"), (sheet, "template-review")] {
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.setContentSize(try #require(window.contentView?.fittingSize))
+            await Task.yield()
+            try captureQualityWindow(window, name: name, appearance: .aqua)
+            try captureQualityWindow(window, name: name + "-dark", appearance: .darkAqua)
+            let cancel = ShortcutTarget(kind: "control", context: name == "template-options" ? TemplateOptions.title : TemplateReviewSheet.title,
+                                        name: "template.cancel", action: "Activate")
+            let button = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == cancel })
+            #expect(button.enabled && button.perform())
+            #expect(defaults.data(forKey: "projectTemplates") == nil)
+        }
+    }
+}

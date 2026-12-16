@@ -90,11 +90,16 @@ struct BatchSplitPlan: RandomAccessCollection, Sendable, Equatable {
 
         let original = Self(frameCount: frames, endIndex: count, cuts: .regular(length: length, extra: extra, moved: [:]))
         guard let silence else { return original }
-        let moved = try original.snappedCuts(in: clip, seconds: silence.searchSeconds)
+        let detection = silence.detection ?? DetectionTool.split.factory
+        guard detection.isValid(for: .split) else { throw AudioEditError.invalidParameter }
+        let channels = detection.indices(in: Array(0..<clip.channelCount))
+        guard !channels.isEmpty else { throw ToolFailure.problem("The recording has no channel \(detection.channel).") }
+        let source = try clip.selectingChannels(channels)
+        let moved = try original.snappedCuts(in: source, seconds: silence.searchSeconds, detection: detection)
         return Self(frameCount: frames, endIndex: count, cuts: .regular(length: length, extra: extra, moved: moved))
     }
 
-    private func snappedCuts(in clip: AudioClip, seconds: Double) throws -> [Int: Int] {
+    private func snappedCuts(in clip: AudioClip, seconds: Double, detection: DetectionOptions) throws -> [Int: Int] {
         guard seconds.isFinite, seconds > 0 else { throw ToolFailure.problem("Enter a maximum shift greater than zero.") }
         let requested = (seconds * clip.sampleRate).rounded(.down)
         let radius = requested >= Double(frameCount) ? frameCount : Int(requested)
@@ -113,51 +118,32 @@ struct BatchSplitPlan: RandomAccessCollection, Sendable, Equatable {
             let floor = Swift.max(lower, original - radius)
             let ceiling = Swift.min(upper, original + radius)
             guard floor < ceiling else { continue }
-            let cut = try Self.nearbySilence(in: clip, toward: original, within: floor...ceiling)
+            let cut = try Self.nearbySilence(in: clip, toward: original, within: floor...ceiling, settings: detection)
             if cut != original { moved[index] = cut }
         }
         return moved
     }
 
-    private static func nearbySilence(in clip: AudioClip, toward original: Int, within limits: ClosedRange<Int>) throws -> Int {
-        let quietPeak = pow(10.0, -40.0 / 20)
-        let quietFrames = Swift.max(2, Int((0.05 * clip.sampleRate).rounded(.up)))
-        let before = quietFrames / 2
-        let after = quietFrames - before
+    private static func nearbySilence(in clip: AudioClip, toward original: Int, within limits: ClosedRange<Int>,
+                                      settings: DetectionOptions) throws -> Int {
+        let rate = clip.sampleRate
+        let minimum = Swift.max(2, Int((settings.minimum * rate).rounded(.up)))
+        // Padding reserves additional quiet frames on each side. It
+        // never widens the permitted shift or reorders neighbouring cuts.
+        let before = minimum / 2 + Int((settings.leading * rate).rounded())
+        let after = minimum - minimum / 2 + Int((settings.trailing * rate).rounded())
         let start = Swift.max(0, limits.lowerBound - before)
-        let end = Swift.min(clip.frameCount, limits.upperBound + after)
-        guard end - start >= quietFrames else { return original }
-        var quietStart = start
+        let end = limits.upperBound + Swift.min(clip.frameCount - limits.upperBound, after)
+        guard end - start >= before + after else { return original }
         var nearest: Int?
-
-        func considerQuietRun(ending frame: Int) {
-            guard frame - quietStart >= quietFrames else { return }
-            let lower = Swift.max(limits.lowerBound, quietStart + before)
-            let upper = Swift.min(limits.upperBound, frame - after)
+        var detector = PassageDetector(settings, rate: rate, bounds: start..<end, quiet: true)
+        try detector.scan(clip, channels: Array(0..<clip.channelCount)) { run in
+            let lower = Swift.max(limits.lowerBound, run.lowerBound + before)
+            let upper = Swift.min(limits.upperBound, run.upperBound - after)
             guard lower <= upper else { return }
             let cut = Swift.min(Swift.max(original, lower), upper)
             if nearest.map({ abs(cut - original) < abs($0 - original) }) ?? true { nearest = cut }
         }
-
-        let channels = clip.channelCount
-        let blockFrames = Swift.max(1, 32_768 / channels)
-        for first in stride(from: start, to: end, by: blockFrames) {
-            try Task.checkCancellation()
-            let range = first..<Swift.min(end, first + blockFrames)
-            let samples = clip.interleaved(range)
-            for frame in range {
-                let offset = (frame - first) * channels
-                let audible = samples[offset..<(offset + channels)].contains { !$0.isFinite || $0.magnitude > quietPeak }
-                if audible {
-                    considerQuietRun(ending: frame)
-                    quietStart = frame + 1
-                    if let nearest, frame >= original, abs(nearest - original) <= quietStart + before - original {
-                        return nearest
-                    }
-                }
-            }
-        }
-        considerQuietRun(ending: end)
         return nearest ?? original
     }
 }

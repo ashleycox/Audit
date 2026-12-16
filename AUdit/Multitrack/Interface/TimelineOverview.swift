@@ -46,6 +46,13 @@ struct TimelineWorkspaceButtons: View {
     }
     var body: some View {
         HStack(spacing: 8) {
+            Button("Automation Lane", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                if let id = session.preferredTimelineLane { session.toggleAutomationLane(id) }
+            }
+            .accessibilityIdentifier("envelope.toggle")
+            .accessibilityValue(session.preferredTimelineLane.map(session.panels.envelopes.contains) == true ? "Shown" : "Hidden")
+            .helpTag("Show or hide automation for the current track.")
+            .disabled(!session.timelineNavigationAvailable || session.preferredTimelineLane == nil)
             Button("Mixer", systemImage: "slider.vertical.3") { session.toggleMixer() }
                 .accessibilityIdentifier("timeline.mixer")
                 .helpTag("Show or close the mixer.")
@@ -98,7 +105,7 @@ struct TimelineOverview: View {
                 .overlay(Rectangle().stroke(.separator))
                 let clip = session.selectedRegion.flatMap { InspectorTarget.clip($0).resolve(in: session.project)?.clip }
                 Group {
-                    jump("Show Playhead", icon: "playhead", frame: session.position, id: "head")
+                    jump("Show Playhead", icon: "play.fill", frame: session.position, id: "head")
                     jump("Show Selection", icon: "selection.pin.in.out", frame: session.selection.isEmpty ? nil :
                          session.selection.lowerBound + session.selection.count / 2, id: "selection")
                     jump("Show Selected Clip", icon: "waveform", frame: clip.map { $0.start + $0.source.count / 2 }, id: "clip")

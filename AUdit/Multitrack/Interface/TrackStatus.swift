@@ -72,6 +72,8 @@ import SwiftUI
             .union(ProjectInspector.targets)
             .union(TimelineWorkspaceButtons.targets)
             .union(MixerView.targets)
+            .union(AutomationLane.targets)
+            .union(TemplateOptions.targets)
     }
 }
 

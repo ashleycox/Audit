@@ -9,8 +9,6 @@ struct AnalysisSettings: View {
     // detector inputs with their own units and defaults.
     @AppStorage("analysis.leadIn") private var leadIn = 0.3
     @AppStorage("analysis.leadOut") private var leadOut = 0.3
-    @AppStorage("analysis.pauseSeconds") private var pause = 2.0
-    @AppStorage("analysis.quietLevelDB") private var quietLevel = -50.0
     @AppStorage("analysis.dropoutMinimumMS") private var dropout = 5.0
     @AppStorage("analysis.overloadMinimumFrames") private var overload = 1
     @AppStorage("analysis.transitionDecibels") private var transition = 9.0
@@ -64,10 +62,9 @@ struct AnalysisSettings: View {
                 Stepper("Ranked search results: \(limit)", value: $limit, in: 1...200)
                     .accessibilityIdentifier("analysis.resultLimit")
             }
+            ForEach(DetectionTool.allCases, id: \.self) { DetectionSettings($0) }
             Section("Recording quality") {
                 value("Loudest passage window (seconds)", "analysis.loudnessWindow", $loudnessWindow, 0.05...10, step: 0.05)
-                value("Minimum pause (seconds)", "analysis.pauseSeconds", $pause, 0.1...60, step: 0.1)
-                value("Quiet passage ceiling (dBFS)", "analysis.quietLevelDB", $quietLevel, -90 ... -12)
                 value("Minimum dropout (milliseconds)", "analysis.dropoutMinimumMS", $dropout, 1...500)
                 Stepper(value: $overload, in: 1...128) {
                     LabeledContent("Minimum consecutive full-scale frames", value: overload.formatted())

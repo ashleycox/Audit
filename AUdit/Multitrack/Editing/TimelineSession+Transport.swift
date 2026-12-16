@@ -77,7 +77,7 @@ extension TimelineSession {
     }
 
     func play(_ velocity: Double, from frame: Int? = nil, until boundary: Int? = nil, purpose: TimelinePlaybackPurpose = .play,
-              sequence: PlaybackSequence? = nil, returningTo origin: Int? = nil) {
+              sequence: PlaybackSequence? = nil, returningTo origin: Int? = nil, scrub: ScrubGesture.Plan? = nil) {
         UndoHistoryWindows.stopAuditions()
         AnalysisWindows.stopAuditions()
         let anchor = purpose.playheadAnchor
@@ -95,6 +95,8 @@ extension TimelineSession {
         holdsTimelineViewport = false
         playbackOrigin = previous
         if keepsPlayhead { meterRead?.cancel() }
+        let selectionPass = purpose.previewProject == nil && purpose.playheadAnchor == nil && velocity > 0 &&
+            start == selection.lowerBound && boundary == selection.upperBound
         let snapshot = purpose.previewProject ?? project
         let profiles = TimelineMeterProfiles(defaults)
         let ready = previewingEdit || cachedPlayback?.profiles != profiles ? nil : cachedPlayback
@@ -125,6 +127,7 @@ extension TimelineSession {
                     try Task.checkCancellation()
                     guard let self else { return }
                     self.forwardPlayback = direct
+                    if let scrub { (self.transport as? AudioTransport)?.prepareScrub(scrub) }
                     try self.transport.start(sampleRate: snapshot.sampleRate, channels: 2, at: start, rate: velocity, until: boundary ?? Int.max, sequence: nil) { buffer, range, _ in
                         try direct.fill(buffer, within: range)
                     }
@@ -143,6 +146,7 @@ extension TimelineSession {
                         self.recentAudio = nil
                     }
                     let audioEnd = velocity > 0 ? min(boundary ?? source.frameCount, source.frameCount) : limit
+                    if let scrub { (self.transport as? AudioTransport)?.prepareScrub(scrub) }
                     try self.transport.start(sampleRate: snapshot.sampleRate, channels: 2, at: start, rate: velocity, until: audioEnd, sequence: sequence) { buffer, range, offset in
                         if let sequence { return try source.fill(buffer, sequence: sequence, offset: offset) }
                         return try source.fill(buffer, within: range)
@@ -160,7 +164,10 @@ extension TimelineSession {
                         if !self.transport.isRunning {
                             let interrupted = self.transport.interrupted
                             let message = self.transport.interruptionMessage
-                            self.halt(at: interrupted ? self.position : limit)
+                            let destination = selectionPass ? PlaybackRules(self.defaults).selectionDestination(
+                                start: start, finish: limit, origin: previous
+                            ) : limit
+                            self.halt(at: interrupted ? self.position : destination)
                             if interrupted {
                                 self.reportPlaybackError(message ?? "The audio output stopped. Check the output device and play again.", purpose: purpose)
                             }
@@ -228,14 +235,16 @@ extension TimelineSession {
         if case .rulerScrub = playbackPurpose { true } else { false }
     }
 
-    func scrubTimelineRuler(at frame: Int) {
-        guard canSeekTimelineRuler, rulerScrubEnabled, editingAvailable,
-              !playing, status != "Preparing playback" else { return }
-        let frame = min(duration, max(0, frame))
-        let context = max(1, Int(rate * 0.07))
-        let start = frame - min(frame, context / 2)
-        let end = frame + min(duration - frame, context)
-        play(1, from: start, until: end, purpose: .rulerScrub(at: frame))
+    func scrubTimelineRuler(at frame: Int, plan: ScrubGesture.Plan? = nil) {
+        guard canSeekTimelineRuler, editingAvailable,
+              timelineRulerScrubbing || !playing && status != "Preparing playback" else { return }
+        var gesture = ScrubGesture(defaults)
+        guard let next = plan ?? (rulerScrubEnabled ? gesture.plan(at: frame, time: 0, rate: rate, duration: duration) : nil) else { return }
+        if timelineRulerScrubbing, next.continuous {
+            if status == "Preparing playback", speed.sign == next.speed.sign { return }
+            if (transport as? AudioTransport)?.adjustScrub(next, tolerance: Int(rate * 0.12)) == true { return }
+        }
+        play(next.speed, from: next.start, until: next.finish, purpose: .rulerScrub(at: frame), scrub: next)
     }
 
     func stopTimelineRulerScrub() {
@@ -344,7 +353,11 @@ extension TimelineSession {
         case .play: play(1, from: frame, returningTo: frame)
         case .playPause: if playing || status == "Preparing playback" { halt(at: frame); status = "Paused" } else { play(1, from: frame) }
         case .pause: halt(at: frame); status = "Paused"
-        case .stop: halt(at: frame); status = "Stopped"
+        case .stop:
+            let target = PlaybackRules(defaults).stop == .start && !keepsPlayhead ? auditionSpan?.start ?? playbackOrigin : nil
+            halt(at: target ?? frame)
+            if let target { position = min(duration, max(0, target)); follow() }
+            status = "Stopped"
         case .stopAndReturn:
             guard let playbackOrigin else { return false }
             halt(at: playbackOrigin)

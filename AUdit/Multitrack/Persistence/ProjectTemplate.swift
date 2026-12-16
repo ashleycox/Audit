@@ -7,29 +7,67 @@ struct ProjectTemplate: Codable, Identifiable {
     let folders: [TrackFolder]
     let masterGain: Double
     let masterInserts: [PluginInsert]
+    // Optional additions decode earlier libraries without a migration. The
+    // payload contains filtered values, never the source project archive.
+    let settings: Data?
+    let sections: [String]?
+    let colours: Bool?
+    let monitoring: Bool?
     var id: String { name }
 
-    init(name: String, project: TimelineProject) {
+    init(name: String, project: TimelineProject, settings: Data? = nil, sections: [String] = [],
+         colours: Bool = false, monitoring: Bool = false, inputs: Bool = true) {
+        self.settings = settings
+        self.sections = sections
+        self.colours = colours
+        self.monitoring = monitoring && inputs
         self.name = name
         sampleRate = project.sampleRate
         folders = project.folders
         masterGain = project.masterGainDB
         masterInserts = project.masterInserts
-        tracks = project.tracks.map { source in
+        let setup = project.tracks.filter { $0.takeLane == nil }
+        let retained = Set(setup.map(\.id))
+        tracks = setup.map { source in
             var track = source
+            track.isolateOutput(among: retained)
             track.format = project.format(of: source)
-            track.regions = []
-            track.retainedEnd = 0
-            track.combinedSources = nil
-            track.combinedFolders = nil
-            track.armed = false
-            return track
+            if !inputs { track.input = nil }
+            return Self.emptyTrack(track, colours: colours, monitoring: monitoring && inputs)
         }
     }
 
+    /// Purge alternate media and time-dependent automation, not just the
+    /// visible regions. Keep output routing, send amounts and plug-in state.
+    private static func emptyTrack(_ source: TimelineTrack, colours: Bool, monitoring: Bool) -> TimelineTrack {
+        var track = source
+        track.regions = []
+        track.retainedEnd = 0
+        track.takeLane = nil
+        track.combinedSources = nil
+        track.combinedFolders = nil
+        track.armed = false
+        if !monitoring || track.input == nil { track.monitorsInput = false }
+        if !colours { track.colour = nil }
+        if let old = track.automation {
+            let mix = TrackAutomation(output: old.output, sends: old.sends)
+            track.automation = mix == TrackAutomation() ? nil : mix
+        }
+        return track
+    }
+
     var project: TimelineProject {
-        TimelineProject(sampleRate: sampleRate, tracks: tracks, masterGainDB: masterGain,
-                        masterInserts: masterInserts, folders: folders)
+        // Earlier versions kept take lanes and monitoring state. Reapply
+        // safety checks when reading a saved template as well as on capture.
+        let setup = tracks.filter { $0.takeLane == nil }
+        let retained = Set(setup.map(\.id))
+        let safe = setup.map { source in
+            var track = Self.emptyTrack(source, colours: colours == true, monitoring: monitoring == true)
+            track.isolateOutput(among: retained)
+            return track
+        }
+        return TimelineProject(sampleRate: sampleRate, tracks: safe, masterGainDB: masterGain,
+                               masterInserts: masterInserts, folders: folders, preferences: settings)
     }
 }
 

@@ -343,7 +343,17 @@ final class TimelinePlaybackSource: Sendable {
         guard offset >= 0, length > 0, length <= sequence.streamLength - offset else { return false }
         var written = 0
         while written < length {
-            let available = sequence.segment(at: offset + written)
+            let chunk = sequence.chunk(at: offset + written)
+            if chunk.silence > 0 {
+                let count = min(length - written, chunk.silence)
+                guard !buffer.format.isInterleaved, let planes = buffer.floatChannelData else { return false }
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    planes[channel].advanced(by: written).update(repeating: 0, count: count)
+                }
+                written += count
+                continue
+            }
+            let available = chunk.audio
             let count = min(length - written, available.count)
             guard count > 0,
                   try fill(buffer, within: available.lowerBound..<(available.lowerBound + count), at: written) else { return false }

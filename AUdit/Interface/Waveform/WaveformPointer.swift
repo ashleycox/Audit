@@ -79,6 +79,10 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
     private var secondaryRevision: UInt64?
     private var pointerTracking: NSTrackingArea?
     private var markerPress: Int?
+    private var scrub: ScrubGesture?
+    private var scrubAudio: AudioTransport?
+    private var scrubOrigin = 0
+    private var scrubRevision: UInt64?
     private var viewportDrag: ViewportDrag?
     private var rangeDrag: RangeDrag?
     private let viewportGestures = TimeViewportGestures()
@@ -236,6 +240,18 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
             return
         }
         guard session.canPerform(.setPreviewRange) else { return }
+        if bounds.maxY - point.y < rulerHeight {
+            let gesture = ScrubGesture(session.defaults, temporary: event.modifierFlags.contains(.command))
+            if gesture.mode != .standard {
+                scrubOrigin = session.position
+                scrubRevision = session.waveformRevision
+                scrub = gesture
+                if gesture.mode == .continuous {
+                    _ = scrub?.plan(at: anchor, time: event.timestamp, rate: session.clip.sampleRate, duration: session.clip.frameCount)
+                }
+                return
+            }
+        }
         markerPress = marker(at: point, session: session)
         if markerPress != nil { return }
         let classic = session.defaults.bool(forKey: "classicMouse")
@@ -290,6 +306,10 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
                 }
                 session.setViewportByUser(range)
             } else if !session.isBusy { session.seek(to: frame, input: .dragging) }
+            return
+        }
+        if scrub != nil {
+            updateScrub(session, frame: frame, time: event.timestamp)
             return
         }
         rangeDrag?.bypass = event.modifierFlags.contains(.option)
@@ -385,6 +405,12 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
             } else { session.speech.finishSeek(.dragging) }
             return
         }
+        if scrub != nil {
+            let current = scrubRevision == session.waveformRevision
+            stopScrub()
+            if current && !session.isBusy { session.seek(to: frame(at: location(event))) }
+            return
+        }
         guard !session.isBusy else { finishRangeDrag(cancelled: true); return }
         rangeDrag?.bypass = event.modifierFlags.contains(.option)
         if !dragged, let markerPress {
@@ -424,7 +450,42 @@ final class WaveformInput: NSView, EditorKeyTarget, NSMenuItemValidation {
         }
     }
 
+    private func updateScrub(_ session: EditorSession, frame: Int, time: TimeInterval) {
+        guard !session.isBusy, scrubRevision == session.waveformRevision else { stopScrub(); return }
+        let rate = session.clip.sampleRate
+        if scrubAudio == nil {
+            session.halt()
+            scrubAudio = AudioTransport(defaults: session.defaults)
+        }
+        session.seek(to: frame, input: .dragging)
+        guard let plan = scrub?.plan(at: frame, time: time, rate: rate, duration: session.clip.frameCount),
+              let audio = scrubAudio else { return }
+        if audio.adjustScrub(plan, tolerance: Int(rate * 0.12)) { return }
+        do {
+            audio.prepareScrub(plan)
+            try audio.start(session.clip, at: plan.start, rate: plan.speed, until: plan.finish, selectedChannels: session.playbackChannelScope)
+        } catch {
+            stopScrub()
+            session.present(error)
+        }
+    }
+
+    private func stopScrub() {
+        scrubAudio?.stop()
+        scrubAudio = nil
+        scrub = nil
+        scrubRevision = nil
+        session?.speech.finishSeek(.dragging)
+    }
+
     private func cancelPointerDrag() -> Bool {
+        if scrub != nil {
+            let current = scrubRevision == session?.waveformRevision
+            stopScrub()
+            if current { session?.seek(to: scrubOrigin) }
+            primaryPressCancelled = true
+            return true
+        }
         let hadDrag = rangeDrag != nil || viewportDrag != nil || secondaryAnchor != nil
         if let drag = viewportDrag, let session, drag.revision == session.waveformRevision {
             drag.viewport.restore(in: session)

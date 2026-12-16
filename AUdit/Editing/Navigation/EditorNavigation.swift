@@ -74,7 +74,7 @@ extension EditorSession {
             // Repeat the active playback command to stop its audition. Each command owns its own
             // playback mode.
             if navigation.activePlayCommand == command {
-                halt(at: position, state: "Stopped")
+                stopByUser(at: position)
                 return true
             }
             do {
@@ -226,10 +226,10 @@ extension EditorSession {
     func playbackSequence(for command: EditorCommand) throws -> PlaybackSequence {
         let passes = TransportPreferences.repetitions(command, defaults: defaults)
         let region = PlaybackRegion.configured(for: command, defaults: defaults)
+        let pause = PlaybackRules(defaults).pauseFrames(rate: clip.sampleRate)
         if region == .introLoopEnd {
-            let intro = 0..<selection.lowerBound
-            if passes == 0, !selection.isEmpty { return try PlaybackSequence([intro, selection], repeatBeginningAt: intro.count) }
-            return try PlaybackSequence([intro] + Array(repeating: selection, count: passes) + [selection.upperBound..<clip.frameCount])
+            return try .repeating([selection], count: passes, pauseFrames: pause,
+                                  intro: 0..<selection.lowerBound, tail: selection.upperBound..<clip.frameCount)
         }
 
         let ranges: [Range<Int>]
@@ -242,8 +242,7 @@ extension EditorSession {
             ranges = [(selection.upperBound - window)..<selection.upperBound, selection.lowerBound..<(selection.lowerBound + window)]
         default: ranges = [playbackRange(for: command)]
         }
-        if passes == 0, ranges.contains(where: { !$0.isEmpty }) { return try PlaybackSequence(ranges, repeatBeginningAt: 0) }
-        return try PlaybackSequence(Array(repeating: ranges, count: passes).flatMap { $0 })
+        return try .repeating(ranges, count: passes, pauseFrames: pause)
     }
 
     func playbackRange(for command: EditorCommand) -> Range<Int> {

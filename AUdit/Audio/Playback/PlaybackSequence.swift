@@ -4,20 +4,31 @@ import Foundation
 struct PlaybackSequence: Sendable {
     let ranges: [Range<Int>]
     private let ends: [Int]
+    private let starts: [Int]
     private let repeatStart: Int?
     private var startOffset = 0
     var streamLength: Int { (repeatStart == nil ? length : Int.max) - startOffset }
     var length: Int { ends.last ?? 0 }
 
-    init(_ source: [Range<Int>], repeatBeginningAt repeatStart: Int? = nil) throws {
+    init(_ source: [Range<Int>], repeatBeginningAt repeatStart: Int? = nil,
+         pauseFrames: Int = 0, pauseAfter: Set<Int> = []) throws {
+        guard pauseFrames >= 0 else { throw AudioEditError.invalidRange }
         ranges = source.filter { !$0.isEmpty }
-        var offsets: [Int] = []
+        var offsets: [Int] = [], beginnings: [Int] = []
         var total = 0
-        for range in ranges {
+        for (index, range) in source.enumerated() where !range.isEmpty {
             guard range.lowerBound >= 0, range.count <= Int.max - total else { throw AudioEditError.invalidRange }
+            beginnings.append(total)
             total += range.count
+            // Silence is virtual. Its clock stays at the exclusive finish
+            // of this pass until playback reaches the next source sample.
+            if pauseAfter.contains(index) {
+                guard pauseFrames <= Int.max - total else { throw AudioEditError.invalidRange }
+                total += pauseFrames
+            }
             offsets.append(total)
         }
+        starts = beginnings
         if let repeatStart, !(0..<total).contains(repeatStart) { throw AudioEditError.invalidRange }
         self.repeatStart = repeatStart
         ends = offsets
@@ -33,24 +44,54 @@ struct PlaybackSequence: Sendable {
 
     /// Restart at the requested source frame in the current pass, retaining the other passes and loop point.
     func seeking(to frame: Int, after elapsed: Int) -> Self? {
-        let current = segmentIndex(at: sourceOffset(after: elapsed))
+        let offset = sourceOffset(after: elapsed)
+        let current = segmentIndex(at: offset)
+        if ranges.indices.contains(current), frame == ranges[current].upperBound,
+           offset >= starts[current] + ranges[current].count {
+            var resumed = self
+            resumed.startOffset = offset
+            return resumed
+        }
         let indices = ranges.indices.filter { ranges[$0].contains(frame) }
         guard let index = indices.min(by: { abs($0 - current) < abs($1 - current) }) else { return nil }
         var resumed = self
-        resumed.startOffset = (index == 0 ? 0 : ends[index - 1]) + (frame - ranges[index].lowerBound)
+        resumed.startOffset = starts[index] + (frame - ranges[index].lowerBound)
         return resumed
     }
 
-    func segment(at elapsed: Int) -> Range<Int> {
+    func segment(at elapsed: Int) -> Range<Int> { chunk(at: elapsed).audio }
+
+    func chunk(at elapsed: Int) -> (audio: Range<Int>, silence: Int) {
         let offset = sourceOffset(after: elapsed)
         guard elapsed >= 0, offset < length else {
             let end = ranges.last?.upperBound ?? 0
-            return end..<end
+            return (end..<end, 0)
         }
         let index = segmentIndex(at: offset)
         let range = ranges[index]
-        let begin = index == 0 ? 0 : ends[index - 1]
-        return (range.lowerBound + (offset - begin))..<range.upperBound
+        let relative = offset - starts[index]
+        if relative >= range.count {
+            return (range.upperBound..<range.upperBound, ends[index] - offset)
+        }
+        return ((range.lowerBound + relative)..<range.upperBound, 0)
+    }
+
+    /// Lead-in, joins inside each pass and a final tail remain contiguous.
+    /// A finite sequence has no pause after its final pass.
+    static func repeating(_ pass: [Range<Int>], count: Int, pauseFrames: Int,
+                          intro: Range<Int> = 0..<0, tail: Range<Int> = 0..<0) throws -> Self {
+        guard (0...999).contains(count) else { throw AudioEditError.invalidRange }
+        let body = pass.filter { !$0.isEmpty }
+        guard !body.isEmpty else { return try Self([intro, tail]) }
+        var ranges = [intro]
+        var pauses: Set<Int> = []
+        for index in 0..<max(1, count) {
+            ranges += body
+            if count == 0 || index + 1 < count { pauses.insert(ranges.count - 1) }
+        }
+        if count > 0 { ranges.append(tail) }
+        return try Self(ranges, repeatBeginningAt: count == 0 ? intro.count : nil,
+                        pauseFrames: pauseFrames, pauseAfter: pauses)
     }
 
     private func segmentIndex(at offset: Int) -> Int {
