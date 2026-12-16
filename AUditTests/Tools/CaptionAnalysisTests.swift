@@ -85,7 +85,7 @@ struct CaptionAnalysisTests {
         guard SpeechTranscriber.isAvailable, let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { return false }
         return await AssetInventory.status(forModules: [SpeechTranscriber(locale: supported, preset: .transcription)]) == .installed
     }) @MainActor func detectorRecognizesSpeechBetweenSilentLeadAndTail() async throws {
-        let voice = AVSpeechSynthesisVoice(language: "en-US")?.identifier ?? ""
+        let voice = await TestSpeechVoices.englishID
         let spoken = try await SpeechAudio.synthesize("There is a little brown dog in the garden.", voiceID: voice, rate: AVSpeechUtteranceDefaultSpeechRate)
         let pad = try AudioClip.silence(frames: Int(spoken.sampleRate), sampleRate: spoken.sampleRate, channels: spoken.channelCount)
         let clip = try AudioClip.joining([pad, spoken, pad], sampleRate: spoken.sampleRate, channels: spoken.channelCount)
@@ -134,7 +134,7 @@ struct CaptionAnalysisTests {
         guard SpeechTranscriber.isAvailable, let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en_US")) else { return false }
         return await AssetInventory.status(forModules: [SpeechTranscriber(locale: locale, preset: .progressiveTranscription)]) == .installed
     }) @MainActor func livePipelineFinalizesARecordedPhraseWithoutMicrophoneInput() async throws {
-        let voice = AVSpeechSynthesisVoice(language: "en-US")?.identifier ?? ""
+        let voice = await TestSpeechVoices.englishID
         let clip = try await SpeechAudio.synthesize("Hello world.", voiceID: voice, rate: AVSpeechUtteranceDefaultSpeechRate)
         let samples = clip.interleaved(0..<clip.frameCount).map(Float.init)
         let feed = RecordingCaptionFeed(rate: clip.sampleRate, firstChannel: 0, channelCount: clip.channelCount)

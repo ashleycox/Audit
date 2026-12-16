@@ -119,12 +119,12 @@ struct TimecodeView: View {
             }
             HStack {
                 Text("Audio start")
-                TextField("Audio start", text: $origin).accessibilityIdentifier("picture.origin")
+                TextField("Audio start", text: $origin).shortcutField("picture.origin")
                 Text("Video start")
-                TextField("Video start", text: $videoOrigin).accessibilityIdentifier("picture.videoOrigin")
+                TextField("Video start", text: $videoOrigin).shortcutField("picture.videoOrigin")
             }.monospacedDigit()
             HStack {
-                TextField("Go to timecode", text: $target).monospacedDigit().accessibilityIdentifier("picture.target")
+                TextField("Go to timecode", text: $target).monospacedDigit().shortcutField("picture.target")
                 Button("Go") { seek(0) }.accessibilityIdentifier("picture.go")
                 Button("Previous Frame") { seek(-1) }.accessibilityIdentifier("picture.back")
                 Button("Next Frame") { seek(1) }.accessibilityIdentifier("picture.forward")

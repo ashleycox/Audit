@@ -355,13 +355,17 @@ final class InterfaceShortcuts: NSObject {
             let label = ["AXDescription", "AXTitle", "AXPlaceholderValue"].lazy.map { AUditControlString(element, $0) }.first { !$0.isEmpty } ?? ""
             let settingsPane = inToolbar && window.windowController is SettingsWindowController
                 ? SettingsPane.allCases.first { $0.title == label } : nil
-            let identifier: String
+            var identifier: String
             if let settingsPane {
                 identifier = settingsPane.shortcutID
             } else if let cell = element as? NSCell, let nativeControl, nativeControl.cell === cell {
                 let ownerID = AUditControlString(nativeControl, "AXIdentifier")
                 identifier = ownerID.isEmpty ? AUditControlString(element, "AXIdentifier") : ownerID
             } else { identifier = AUditControlString(element, "AXIdentifier") }
+            if identifier.isEmpty, ["AXTextField", "AXTextArea", "AXOutline", "AXTable"].contains(role),
+               let field = ShortcutFieldMarker.identifier(for: element, in: window) {
+                identifier = field
+            }
             let subrole = AUditControlString(element, "AXSubrole")
             let fallback = subrole.isEmpty ? role : subrole
             let name = !identifier.isEmpty ? identifier : (!label.isEmpty ? label : String(fallback.dropFirst(2)))

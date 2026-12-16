@@ -1,4 +1,5 @@
 import AVFAudio
+import CoreMedia
 import Speech
 import Testing
 @testable import AUdit
@@ -35,19 +36,85 @@ struct SpeechPCMInputTests {
         #expect(abs(Int(samples[64]) + 2 * positive) <= 2)
     }
 
-    @Test(.enabled("Uses an installed US English speech model") {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["AUDIT_REQUIRE_BACKGROUND_HOST"] != "1" || environment["AUDIT_TEST_INSTALLED_SPEECH"] == "1" else { return false }
-        guard SpeechTranscriber.isAvailable,
-              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en_US")) else { return false }
-        return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
-    })
-    @MainActor func transcribesSynthesizedSpeechUsingInstalledModel() async throws {
-        let voice = AVSpeechSynthesisVoice(language: "en-US")?.identifier ?? ""
-        let clip = try await SpeechAudio.synthesize("The quick brown fox jumps over the lazy dog.", voiceID: voice,
-                                                   rate: AVSpeechUtteranceDefaultSpeechRate)
-        let words = try await SpeechAudio.transcribe(clip, locale: Locale(identifier: "en_US")).lowercased()
-        #expect(words.contains("fox") && words.contains("dog"))
+    @Test func synthesizedSpeechReachesTheAnalyzerInFull() async throws {
+        let voice = await TestSpeechVoices.englishID
+        let clip = try await SpeechAudio.synthesize("The quick brown fox jumps over the lazy dog.",
+                                                   voiceID: voice, rate: AVSpeechUtteranceDefaultSpeechRate)
+        // Every Mac can exercise the recognizer's actual input stream. Check
+        // the converted duration including the final, partially filled buffer.
+        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+                                                channels: 1, interleaved: true))
+        let stream = try SpeechPCMInput(clip: clip, format: format)
+        var frames = 0
+        while let input = try await stream.next() {
+            let count: Int
+            if #available(macOS 27, *) {
+                #expect(input.bufferFormat == format)
+                count = Int((input.bufferDuration.seconds * format.sampleRate).rounded())
+            } else {
+                #expect(input.buffer.format == format)
+                count = Int(input.buffer.frameLength)
+            }
+            try #require((1...8192).contains(count))
+            frames += count
+        }
+        let expected = Double(clip.frameCount) * format.sampleRate / clip.sampleRate
+        #expect(frames > 8192)
+        #expect(abs(Double(frames) - expected) <= 1)
+    }
+
+    enum TranscriptSource: Sendable {
+        case generatedResults
+        case installedRecognizer(Locale)
+
+        /// Report the installed recognizer as a separate case when available.
+        /// Discovery must never request a model download or microphone access.
+        static var available: [Self] {
+            get async {
+                var cases: [Self] = [.generatedResults]
+                if await !TestSpeechVoices.englishID.isEmpty, SpeechTranscriber.isAvailable,
+                   let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en_US")) {
+                    let module = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                                                   reportingOptions: [.alternativeTranscriptions],
+                                                   attributeOptions: [.audioTimeRange, .transcriptionConfidence])
+                    if await AssetInventory.status(forModules: [module]) == .installed {
+                        cases.append(.installedRecognizer(locale))
+                    }
+                }
+                return cases
+            }
+        }
+    }
+
+    @Test(arguments: await TranscriptSource.available)
+    func transcriptIncludesEarlyAndLateWords(source: TranscriptSource) async throws {
+        let text: String
+        switch source {
+        case .generatedResults:
+            // Simulate two final results in a selection starting 800 frames
+            // into a recording. Include a trailing partial second of padding.
+            let clip = try AudioClip.silence(frames: 48_000, sampleRate: 16_000, channels: 1)
+            let clock = try AnalysisFrameClock(clip: clip, range: 800..<40_800)
+            func result(_ words: String, start: Int64) throws -> AudioLandmark {
+                let time = CMTimeRange(start: CMTime(value: start, timescale: 1), duration: CMTime(value: 1, timescale: 1))
+                var phrase = AttributedString(words)
+                phrase.audioTimeRange = time
+                phrase.transcriptionConfidence = 0.875
+                return try #require(SpeechLandmarks.landmark(phrase, time: time, alternatives: [],
+                                                            locale: Locale(identifier: "en_US"), clock: clock))
+            }
+            let rows = try [result(" The quick brown fox", start: 0), result(" jumps over the lazy dog.\n", start: 2)]
+            #expect(rows.map(\.range) == [800..<16_800, 32_800..<40_800])
+            #expect(rows.flatMap(\.words).map(\.range) == rows.map(\.range))
+            #expect(rows.allSatisfy { $0.confidence == 0.875 })
+            text = SpeechAudio.transcript(from: rows)
+            #expect(text == "The quick brown fox jumps over the lazy dog.")
+        case .installedRecognizer(let locale):
+            let clip = try await SpeechAudio.synthesize("The quick brown fox jumps over the lazy dog.",
+                                                       voiceID: TestSpeechVoices.englishID, rate: AVSpeechUtteranceDefaultSpeechRate)
+            text = try await SpeechAudio.transcribe(clip, locale: locale)
+        }
+        #expect(text.lowercased().contains("fox") && text.lowercased().contains("dog"))
     }
 
     @Test func conversionDeliversAllFramesInBoundedBlocksIncludingTheTail() throws {

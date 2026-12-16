@@ -46,7 +46,31 @@ import Testing
             return action
         }
 
-        func snapshot(_ name: String, revealCaptionBounds: Bool = false) throws {
+        /// The caption editor has a second hosting view inside its scroll
+        /// view. Wait for that subtree to adopt the window appearance before
+        /// recording it, including at sizes where no scrolling is needed.
+        func prepareCaptionAppearance(_ appearance: NSAppearance.Name) async throws {
+            let root = try #require(window.contentView)
+            window.appearance = NSAppearance(named: appearance)
+            func captionField(in view: NSView) -> NSTextField? {
+                if let field = view as? NSTextField, field.accessibilityIdentifier() == "caption.endFrame" {
+                    return field
+                }
+                return view.subviews.lazy.compactMap(captionField).first
+            }
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                try Task.checkCancellation()
+                root.layoutSubtreeIfNeeded()
+                await Task.yield()
+                root.layoutSubtreeIfNeeded()
+                if let field = captionField(in: root),
+                   field.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == appearance { return }
+            } while ContinuousClock.now < deadline
+            Issue.record("The caption controls did not adopt \(appearance.rawValue).")
+        }
+
+        func snapshot(_ name: String, revealCaptionBounds: Bool = false) async throws {
             guard let folder = ProcessInfo.processInfo.environment["AUDIT_ANALYSIS_PREVIEWS"] else { return }
             for (width, height) in [(580, 460), (1200, 860)] {
                 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
@@ -54,7 +78,10 @@ import Testing
                     window.setContentSize(.init(width: width, height: height))
                     let view = try #require(window.contentView)
                     view.layoutSubtreeIfNeeded()
-                    if revealCaptionBounds { scrollCaptionControlsIntoView(in: view) }
+                    if revealCaptionBounds {
+                        try await prepareCaptionAppearance(appearance)
+                        scrollCaptionControlsIntoView(in: view)
+                    }
                     let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                     view.cacheDisplay(in: view.bounds, to: bitmap)
                     let drawingAppearance = window.effectiveAppearance
@@ -62,7 +89,7 @@ import Testing
                         drawingAppearance.performAsCurrentDrawingAppearance {
                             NSColor.windowBackgroundColor.setFill()
                             rect.fill()
-                            bitmap.draw(in: rect)
+                            bitmap.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
                         }
                         return true
                     }
@@ -107,7 +134,7 @@ import Testing
         #expect(browser.model.query == "train")
         #expect(browser.model.selectedID == original)
         #expect(browser.model.visible.contains { $0.id == row.id })
-        try browser.snapshot("topic")
+        try await browser.snapshot("topic")
         try #require(try browser.action("analysis.run").perform())
         browser.window.contentView?.layoutSubtreeIfNeeded()
         #expect(browser.window.firstResponder === field)
@@ -128,7 +155,7 @@ import Testing
         browser.model.kind = .sound
         browser.model.query = "train"
         #expect(try !browser.action("analysis.selectRange").perform())
-        try browser.snapshot("filtered")
+        try await browser.snapshot("filtered")
         try #require(try browser.action("analysis.clearFilters").perform())
         await Task.yield()
         #expect(browser.model.query.isEmpty && browser.model.kind == nil)
@@ -157,7 +184,7 @@ import Testing
         await Task.yield()
         _ = try browser.action("analysis.channel")
         #expect(browser.model.track == second.id && browser.model.channel == 1)
-        try browser.snapshot("project-source")
+        try await browser.snapshot("project-source")
     }
 
     @Test func measuringFromAnEmptyMeasurementsTabHonoursItsRangeControl() async throws {
@@ -183,7 +210,7 @@ import Testing
         browser.model.tab = .captions
         _ = try browser.action("analysis.captionTranscribe")
         _ = try browser.action("analysis.captionRecogniseSounds")
-        try browser.snapshot("empty-captions")
+        try await browser.snapshot("empty-captions")
         let first = AudioLandmark(kind: .transcript, range: 40..<250, text: "First")
         let next = AudioLandmark(kind: .transcript, range: 300..<680, text: "Next")
         for row in [first, next] {
@@ -220,24 +247,48 @@ import Testing
         browser.model.tab = .captions
         await Task.yield()
 
-        func setEnd(_ frame: Int) async throws {
+        try #require(browser.model.captionFrameCount(for: row) == 4000)
+        func waitForBoundsButton(enabled: Bool) async throws {
+            // The text field and the hosted button update in separate passes.
+            // Observe the state change without pressing the button to poll it.
+            let deadline = ContinuousClock.now + .seconds(3)
+            await Task.yield()
+            var action = try browser.action("caption.setBounds")
+            while action.enabled != enabled, ContinuousClock.now < deadline {
+                try Task.checkCancellation()
+                await Task.yield()
+                action = try browser.action("caption.setBounds")
+            }
+            try #require(action.enabled == enabled)
+        }
+
+        func setEnd(_ frame: Int, canApply: Bool) async throws {
             try #require(try browser.action("caption.endFrame", "Focus").perform())
             let field = try #require(browser.window.firstResponder as? NSTextView)
             field.insertText(String(frame), replacementRange: NSRange(location: 0, length: field.string.utf16.count))
-            await Task.yield()
+            try #require(field.string == String(frame))
+            try await waitForBoundsButton(enabled: canApply)
         }
+        try await waitForBoundsButton(enabled: false)
         let scope = trackScope ? "track" : "mix"
-        try await setEnd(4001)
-        #expect(try !browser.action("caption.setBounds").perform())
+        // Begin with a valid change so the disabled state cannot be left
+        // over from the original unedited caption.
+        try await setEnd(3500, canApply: true)
+        try await setEnd(4001, canApply: false)
+        let invalid = try browser.action("caption.setBounds")
+        #expect(!invalid.perform())
         #expect(browser.model.results.captions.first?.range == row.range)
-        try browser.snapshot("caption-bounds-\(scope)-invalid", revealCaptionBounds: true)
+        try await browser.snapshot("caption-bounds-\(scope)-invalid", revealCaptionBounds: true)
 
-        try await setEnd(4000)
-        try browser.snapshot("caption-bounds-\(scope)-valid", revealCaptionBounds: true)
+        try await setEnd(4000, canApply: true)
+        try await browser.snapshot("caption-bounds-\(scope)-valid", revealCaptionBounds: true)
         try #require(try browser.action("caption.setBounds").perform())
+        try await waitForBoundsButton(enabled: false)
         if trackScope {
             browser.window.setContentSize(.init(width: 720, height: 740))
+            try await browser.prepareCaptionAppearance(.aqua)
             try captureQualityWindow(browser.window, name: "caption-bounds", appearance: .aqua)
+            try await browser.prepareCaptionAppearance(.darkAqua)
             try captureQualityWindow(browser.window, name: "caption-bounds-dark", appearance: .darkAqua)
         }
         #expect(browser.model.results.captions.first?.range == 1000..<4000)

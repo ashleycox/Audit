@@ -33,3 +33,46 @@ private struct ShortcutScopeMarker: NSViewRepresentable {
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) { view.scope = name; view.apply() }
 }
+
+extension View {
+    /// Some hosted text editors and lists expose only the underlying AppKit
+    /// cell, without the SwiftUI identifier. Keep the identifier next to the
+    /// control so keyboard routing also works with that representation.
+    func shortcutField(_ id: String) -> some View {
+        accessibilityIdentifier(id)
+            .background(ShortcutFieldMarker(id: id).accessibilityHidden(true))
+    }
+}
+
+struct ShortcutFieldMarker: NSViewRepresentable {
+    let id: String
+    @MainActor private static let markers = NSHashTable<Marker>.weakObjects()
+
+    final class Marker: NSView {
+        var name = ""
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.setAccessibilityElement(false)
+        Self.markers.add(marker)
+        return marker
+    }
+
+    func updateNSView(_ marker: Marker, context: Context) { marker.name = id }
+
+    /// Use the enclosing scroll viewport for a text area or outline. Its
+    /// document view may be much larger or shorter than the visible control.
+    static func identifier(for element: AnyObject, in window: NSWindow) -> String? {
+        guard let owner = (element as? NSCell)?.controlView ?? element as? NSView,
+              owner.window === window else { return nil }
+        let view = owner is NSTextView || owner is NSTableView ? owner.enclosingScrollView ?? owner : owner
+        let rect = view.convert(view.bounds, to: nil)
+        let centre = NSPoint(x: rect.midX, y: rect.midY)
+        return markers.allObjects.first { marker in
+            marker.window === window && !marker.isHiddenOrHasHiddenAncestor &&
+                marker.convert(marker.bounds, to: nil).contains(centre)
+        }?.name
+    }
+}

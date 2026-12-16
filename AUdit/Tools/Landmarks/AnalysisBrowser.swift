@@ -319,18 +319,16 @@ struct AnalysisBrowser: View {
     }
 
     private var captionRows: some View {
-        GeometryReader { layout in
-            ScrollView {
-                // Caption edits return through the workspace to update derived findings and review state. Audition
-                // carries an individual caption's source track even in the project-wide editor.
-                CaptionEditorView(landmarks: Binding(get: { model.results.captions }, set: model.editCaptions),
-                                  sampleRate: model.source.rate, captionFrameCount: model.captionFrameCount,
-                                  position: model.captionPosition, audition: { model.audition($0) },
-                                  auditionLandmark: { row in model.audition(row.range, trackID: row.sourceTrack) })
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                    .frame(minHeight: layout.size.height)
-                    .disabled(!canAct)
-            }
+        // Caption edits update derived findings and review state. Audition
+        // carries the source track even in the project-wide editor.
+        CaptionScrollView {
+            CaptionEditorView(landmarks: Binding(get: { model.results.captions }, set: model.editCaptions),
+                              sampleRate: model.source.rate, captionFrameCount: model.captionFrameCount,
+                              position: model.captionPosition, audition: { model.audition($0) },
+                              auditionLandmark: { row in model.audition(row.range, trackID: row.sourceTrack) })
+                .defaultAppStorage(model.defaults)
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .disabled(!canAct)
         }
     }
 
@@ -457,5 +455,44 @@ struct AnalysisBrowser: View {
                 model.status = "Exported loudness report."
             }
         }
+    }
+}
+
+/// Keep a single host for the entire editor inside the scrolling document.
+/// A nested SwiftUI scroll view can expose only its native list and text
+/// fields, dropping buttons from the responder and accessibility trees.
+private struct CaptionScrollView<Content: View>: NSViewRepresentable {
+    @ViewBuilder let content: Content
+
+    private func editor(_ context: Context) -> some View {
+        // The nested host tracks the window's appearance itself. Copying
+        // the outer environment wholesale can freeze its previous colour
+        // scheme when the window switches between light and dark.
+        content
+            .disabled(!context.environment.isEnabled)
+            .environment(\.accessibilityEnabled, true)
+    }
+
+    private typealias Document = NSHostingView<AnyView>
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        let document = Document(rootView: AnyView(editor(context)))
+        document.isFlipped = true
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.sizingOptions = [.minSize, .intrinsicContentSize]
+        scroll.documentView = document
+        let viewport = scroll.contentView
+        NSLayoutConstraint.activate([
+            document.widthAnchor.constraint(equalTo: viewport.widthAnchor),
+            document.heightAnchor.constraint(greaterThanOrEqualTo: viewport.heightAnchor)
+        ])
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        (scroll.documentView as? Document)?.rootView = AnyView(editor(context))
     }
 }

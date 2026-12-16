@@ -57,7 +57,7 @@ struct CaptionEditorView: View {
                     TextField("Original caption", text: Binding(get: { selected?.text ?? "" }, set: { text in
                         update(row.id) { $0.correct(text) }
                     }), axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("caption.original")
+                    .shortcutField("caption.original")
                 }
                 if !row.alternatives.isEmpty {
                     Menu("Alternative wording") {
@@ -71,7 +71,7 @@ struct CaptionEditorView: View {
                         TextField("Translation", text: Binding(get: { selected?.translation ?? "" }, set: { text in
                             update(row.id) { $0.translation = text; $0.translationLanguage = target }
                         }), axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("caption.translation")
+                        .shortcutField("caption.translation")
                     }
                 }
             }

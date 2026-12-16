@@ -7,7 +7,13 @@ enum SpeechAudio {
     @concurrent static func transcribe(_ clip: AudioClip, locale: Locale) async throws -> String {
         guard clip.frameCount > 0 else { throw ToolFailure.problem("Choose audio to transcribe.") }
         let rows = try await SpeechLandmarks.transcribe(clip, range: 0..<clip.frameCount, locale: locale)
-        return rows.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        return transcript(from: rows)
+    }
+
+    /// A final result can start with the space or punctuation that follows the
+    /// preceding one. Only trim the outside of the complete transcript.
+    static func transcript(from rows: [AudioLandmark]) -> String {
+        rows.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     @concurrent static func legacyLandmarks(_ clip: AudioClip, clock: AnalysisFrameClock, locale: Locale) async throws -> [AudioLandmark] {

@@ -88,10 +88,9 @@ struct SpeechIntonationTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
-    @Test(.enabled(if: AVSpeechSynthesisVoice(language: "en-US") != nil))
-    func shapedSystemSpeechContainsHigherAndLowerVoicedEndings() async throws {
-        let voice = try #require(AVSpeechSynthesisVoice(language: "en-US"))
-        let original = try await SpeechAudio.synthesize("Mama. Mama.", voiceID: voice.identifier, rate: 0.42)
+    @Test func shapedSystemSpeechContainsHigherAndLowerVoicedEndings() async throws {
+        let voice = await TestSpeechVoices.englishID
+        let original = try await SpeechAudio.synthesize("Mama. Mama.", voiceID: voice, rate: 0.42)
         let rising = try SpeechIntonation.rising.apply(to: original)
         let falling = try SpeechIntonation.falling.apply(to: original)
         #expect(rising.frameCount == original.frameCount && falling.frameCount == original.frameCount)

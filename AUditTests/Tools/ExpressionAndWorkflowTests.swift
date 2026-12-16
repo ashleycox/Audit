@@ -63,9 +63,8 @@ struct ExpressionAndWorkflowTests {
         #expect(try AudioFiles.read(nested.appending(path: "Mono.wav")).interleaved(0..<4) == [0.125, 0.25, 0.5, 0.75])
     }
 
-    @Test(.enabled(if: AVSpeechSynthesisVoice(language: "en-US") != nil))
-    @MainActor func installedVoiceGeneratesAudiblePCM() async throws {
-        let clip = try await SpeechAudio.synthesize("Audio test.", voiceID: AVSpeechSynthesisVoice(language: "en-US")?.identifier ?? "",
+    @Test func installedVoiceGeneratesAudiblePCM() async throws {
+        let clip = try await SpeechAudio.synthesize("Audio test.", voiceID: TestSpeechVoices.englishID,
                                                    rate: AVSpeechUtteranceDefaultSpeechRate)
         #expect(clip.frameCount > 0)
         #expect(try await SoundAnalysis.statistics(clip, range: 0..<clip.frameCount).contains { $0.peak > 0.001 })

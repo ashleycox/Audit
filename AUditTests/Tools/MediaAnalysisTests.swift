@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import Cinematic
 import SwiftUI
 import Testing
 @testable import AUdit
@@ -315,25 +317,77 @@ struct SpatialAudioMixTests {
         }
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["AUDIT_SPATIAL_FIXTURE"] != nil))
-    func compatibleRecordingRendersEveryStereoOutput() async throws {
-        // Use a supplied compatible recording for the system spatial renderer. Compare every output to the
-        // original decode so each part must retain the same timeline duration.
-        let path = try #require(ProcessInfo.processInfo.environment["AUDIT_SPATIAL_FIXTURE"])
-        let url = URL(fileURLWithPath: path)
-        let original = try await SpatialAudioMix.render(url, style: .cinematic, intensity: 0.8, part: .original)
-        let mixed = try await SpatialAudioMix.render(url, style: .cinematic, intensity: 0.8, part: .enhanced)
-        let removed = try await SpatialAudioMix.render(url, style: .cinematic, intensity: 0.8, part: .removed)
-        let speech = try await SpatialAudioMix.render(url, style: .cinematic, intensity: 0.8, part: .speech)
-        let ambience = try await SpatialAudioMix.render(url, style: .cinematic, intensity: 0.8, part: .ambience)
-        #expect(mixed.frameCount == original.frameCount && original.frameCount > 1000)
-        #expect(removed.channelCount == 2 && removed.frameCount == original.frameCount)
-        #expect(speech.frameCount == original.frameCount && ambience.frameCount == original.frameCount)
-        let midpoint = original.frameCount / 2
-        let sample = midpoint..<(midpoint + 32)
-        let error = zip(zip(original.interleaved(sample), mixed.interleaved(sample)), removed.interleaved(sample))
-            .map { abs($0.0.0 - $0.0.1 - $0.1) }.max() ?? 0
-        #expect(error < 0.00001)
+    @Test(arguments: SpatialMixStyle.allCases)
+    func generatedStemsRenderEveryStereoOutput(style: SpatialMixStyle) async throws {
+        // Apple Audio Mix capture metadata is not writable by the editor.
+        // Stand in for its mix instructions with two independent PCM tracks,
+        // then exercise the actual asset reader, channel conversion and spool.
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let frames = 16_720
+        let span = CMTimeRange(start: .zero, duration: CMTime(value: Int64(frames), timescale: 48_000))
+        let composition = AVMutableComposition()
+        func addStem(_ name: String, _ samples: [[Float]]) async throws -> AVCompositionTrack {
+            let url = folder.appending(path: name + ".caf")
+            try TimelinePCM.write(AudioClip(samples: samples, sampleRate: 48_000), to: url)
+            let asset = AVURLAsset(url: url)
+            let sources = try await asset.loadTracks(withMediaType: .audio)
+            let source = try #require(sources.first)
+            let track = try #require(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+            try track.insertTimeRange(span, of: source, at: .zero)
+            return track
+        }
+        let foreground = (0..<frames).map { Float(0.25 * sin(Double($0) * 0.13)) }
+        let background = (0..<frames).map { Float(0.125 * cos(Double($0) * 0.07)) }
+        let speech = try await addStem("speech", [foreground, foreground.map { -$0 }])
+        let ambience = try await addStem("ambience", [background, background.map { $0 * 0.5 }])
+        let modes: (mix: CNSpatialAudioRenderingStyle, speech: CNSpatialAudioRenderingStyle, ambience: CNSpatialAudioRenderingStyle)
+        switch style {
+        case .cinematic: modes = (.cinematic, .cinematicForegroundStem, .cinematicBackgroundStem)
+        case .studio: modes = (.studio, .studioForegroundStem, .studioBackgroundStem)
+        case .inFrame: modes = (.inFrame, .inFrameForegroundStem, .inFrameBackgroundStem)
+        }
+
+        for part in SpatialMixPart.allCases {
+            var passes: [CNSpatialAudioRenderingStyle] = []
+            let result = try await SpatialAudioMix.render(style: style, intensity: 0.75, part: part) { mode, amount in
+                passes.append(mode)
+                let voice = AVMutableAudioMixInputParameters(track: speech)
+                let room = AVMutableAudioMixInputParameters(track: ambience)
+                // At zero intensity both stems remain untouched. The adjusted
+                // mix reduces the ambience. Each solo must fully mute its peer.
+                voice.setVolume(mode == modes.ambience ? 1 - amount : 1, at: .zero)
+                room.setVolume(mode == modes.ambience ? 1 : 1 - amount, at: .zero)
+                let mix = AVMutableAudioMix()
+                mix.inputParameters = [voice, room]
+                return try await SpatialAudioMix.decode(composition, tracks: [speech, ambience],
+                                                        settings: [AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2], mix: mix)
+            }
+            let expected: (passes: [CNSpatialAudioRenderingStyle], speech: Float, ambience: Float)
+            switch part {
+            case .original: expected = ([.standard], 1, 1)
+            case .enhanced: expected = ([modes.mix], 1, 0.25)
+            case .removed: expected = ([.standard, modes.mix], 0, 0.75)
+            case .speech: expected = ([modes.speech], 1, 0)
+            case .ambience: expected = ([modes.ambience], 0, 1)
+            }
+            #expect(passes == expected.passes)
+            try #require(result.channelCount == 2 && result.sampleRate == 48_000)
+            try #require(result.frameCount == frames)
+            for channel in 0..<2 {
+                let samples = result.samples(channel: channel, in: 0..<frames)
+                try #require(samples.allSatisfy { $0.isFinite })
+                let voice = expected.speech * (channel == 0 ? 1 : -1)
+                let room = expected.ambience * (channel == 0 ? 1 : 0.5)
+                var error: Float = 0
+                for i in 0..<frames {
+                    let reference = foreground[i] * voice + background[i] * room
+                    error = max(error, abs(samples[i] - reference))
+                }
+                #expect(error < 0.00001, "\(part.rawValue) channel \(channel + 1)")
+            }
+        }
     }
 
     @MainActor @Test func spatialControlsAndMinimumLayout() throws {

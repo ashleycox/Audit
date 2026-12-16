@@ -36,10 +36,10 @@ struct EditMacroView: View {
                 Button("New") { draft = EditMacro(name: "", script: "Selection\n"); status = "" }
                     .accessibilityIdentifier("macro.new")
             }
-            TextField("Macro name", text: $draft.name).accessibilityIdentifier("macro.name")
+            TextField("Macro name", text: $draft.name).shortcutField("macro.name")
             Text("Macro commands").font(.headline)
             TextEditor(text: $draft.script).font(.body.monospaced())
-                .accessibilityLabel("Macro commands").accessibilityIdentifier("macro.commands")
+                .accessibilityLabel("Macro commands").shortcutField("macro.commands")
                 .frame(height: 138).border(.separator)
             Text("Enter one command per line. Select audio with Selection, All, Range 100 800, Named Breath, Exclude Breath 2 or Expand 10.")
             Text("Use Gain -5, Normalize -1, Fade In, Fade Out, Mute, Invert, Reverse or Chain followed by its name. Finish with Cut to remove the selected audio.")

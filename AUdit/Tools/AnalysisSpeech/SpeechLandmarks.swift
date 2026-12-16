@@ -53,8 +53,8 @@ enum SpeechLandmarks {
         }
     }
 
-    private static func landmark(_ attributed: AttributedString, time: CMTimeRange, alternatives: [AttributedString],
-                                 locale: Locale, clock: AnalysisFrameClock) -> AudioLandmark? {
+    static func landmark(_ attributed: AttributedString, time: CMTimeRange, alternatives: [AttributedString],
+                         locale: Locale, clock: AnalysisFrameClock) -> AudioLandmark? {
         // Convert recognizer times back into the original source window before deriving caption and
         // word coordinates.
         guard let range = clock.frames(time) else { return nil }

@@ -2,8 +2,10 @@ import AVFAudio
 import Testing
 @testable import AUdit
 
-struct SpeechGeneratorAudioTests {
-    private static let systemVoices = Task {
+/// Voice discovery can block on the system registry. Keep that call off
+/// Swift's cooperative executor, even when a test runs on the main actor.
+enum TestSpeechVoices {
+    static let available = Task {
         await withCheckedContinuation { (result: CheckedContinuation<[AVSpeechSynthesisVoice], Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 result.resume(returning: AVSpeechSynthesisVoice.speechVoices())
@@ -11,17 +13,21 @@ struct SpeechGeneratorAudioTests {
         }
     }
 
-    private static var englishVoice: AVSpeechSynthesisVoice? {
+    // Prefer a standard English voice for the English phrases. The empty
+    // identifier asks the synthesizer for its default in other locales.
+    static var englishID: String {
         get async {
-            let english = await systemVoices.value.filter { $0.language == "en-US" }
-            return english.first { $0.name == "Samantha" } ?? english.first
+            let english = await available.value.filter { $0.language == "en-US" }
+            return (english.first { $0.name == "Samantha" } ?? english.first)?.identifier ?? ""
         }
     }
+}
 
+struct SpeechGeneratorAudioTests {
     @Test func voiceMenuIncludesEveryVoiceTheSystemExposes() async {
         // Derive the required voice IDs from the running system. Installed voices vary, so the test checks
         // inclusion and deduplication without requiring any specific optional voice.
-        let installed = Set(await Self.systemVoices.value.map(\.identifier))
+        let installed = Set(await TestSpeechVoices.available.value.map(\.identifier))
         let menu = await SpeechVoiceCatalog.available()
         #expect(installed.isSubset(of: Set(menu.map(\.id))))
         #expect(Set(menu.map(\.id)).count == menu.count)
@@ -32,11 +38,17 @@ struct SpeechGeneratorAudioTests {
         }
     }
 
-    @Test(.enabled { await systemVoices.value.contains { $0.identifier.hasPrefix("com.apple.siri.") } })
-    func exposedSiriVoiceProducesAudio() async throws {
-        let voice = try #require(await Self.systemVoices.value.first { $0.identifier.hasPrefix("com.apple.siri.") })
-        let result = try await SpeechAudio.synthesize("Test.", voiceID: voice.identifier, rate: 0.5)
-        #expect(result.interleaved(0..<result.frameCount).contains { abs($0) > 0.001 })
+    @Test func defaultAndExposedSiriVoicesProduceAudio() async throws {
+        // An empty identifier selects the system voice. Also exercise the
+        // Siri provider on systems that make it available to other apps.
+        var identifiers = [""]
+        if let siri = await TestSpeechVoices.available.value.first(where: { $0.identifier.hasPrefix("com.apple.siri.") }) {
+            identifiers.append(siri.identifier)
+        }
+        for identifier in identifiers {
+            let result = try await SpeechAudio.synthesize("Test.", voiceID: identifier, rate: 0.5)
+            #expect(result.interleaved(0..<result.frameCount).contains { abs($0) > 0.001 })
+        }
     }
 
     @Test(arguments: [(Float.nan, Float(1), Float(1)), (0.5, 0.49, 1), (0.5, 2.01, 1), (0.5, 1, 1.01)])
@@ -52,20 +64,17 @@ struct SpeechGeneratorAudioTests {
         }
     }
 
-    @Test(.enabled { await englishVoice != nil })
-    func zeroVolumeProducesSilentNonemptyAudio() async throws {
-        let voice = try #require(await Self.englishVoice)
-        let result = try await SpeechAudio.synthesize("Volume test.", voiceID: voice.identifier, rate: 0.6, pitch: 1.1, volume: 0)
+    @Test func zeroVolumeProducesSilentNonemptyAudio() async throws {
+        let result = try await SpeechAudio.synthesize("Volume test.", voiceID: TestSpeechVoices.englishID, rate: 0.6, pitch: 1.1, volume: 0)
         #expect(result.frameCount > 0)
         #expect(result.interleaved(0..<result.frameCount).allSatisfy { $0 == 0 })
     }
 
-    @Test(.enabled { await englishVoice != nil })
-    func longTextKeepsSpeechAfterTheFirstUtterance() async throws {
-        let voice = try #require(await Self.englishVoice)
-        let first = try await SpeechAudio.synthesize("One.", voiceID: voice.identifier, rate: 0.5)
+    @Test func longTextKeepsSpeechAfterTheFirstUtterance() async throws {
+        let voice = await TestSpeechVoices.englishID
+        let first = try await SpeechAudio.synthesize("One.", voiceID: voice, rate: 0.5)
         let text = "One." + String(repeating: " ", count: 5_000) + "Another sentence."
-        let result = try await SpeechAudio.synthesize(text, voiceID: voice.identifier, rate: 0.5)
+        let result = try await SpeechAudio.synthesize(text, voiceID: voice, rate: 0.5)
         try #require(result.frameCount > first.frameCount)
         #expect(result.interleaved(first.frameCount..<result.frameCount).contains { abs($0) > 0.001 })
     }
@@ -82,33 +91,43 @@ struct SpeechGeneratorAudioTests {
         }
     }
 
-    private static var additionalVoices: [SpeechVoiceChoice] {
-        get async { await SpeechVoiceCatalog.available().filter { SpeechVoiceCatalog.appKitIdentifier($0.id) != nil } }
+    /// The menu deduplicates voices shared by the two speech engines. Exercise
+    /// AppKit even on a stock system where no voice appears exclusively there.
+    private static func appKitVoiceID() async throws -> String {
+        let available = await withCheckedContinuation { (result: CheckedContinuation<[String], Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                result.resume(returning: AUditAppKitVoiceIdentifiers())
+            }
+        }
+        let english = await TestSpeechVoices.englishID
+        return try #require(available.first { $0 == english } ?? available.first { $0.hasPrefix("com.apple.") })
     }
 
-    @Test(.enabled { await !additionalVoices.isEmpty })
-    func additionalAppKitVoicesProduceAudiblePCM() async throws {
-        for voice in await Self.additionalVoices {
+    @Test func appKitVoicesProduceAudiblePCM() async throws {
+        let standard = try await Self.appKitVoiceID()
+        var identifiers = ["appkit:" + standard]
+        for voice in await SpeechVoiceCatalog.available() {
+            guard let rawID = SpeechVoiceCatalog.appKitIdentifier(voice.id) else { continue }
             #expect(SpeechVoiceCatalog.name(for: voice.id)?.isEmpty == false)
-            let clip = try await SpeechAudio.synthesize("Testing one two.", voiceID: voice.id, rate: 0.6,
-                                                        pitch: 1.2, volume: 0.75)
+            if rawID != standard { identifiers.append(voice.id) }
+        }
+        for voice in identifiers {
+            let clip = try await SpeechAudio.synthesize("Testing one two.", voiceID: voice, rate: 0.6,
+                                                       pitch: 1.2, volume: 0.75)
             #expect(clip.frameCount > 0)
             #expect(clip.interleaved(0..<clip.frameCount).contains { abs($0) > 0.001 })
         }
     }
 
-    @Test(.enabled { await !additionalVoices.isEmpty })
-    func zeroVolumeMutesAnAppKitVoice() async throws {
-        let voice = try #require(await Self.additionalVoices.first)
-        let clip = try await SpeechAudio.synthesize("Test", voiceID: voice.id, rate: 0.5, volume: 0)
+    @Test func zeroVolumeMutesAnAppKitVoice() async throws {
+        let voice = try await Self.appKitVoiceID()
+        let clip = try await SpeechAudio.synthesize("Test", voiceID: "appkit:" + voice, rate: 0.5, volume: 0)
         #expect(clip.frameCount > 0)
         #expect(clip.interleaved(0..<clip.frameCount).allSatisfy { $0 == 0 })
     }
 
-    @Test(.enabled { await !additionalVoices.isEmpty })
-    @MainActor func cancellingAppKitRenderingFinishesOnceAndRejectsLaterPassages() async throws {
-        let voice = try #require(await Self.additionalVoices.first)
-        let rawID = try #require(SpeechVoiceCatalog.appKitIdentifier(voice.id))
+    @Test @MainActor func cancellingAppKitRenderingFinishesOnceAndRejectsLaterPassages() async throws {
+        let rawID = try await Self.appKitVoiceID()
         let renderer = try AppKitSpeechVoice(identifier: rawID, rateFactor: 1)
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).appendingPathExtension("aiff")
         defer { try? FileManager.default.removeItem(at: url) }

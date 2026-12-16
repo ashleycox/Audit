@@ -37,14 +37,25 @@ enum SpatialAudioMix {
             throw ToolFailure.problem("Choose a recording with a spatial audio track and Apple Audio Mix metadata.")
         }
         let info = try await CNAssetSpatialAudioInfo(asset: asset)
+        return try await render(style: style, intensity: Float(intensity), part: part) { rendering, amount in
+            let mix = info.audioMix(effectIntensity: amount, renderingStyle: rendering)
+            return try await decode(asset, tracks: [info.defaultSpatialAudioTrack],
+                                    settings: info.assetReaderOutputSettings(for: .stereo), mix: mix)
+        }
+    }
+
+    /// Only the source knows how to construct its mix. Keep the choice of stem
+    /// and the two passes for removed audio independent of the capture format.
+    static func render(style: SpatialMixStyle, intensity: Float, part: SpatialMixPart,
+                       decode: (CNSpatialAudioRenderingStyle, Float) async throws -> AudioClip) async throws -> AudioClip {
         switch part {
-        case .original: return try await decode(asset, info, style: .standard, intensity: 0)
-        case .enhanced: return try await decode(asset, info, style: style.rendering, intensity: Float(intensity))
-        case .speech: return try await decode(asset, info, style: style.speech, intensity: 1)
-        case .ambience: return try await decode(asset, info, style: style.ambience, intensity: 1)
+        case .original: return try await decode(.standard, 0)
+        case .enhanced: return try await decode(style.rendering, intensity)
+        case .speech: return try await decode(style.speech, 1)
+        case .ambience: return try await decode(style.ambience, 1)
         case .removed:
-            let original = try await decode(asset, info, style: .standard, intensity: 0)
-            let mixed = try await decode(asset, info, style: style.rendering, intensity: Float(intensity))
+            let original = try await decode(.standard, 0)
+            let mixed = try await decode(style.rendering, intensity)
             return try difference(original: original, mixed: mixed)
         }
     }
@@ -71,18 +82,20 @@ enum SpatialAudioMix {
         return try spool.finish()
     }
 
-    private static func decode(_ asset: AVURLAsset, _ info: CNAssetSpatialAudioInfo,
-                               style: CNSpatialAudioRenderingStyle, intensity: Float) async throws -> AudioClip {
+    /// Read the mix as interleaved stereo PCM. Preserve any source-specific
+    /// settings supplied by Cinematic alongside the common PCM requirements.
+    static func decode(_ asset: AVAsset, tracks: [AVAssetTrack], settings: [String: Any],
+                       mix: AVAudioMix) async throws -> AudioClip {
         try Task.checkCancellation()
         let reader = try AVAssetReader(asset: asset)
-        var settings = info.assetReaderOutputSettings(for: .stereo)
+        var settings = settings
         settings[AVFormatIDKey] = kAudioFormatLinearPCM
         settings[AVLinearPCMIsFloatKey] = true
         settings[AVLinearPCMBitDepthKey] = 32
         settings[AVLinearPCMIsBigEndianKey] = false
         settings[AVLinearPCMIsNonInterleaved] = false
-        let output = AVAssetReaderAudioMixOutput(audioTracks: [info.defaultSpatialAudioTrack], audioSettings: settings)
-        output.audioMix = info.audioMix(effectIntensity: intensity, renderingStyle: style)
+        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
+        output.audioMix = mix
         guard reader.canAdd(output) else { throw AudioEditError.invalidFormat }
         let provider = reader.outputProvider(for: output)
         try reader.start()
