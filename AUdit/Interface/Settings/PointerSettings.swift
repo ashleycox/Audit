@@ -34,24 +34,24 @@ struct PointerSettings: View {
     @AppStorage("snap.priority") private var priority = EditSnap.Priority.automatic
 
     var body: some View {
-        Section("Snapping while dragging") {
+        SettingsSection(.snap) {
             ForEach(SnapControl.allCases, id: \.self) { SnapRow($0) }
             TextField("Grid interval (ms)", value: $grid, format: .number.grouping(.never))
-                .accessibilityIdentifier("snap.gridMS")
+                .settingIdentifier("snap.gridMS")
                 .onSubmit { grid = min(60_000, max(0.01, grid)) }
             Picker("Snap priority", selection: $priority) {
                 ForEach(EditSnap.Priority.allCases, id: \.self) { Text($0.rawValue) }
-            }.accessibilityIdentifier("snap.priority")
+            }.settingIdentifier("snap.priority")
             Text("Standard prefers waveform markers and the nearest timeline target. Tolerances are in screen points. Hold Option to ignore snapping.")
                 .font(.callout).foregroundStyle(.secondary)
         }
-        Section("Mouse and trackpad") {
+        SettingsSection(.pointer) {
             Picker("Pinch to zoom about", selection: $anchor) {
                 ForEach(PointerPolicy.Anchor.allCases, id: \.self) { Text($0.rawValue) }
-            }.accessibilityIdentifier("pointer.zoomAnchor")
+            }.settingIdentifier("pointer.zoomAnchor")
             Picker("Drag inside a selection", selection: $drag) {
                 ForEach(PointerPolicy.Drag.allCases, id: \.self) { Text($0.rawValue) }
-            }.accessibilityIdentifier("pointer.selectedDrag")
+            }.settingIdentifier("pointer.selectedDrag")
             SharedSetting("Drag threshold", pane: .editing, key: "pointer.dragThreshold") {
                 Picker("Drag threshold", selection: $threshold) {
                     Text("Standard").tag(0.0)
@@ -89,15 +89,17 @@ private struct SnapRow: View {
     var body: some View {
         HStack {
             Toggle(target.title, isOn: $enabled)
-                .accessibilityIdentifier(target.key)
+                .settingIdentifier(target.key)
                 .toggleStyle(.checkbox)
             Spacer()
-            TextField(target.radiusLabel, value: $radius, format: .number)
-                .labelsHidden().frame(width: 48)
-                .accessibilityLabel(target.radiusLabel)
-                .accessibilityIdentifier(target.key + ".radius")
-                .onSubmit { radius = min(40, max(1, radius)) }
-            Text("pt").foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                TextField(target.radiusLabel, value: $radius, format: .number)
+                    .labelsHidden().frame(width: 48).multilineTextAlignment(.trailing)
+                    .accessibilityLabel(target.radiusLabel)
+                    .accessibilityIdentifier(target.key + ".radius")
+                    .onSubmit { radius = min(40, max(1, radius)) }
+                Text("pt").foregroundStyle(.secondary)
+            }.projectSetting(target.key + ".radius")
         }
     }
 }

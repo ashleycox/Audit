@@ -65,8 +65,16 @@ import AudioToolbox
         let archive = root.appending(path: "Archive")
         for url in [take, archive] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
         defer { try? FileManager.default.removeItem(at: root) }
-        for name in ["Take.caf","Routes.json","Finished"] { try Data(name.utf8).write(to: take.appending(path: name)) }
-        try await TakeRecovery.archive(.init(id: take, date: .now, seconds: 0.1, bytes: 8, finished: true), under: archive)
+        // A byte-for-byte copy of a broken take does not prove that the
+        // source can be retired. Archive a real, recoverable test take.
+        let input = ArmedInput(track: UUID(), route: .init(source: .device("Input"), firstChannel: 0, channels: 1))
+        let routes = RecordingSession.TakeManifest(sampleRate: 48_000, routes: [input], offsets: [0], startFrame: 0)
+        try JSONEncoder().encode(routes).write(to: take.appending(path: "Routes.json"))
+        try TimelinePCM.write(.init(samples: [[0.5, -0.25]], sampleRate: 48_000), to: take.appending(path: "Take.caf"))
+        try Data().write(to: take.appending(path: "Finished"))
+        let recording = try #require(TakeRecovery.list(in: root).first)
+        #expect(recording.finished)
+        try await TakeRecovery.archive(recording, under: archive)
         let saved = archive.appending(path: "Take")
         try TakeRecovery.verify(take, copy: saved)
         try Data("edited".utf8).write(to: saved.appending(path: "Take.caf"))
@@ -286,7 +294,7 @@ extension WorkspacePreferencesTests {
         func control(_ key: String, action: String = "Activate") -> ShortcutTarget {
             ShortcutTarget(kind: "control", context: scope, name: key, action: action)
         }
-        for (pane, keys) in [(SettingsPane.templates, ["newTrack.linked", "newTrack.format", "newClip.overlap", "trackHeader.solo"]),
+        for (pane, keys) in [(SettingsPane.templates, ["newTrack.linked", "newTrack.format", "newClip.overlap"]),
                              (.effects, ["compare.match", "compare.tail", PreviewMeasurements.effectsKey])] {
             controller.navigation.show(pane)
             await Task.yield()
@@ -296,6 +304,9 @@ extension WorkspacePreferencesTests {
                 let target = control(key)
                 #expect(router.known.contains(target), "Not registered: \(key)")
                 #expect(available.contains { $0.target == target }, "Not available: \(key) in \(scope)")
+            }
+            if pane == .templates {
+                #expect(!available.contains { $0.target == control("trackHeader.solo") })
             }
             let key = try #require(keys.first)
             let target = control(key)
@@ -310,6 +321,7 @@ extension WorkspacePreferencesTests {
                                                       windowNumber: 0, context: nil, characters: "q",
                                                       charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12))
             #expect(router.handle(event, store: store, keyWindow: window))
+            await ShortcutDisclosure.pending(in: window)?.value
             #expect(defaults.bool(forKey: key))
             if inProject { #expect(!app.bool(forKey: key)) }
             if pane == .effects {

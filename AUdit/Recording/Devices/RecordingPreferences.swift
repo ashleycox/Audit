@@ -6,10 +6,19 @@ enum RecordingPreferences {
         defaults.data(forKey: dictation ? "dictationInput" : "recordingInput").flatMap { try? JSONDecoder().decode(RecordingRoute.self, from: $0) }
     }
 
+    /// The waveform's Tracks menu and the resulting first track must read
+    /// the same preference. A separate but unset project input means none.
+    static func newTrackInput(in defaults: UserDefaults) -> RecordingRoute? {
+        let separate = defaults.bool(forKey: "projectRecordingOwnInput")
+        let key = separate ? "projectRecordingInput" : "recordingInput"
+        guard let data = defaults.data(forKey: key),
+              let input = try? JSONDecoder().decode(RecordingRoute.self, from: data),
+              input.validProjectConfiguration, separate || input.validConfiguration else { return nil }
+        return input
+    }
+
     static func applyDefault(to track: inout TimelineTrack, defaults: UserDefaults = .standard) {
-        if defaults.bool(forKey: "projectRecordingOwnInput") {
-            track.input = defaults.data(forKey: "projectRecordingInput").flatMap { try? JSONDecoder().decode(RecordingRoute.self, from: $0) }
-        } else { track.input = route(in: defaults) }
+        track.input = newTrackInput(in: defaults)
         if track.input?.source.isHardware == true { track.monitorsInput = defaults.bool(forKey: "monitorNewTracks") }
         else { track.monitorsInput = false }
     }

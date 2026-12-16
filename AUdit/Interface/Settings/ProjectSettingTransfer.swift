@@ -53,6 +53,17 @@ import Foundation
             return sections[key]
         }
 
+        /// Earlier transfers stored the waveform Record button in Playback.
+        /// Accept its former section only when that key was explicitly in
+        /// the file. Replacing Playback alone today leaves Recording intact.
+        func section(_ key: String, from source: (sections: Set<SettingsPane>, values: [String: Any])) -> SettingsPane? {
+            if key == "recordButtonDictation", source.values[key] != nil,
+               !source.sections.contains(.recording), source.sections.contains(.transport) {
+                return .transport
+            }
+            return section(key)
+        }
+
         func accepts(_ key: String, value: Any) -> Bool {
             guard section(key) != nil, schema.accepts(key, value: value) else { return false }
             // Opaque data can carry a device, a bookmark or an entire library.
@@ -133,7 +144,7 @@ import Foundation
             throw TimelineFailure.invalid("This file contains an unsupported settings section.")
         }
         for (key, value) in values {
-            guard let section = index.section(key), sections.contains(section), index.accepts(key, value: value) else {
+            guard let section = index.section(key, from: (sections, values)), sections.contains(section), index.accepts(key, value: value) else {
                 throw TimelineFailure.invalid("Cannot import the setting “\(key)”. No settings were changed.")
             }
         }
@@ -144,7 +155,7 @@ import Foundation
     static func projectPayload(_ data: Data, panes: Set<SettingsPane>) throws -> Data? {
         let index = Index(.standard)
         let decoded = try decode(data, index: index)
-        let chosen = decoded.values.filter { pair in index.section(pair.key).map(panes.contains) == true }
+        let chosen = decoded.values.filter { pair in index.section(pair.key, from: decoded).map(panes.contains) == true }
         if let issue = missingDependencies(chosen).first { throw TimelineFailure.invalid(issue) }
         return chosen.isEmpty ? nil : try encoded(chosen)
     }
@@ -170,7 +181,7 @@ import Foundation
         let index = Index(preferences.defaults)
         let decoded = try decode(data, index: index)
         let chosen = panes.intersection(decoded.sections)
-        func includes(_ key: String) -> Bool { index.section(key).map(chosen.contains) == true }
+        func includes(_ key: String) -> Bool { index.section(key, from: decoded).map(chosen.contains) == true }
         var incoming = decoded.values.filter { includes($0.key) }
         let original = preferences.explicitValues
         // A merge can update a starting choice. It must never overwrite

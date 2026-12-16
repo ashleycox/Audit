@@ -31,53 +31,51 @@ struct AnalysisSettings: View {
             guard value.isFinite else { return }
             number.wrappedValue = min(limits.upperBound, max(limits.lowerBound, value))
         }), format: .number.grouping(.never).precision(.fractionLength(0...6)))
-            .accessibilityIdentifier(key)
+            .settingIdentifier(key)
     }
 
     var body: some View {
         Form {
             Section("Editor pane") {
                 Toggle("Always place analysis below the editor", isOn: $belowEditor)
-                    .accessibilityIdentifier("analysis.paneBelowEditor")
+                    .settingIdentifier("analysis.paneBelowEditor")
                 Toggle("Show finding ranges on waveforms and tracks", isOn: $highlightFinding)
-                    .accessibilityIdentifier("analysis.highlightFinding")
-            }
-            Section("VoiceOver") {
+                    .settingIdentifier("analysis.highlightFinding")
                 Toggle("Announce completed analyses", isOn: $announceResults)
-                    .accessibilityIdentifier("analysis.announceResults")
+                    .settingIdentifier("analysis.announceResults")
             }
-            Section("Finding auditions") {
-                Toggle("Start auditions with Dialogue Focus", isOn: $focus).accessibilityIdentifier("analysis.dialogueFocus")
+            SettingsSection(.findingPreview) {
+                Toggle("Start auditions with Dialogue Focus", isOn: $focus).settingIdentifier("analysis.dialogueFocus")
                 value("Lead-in (seconds)", "analysis.leadIn", $leadIn, 0...10, step: 0.1)
                 value("Lead-out (seconds)", "analysis.leadOut", $leadOut, 0...10, step: 0.1)
             }
             AnalysisRecipeSettings()
-            Section("Search and repeated takes") {
+            SettingsSection(.search) {
                 Picker("Sound similarity processing", selection: $processor) {
                     ForEach(SoundFeatureProcessor.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-                }.accessibilityIdentifier("analysis.soundProcessor")
+                }.settingIdentifier("analysis.soundProcessor")
                 percent("Sound similarity", "analysis.soundSimilarity", $soundScore)
                 percent("Topic similarity", "analysis.topicSimilarity", $topicScore)
                 Stepper("Minimum repeated words: \(takeWords)", value: $takeWords, in: 2...8)
-                    .accessibilityIdentifier("analysis.takeWords")
+                    .settingIdentifier("analysis.takeWords")
                 Stepper("Ranked search results: \(limit)", value: $limit, in: 1...200)
-                    .accessibilityIdentifier("analysis.resultLimit")
+                    .settingIdentifier("analysis.resultLimit")
             }
             ForEach(DetectionTool.allCases, id: \.self) { DetectionSettings($0) }
-            Section("Recording quality") {
+            SettingsSection(.quality) {
                 value("Loudest passage window (seconds)", "analysis.loudnessWindow", $loudnessWindow, 0.05...10, step: 0.05)
                 value("Minimum dropout (milliseconds)", "analysis.dropoutMinimumMS", $dropout, 1...500)
                 Stepper(value: $overload, in: 1...128) {
                     LabeledContent("Minimum consecutive full-scale frames", value: overload.formatted())
                 }.accessibilityLabel("Minimum consecutive full-scale frames").accessibilityValue(overload.formatted())
-                    .accessibilityIdentifier("analysis.overloadMinimumFrames")
+                    .settingIdentifier("analysis.overloadMinimumFrames")
                 value("Significant level change (dB)", "analysis.transitionDecibels", $transition, 1...60)
                 value("Channel imbalance (dB)", "analysis.imbalanceDecibels", $imbalance, 1...60)
             }
-            Section("Align Recording and Restore Speed") {
+            SettingsSection(.timing) {
                 Picker("Analysis channel", selection: $channel) {
                     ForEach(1...32, id: \.self) { Text("Channel \($0)").tag($0) }
-                }.accessibilityIdentifier("timing.channel")
+                }.settingIdentifier("timing.channel")
                 timingValue("Reference tone (Hz)", "timing.frequency", $frequency, SpeedMeasurement.referenceRange)
                 timingValue("Match interval (seconds)", "timing.interval", $interval, 0.1...600)
                 timingValue("Search either side (seconds)", "timing.search", $search, 0.001...30)
@@ -95,7 +93,7 @@ struct AnalysisSettings: View {
             LabeledContent(label, value: number.wrappedValue.formatted(.percent))
         }.accessibilityLabel(label)
             .accessibilityValue(number.wrappedValue.formatted(.percent))
-            .accessibilityIdentifier(key)
+            .settingIdentifier(key)
     }
 
     private func value(_ label: String, _ key: String, _ number: Binding<Double>, _ limits: ClosedRange<Double>, step: Double = 1) -> some View {
@@ -103,6 +101,6 @@ struct AnalysisSettings: View {
             LabeledContent(label, value: number.wrappedValue.formatted(.number.precision(.fractionLength(0...2))))
         }.accessibilityLabel(label)
             .accessibilityValue(number.wrappedValue.formatted(.number.precision(.fractionLength(0...2))))
-            .accessibilityIdentifier(key)
+            .settingIdentifier(key)
     }
 }

@@ -4,67 +4,86 @@ struct GeneralSettings: View {
     let defaults: UserDefaults
     let shortcuts: ShortcutStore
     var includesShortcuts = true
-    @AppStorage("launchAction") private var launch = "sound"
+    @AppStorage(DocumentLaunchAction.key) private var launch = DocumentLaunchAction.choice
     // Startup determines which document to open, while the initial focus preference
     // determines the first responder when a document window is shown.
     @AppStorage("initialEditorFocus") private var focus = "editor"
     @AppStorage("warnAboutLayeredAudioSave") private var warnLayers = true
+    @FocusState private var focusedWarning: WarningPreference?
     var speech = EditorSpeech()
-    @State private var restored = false
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
+
+    @AppStorage("recoveryDelay") private var delay = 60
 
     var body: some View {
         Form {
-            SharedSetting("When opening AUdit without a document", pane: .general, key: "launchAction") {
+            SharedSetting("When opening AUdit without a document", pane: .general, key: DocumentLaunchAction.key) {
                 Picker("When opening AUdit without a document", selection: $launch) {
-                    Text("New sound").tag("sound")
-                    Text("New project").tag("project")
-                    Text("Open a file").tag("open")
-                    Text("No document").tag("none")
-                }
+                    ForEach(DocumentLaunchAction.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.accessibilityIdentifier(DocumentLaunchAction.key)
             }
             Picker("Initial keyboard focus", selection: $focus) {
                 Text("Editor").tag("editor")
                 Text("First available control").tag("first")
-            }
+            }.settingIdentifier("initialEditorFocus")
             Section("Warnings") {
                 Toggle("Warn before saving a layered sound as a mix", isOn: $warnLayers)
-                    .accessibilityIdentifier(WarningPreference.layeredAudioSave.rawValue)
+                    .focused($focusedWarning, equals: .layeredAudioSave)
+                    .settingIdentifier(WarningPreference.layeredAudioSave.rawValue)
                 let overridden = navigation?.project?.overrides(key: WarningPreference.layeredAudioSave.rawValue) == true
-                Text(includesShortcuts ? "Applies on this Mac unless a project has its own choice." :
-                        overridden ? "Set in this project." : "Inherited from AUdit Settings.")
-                    .font(.callout).foregroundStyle(.secondary)
                 if !warnLayers {
-                    LabeledContent("Save mix warning is off") {
-                        Button("Restore Save Mix Warning") {
-                            warnLayers = true
-                            speech.speak("Save mix warning restored")
-                        }.accessibilityIdentifier("settingReview.warnMix")
-                    }
+                    Button("Restore Save Mix Warning") {
+                        warnLayers = true
+                        // The button disappears once its warning is back on.
+                        focusedWarning = .layeredAudioSave
+                        speech.speak("Save mix warning restored")
+                    }.accessibilityIdentifier("settingReview.warnMix")
                 }
                 if includesShortcuts {
                     Toggle("Warn about VoiceOver shortcut conflicts", isOn: Binding(get: {
                         shortcuts.warnAboutVoiceOverShortcuts
                     }, set: { shortcuts.warnAboutVoiceOverShortcuts = $0 }))
+                    .focused($focusedWarning, equals: .voiceOverShortcut)
                     .accessibilityIdentifier(WarningPreference.voiceOverShortcut.rawValue)
                     if !shortcuts.warnAboutVoiceOverShortcuts {
-                        LabeledContent("Shortcut warning is off on this Mac") {
-                            Button("Restore Shortcut Warning") {
-                                shortcuts.warnAboutVoiceOverShortcuts = true
-                                speech.speak("Shortcut warning restored")
-                            }.accessibilityIdentifier("settingReview.warnKeys")
-                        }
+                        Button("Restore Shortcut Warning") {
+                            shortcuts.warnAboutVoiceOverShortcuts = true
+                            focusedWarning = .voiceOverShortcut
+                            speech.speak("Shortcut warning restored")
+                        }.accessibilityIdentifier("settingReview.warnKeys")
                     }
                 }
-                LabeledContent(includesShortcuts ? "All warnings on this Mac" : "Save mix warning in this project") {
-                    Button("Reset Warnings") {
-                        if includesShortcuts { WarningPreference.reset(in: defaults, shortcuts: shortcuts) }
-                        else { defaults.removeObject(forKey: "warnAboutLayeredAudioSave") }
-                        restored = true
-                        speech.speak("Warnings reset")
-                    }.accessibilityIdentifier("settings.resetWarnings")
+                Button("Reset Warnings") {
+                    // Restore focus to a switch that changed, since the reset
+                    // button itself becomes unavailable on success.
+                    let restoreFocus: WarningPreference = includesShortcuts && warnLayers ? .voiceOverShortcut : .layeredAudioSave
+                    if let navigation {
+                        navigation.reset(navigation.entries.filter { WarningPreference(rawValue: $0.key) != nil && navigation.changed($0) })
+                    } else if includesShortcuts {
+                        WarningPreference.reset(in: defaults, shortcuts: shortcuts)
+                    } else {
+                        defaults.removeObject(forKey: WarningPreference.layeredAudioSave.rawValue)
+                    }
+                    focusedWarning = restoreFocus
+                    speech.speak(includesShortcuts ? "Warnings reset" : "Using the AUdit warning setting")
                 }
-                if restored { Text(includesShortcuts ? "Warnings reset." : "Using the AUdit warning setting.").foregroundStyle(.secondary) }
+                .accessibilityIdentifier("settings.resetWarnings")
+                .disabled(includesShortcuts ? warnLayers && shortcuts.warnAboutVoiceOverShortcuts : !overridden)
+                .helpTag(includesShortcuts ? "Restore both warnings on this Mac." : "Use the save mix warning setting from AUdit.")
+            }
+            Section("Recovery") {
+                TextField("Document recovery interval (seconds)", value: $delay, format: .number)
+                    .settingIdentifier("recoveryDelay")
+                    .onSubmit { delay = min(3600, max(5, delay)) }
+                    // Update the live NSDocumentController as well as the persisted value.
+                    // Autosave scheduling already in use should see the same supported
+                    // interval.
+                    .onChange(of: delay) {
+                        if defaults === UserDefaults.standard {
+                            NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay)))
+                        }
+                    }
+                ArchivedTakeFields(defaults: defaults)
             }
         }
         .formStyle(.grouped)

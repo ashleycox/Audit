@@ -3,13 +3,15 @@ import SwiftUI
 /// Used by both Settings and export windows. Each export edits its own copy.
 struct EncoderSettingsFields: View {
     @Binding var settings: EncoderSettings
+    let compact: Bool
     var prerequisite: (id: String, message: String)?
     var reveal: EncoderReveal?
     var scrollTo: ((String) -> Void)?
 
-    init(settings: Binding<EncoderSettings>, prerequisite: (id: String, message: String)? = nil,
+    init(settings: Binding<EncoderSettings>, compact: Bool = false, prerequisite: (id: String, message: String)? = nil,
          reveal: EncoderReveal? = nil, scrollTo: ((String) -> Void)? = nil) {
         _settings = settings
+        self.compact = compact
         self.prerequisite = prerequisite
         self.reveal = reveal
         self.scrollTo = scrollTo
@@ -26,7 +28,15 @@ struct EncoderSettingsFields: View {
             }
     }
 
+    /// In Export Audio the initial view edits only the most common output
+    /// quality controls. Both presentations bind to the same encoder draft.
     @ViewBuilder private var fields: some View {
+        if !compact { conversion }
+        quality
+        if !compact { metadata }
+    }
+
+    @ViewBuilder private var conversion: some View {
         if settings.encoding != .opus {
             Picker("Sample rate", selection: $settings.sampleRate) {
                 Text("Match sound").tag(0)
@@ -50,13 +60,16 @@ struct EncoderSettingsFields: View {
             Text("Stereo").tag(2)
         }
         .encoderField("encoder.channels")
+    }
+
+    @ViewBuilder private var quality: some View {
         if !settings.sampleTypes.isEmpty {
             Picker("Sample format", selection: $settings.sampleType) {
                 ForEach(settings.sampleTypes, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .encoderField("encoder.sampleFormat")
                 .accessibilityHint(prerequisite?.id == "encoder.sampleFormat" ? prerequisite?.message ?? "" : "")
-            if settings.sampleType != .float32 && settings.sampleType != .float64 {
+            if !compact, settings.sampleType != .float32 && settings.sampleType != .float64 {
                 Toggle("Dither when reducing integer precision", isOn: $settings.dither)
                     .toggleStyle(.checkbox)
                     .accessibilityLabel("Dither when reducing integer precision").encoderField("encoder.dither")
@@ -102,6 +115,9 @@ struct EncoderSettingsFields: View {
                 }.encoderField("encoder.vorbis.quality")
             }
         }
+    }
+
+    @ViewBuilder private var metadata: some View {
         Toggle("Include text tags", isOn: $settings.includeTags)
             .toggleStyle(.checkbox)
             .accessibilityLabel("Include text tags").encoderField("encoder.includeTags")
@@ -151,16 +167,25 @@ struct EncoderReveal: Equatable {
 
 extension EnvironmentValues {
     @Entry var exportCorrection: ExportCorrection? = nil
+    // Each format stores independent overrides for these shared fields.
+    @Entry var settingsEncoding: AudioEncoding? = nil
 }
 
 private struct EncoderField: ViewModifier {
     let id: String
     @Environment(\.exportCorrection) private var correction
+    @Environment(\.settingsEncoding) private var format
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
-        content.accessibilityIdentifier(id).id(id).focused($focused)
+        let field = content.accessibilityIdentifier(id).focused($focused)
             .onAppear { if correction?.field == id { focused = true } }
+        if let format {
+            field.frame(maxWidth: .infinity, alignment: .leading)
+                .projectSetting(EncoderSettings.key(format) + "." + id).id(id)
+        } else {
+            field.id(id)
+        }
     }
 }
 

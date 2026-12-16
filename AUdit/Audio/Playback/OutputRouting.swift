@@ -26,7 +26,7 @@ enum OutputRouting {
 
     static func choose(_ uid: String, from devices: [OutputDevice], system: AudioDeviceID, fallback: Bool) throws -> OutputDevice {
         if let preferred = devices.first(where: { $0.id == uid }) { return preferred }
-        guard uid.isEmpty || fallback else { throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio Devices & Monitoring in Settings.") }
+        guard uid.isEmpty || fallback else { throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio in Settings.") }
         guard let output = devices.first(where: { $0.device == system }) else { throw TimelineFailure.invalid("The Mac has no available audio output.") }
         return output
     }
@@ -76,12 +76,12 @@ enum OutputRouting {
 
         func resolve(_ lookup: (String) throws -> AudioDeviceID?) throws -> Route {
             if unresolved && !fallback {
-                throw TimelineFailure.invalid("Map “\(role ?? "Output")” on this Mac in Audio Devices & Monitoring.")
+                throw TimelineFailure.invalid("Map “\(role ?? "Output")” on this Mac in Audio.")
             }
             guard !uid.isEmpty else { return Route(pair: pair, buffer: buffer) }
             if let device = try lookup(uid) { return Route(device: device, pair: pair, buffer: buffer) }
             guard fallback else {
-                throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio Devices & Monitoring in Settings.")
+                throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio in Settings.")
             }
             return Route(buffer: buffer)
         }
@@ -113,7 +113,7 @@ enum OutputRouting {
         guard let device = devices.first(where: { $0.device == (selected.device ?? system) }),
               selected.pair == 0 || selected.pair < device.channels,
               EquipmentRole.bindings(defaults).verifiedMonitor == .init(uid: device.id, first: selected.pair) else {
-            throw TimelineFailure.invalid("Confirm the live monitoring output and channels in Audio Devices & Monitoring before enabling an input monitor.")
+            throw TimelineFailure.invalid("Confirm the live monitoring output and channels in Audio before enabling an input monitor.")
         }
         return Route(device: device.device, pair: selected.pair, buffer: selected.buffer)
     }

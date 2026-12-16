@@ -11,7 +11,6 @@ struct WaveformLayoutSettings: View {
     @AppStorage("amplitudeRuler") private var amplitude = "hidden"
     @AppStorage("showSelectionControls") private var selection = true
     @AppStorage("showEditorTransport") private var transport = true
-    @AppStorage("layout.projectControls") private var projectControls = true
     @AppStorage(WaveformWindowLayout.overview) private var projectOverview = false
     @AppStorage(WaveformWindowLayout.inspector) private var inspector = false
     @AppStorage(WaveformWindowLayout.analysis) private var analysis = false
@@ -43,50 +42,50 @@ struct WaveformLayoutSettings: View {
     private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Picker("Channel arrangement", selection: $arrangement) {
-            Text("Stacked channels").tag("stacked")
-            Text("Overlaid channels").tag("overlay")
+        SettingsSection(.channels) {
+            Picker("Channel arrangement", selection: $arrangement) {
+                Text("Stacked channels").tag("stacked")
+                Text("Overlaid channels").tag("overlay")
+            }.settingIdentifier("channelArrangement")
+            Picker("Time ruler", selection: $units) {
+                Text("Minutes and seconds").tag("time")
+                Text("Seconds").tag("seconds")
+                Text("Sample frames").tag("frames")
+                Text("Timecode").tag("timecode")
+            }.settingIdentifier("rulerUnits")
+            Picker("Amplitude ruler", selection: $amplitude) {
+                Text("Hidden").tag("hidden")
+                Text("Linear").tag("linear")
+                Text("Decibels full scale").tag("db")
+            }.settingIdentifier("amplitudeRuler")
+            Toggle("Open documents at a fixed zoom", isOn: $openingCustom).settingIdentifier("openingZoomCustom")
+            if openingCustom {
+                TextField("Opening view (seconds)", value: $openingSeconds, format: .number)
+                    .settingIdentifier("openingZoomSeconds")
+                    .onSubmit { openingSeconds = min(3600, max(0.001, openingSeconds)) }
+            }
+            Picker("Playhead scrolling", selection: $follow) {
+                ForEach(FollowPlayhead.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.settingIdentifier("followPlayhead")
+            Picker("Overview height", selection: $overviewHeight) {
+                Text("Automatic").tag(0)
+                ForEach([22, 36, 48, 64, 96], id: \.self) { Text("\($0) points").tag($0) }
+            }.settingIdentifier("overviewHeight")
         }
-        Picker("Time ruler", selection: $units) {
-            Text("Minutes and seconds").tag("time")
-            Text("Seconds").tag("seconds")
-            Text("Sample frames").tag("frames")
-            Text("Timecode").tag("timecode")
-        }
-        Picker("Amplitude ruler", selection: $amplitude) {
-            Text("Hidden").tag("hidden")
-            Text("Linear").tag("linear")
-            Text("Decibels full scale").tag("db")
-        }
-        Toggle("Open documents at a fixed zoom", isOn: $openingCustom).accessibilityIdentifier("openingZoomCustom")
-        if openingCustom {
-            TextField("Opening view (seconds)", value: $openingSeconds, format: .number)
-                .accessibilityIdentifier("openingZoomSeconds")
-                .onSubmit { openingSeconds = min(3600, max(0.001, openingSeconds)) }
-        }
-        Picker("Playhead scrolling", selection: $follow) {
-            ForEach(FollowPlayhead.allCases, id: \.self) { Text($0.title).tag($0) }
-        }.accessibilityIdentifier("followPlayhead")
-        Picker("Overview height", selection: $overviewHeight) {
-            Text("Automatic").tag(0)
-            ForEach([22, 36, 48, 64, 96], id: \.self) { Text("\($0) points").tag($0) }
-        }.accessibilityIdentifier("overviewHeight")
-        MeterProfileSettings()
-        Section("Window layout") {
-            Toggle("Show Transport Controls", isOn: $transport).accessibilityIdentifier("showEditorTransport")
-            Toggle("Show Selection Controls", isOn: $selection).accessibilityIdentifier("showSelectionControls")
-            Toggle("Show project controls", isOn: $projectControls).accessibilityIdentifier("layout.projectControls")
-            Toggle("Show project overview", isOn: $projectOverview).accessibilityIdentifier(WaveformWindowLayout.overview)
-            Toggle("Open the project inspector", isOn: $inspector).accessibilityIdentifier(WaveformWindowLayout.inspector)
-            Toggle("Open the Analysis pane", isOn: $analysis).accessibilityIdentifier(WaveformWindowLayout.analysis)
+        SettingsSection(.windowLayout) {
+            Toggle("Show Transport Controls", isOn: $transport).settingIdentifier("showEditorTransport")
+            Toggle("Show Selection Playback Controls", isOn: $selection).settingIdentifier("showSelectionControls")
+            Toggle("Show project overview", isOn: $projectOverview).settingIdentifier(WaveformWindowLayout.overview)
+            Toggle("Open the inspector", isOn: $inspector).settingIdentifier(WaveformWindowLayout.inspector)
+            Toggle("Open the Analysis pane", isOn: $analysis).settingIdentifier(WaveformWindowLayout.analysis)
             Button("Restore Visible Controls") {
                 WaveformWindowLayout.restoreControls(in: defaults)
                 navigation?.owner?.trackHeadersVisible = true
                 navigation?.owner?.panels.overview = true
             }.accessibilityIdentifier("layout.restore")
         }
-        Section("Saved layouts on this Mac") {
-            TextField("Layout name", text: $name)
+        SettingsSection(.savedLayouts) {
+            TextField("Layout name", text: $name).shortcutField("layout.name")
             Text("Save a layout for use in any document. Restore it to apply its settings here.")
                 .foregroundStyle(.secondary).font(.callout)
             HStack {
@@ -100,9 +99,14 @@ struct WaveformLayoutSettings: View {
                             }
                         }
                     }
-                }.disabled(library.isEmpty && earlier.isEmpty || lostOwner)
+                }.disabled(library.isEmpty && earlier.isEmpty || lostOwner).accessibilityIdentifier("layout.restoreMenu")
                 Button("Remove Layout") { var updated = library; updated.removeValue(forKey: cleanName); store(updated) }
                     .disabled(library[cleanName] == nil)
+            }
+            if let navigation, navigation.project != nil, defaults.data(forKey: WaveformWindowLayout.toolbar) != nil {
+                LabeledContent("Saved toolbar buttons", value: navigation.project?.overrides(key: WaveformWindowLayout.toolbar) == true
+                               ? "Project override" : "Inherited from AUdit")
+                    .projectSetting(WaveformWindowLayout.toolbar)
             }
         }
     }

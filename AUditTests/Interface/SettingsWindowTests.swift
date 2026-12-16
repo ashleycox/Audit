@@ -134,8 +134,166 @@ struct SettingsWindowTests {
         let transport = try #require(controls.first { $0.target == ShortcutTarget(kind: "control", context: "AUdit Settings",
                                                                                   name: "settings.transport", action: "Activate") })
         #expect(transport.perform())
-        #expect(window.title == "Transport")
+        #expect(window.title == "Playback")
         #expect(window.identifier?.rawValue == "AUdit.Surface.AUdit Settings")
         #expect(SettingsWindowController(defaults: defaults).selectedPane == .transport)
+    }
+}
+
+extension SettingsWindowTests {
+    @Test(arguments: [false, true])
+    func playbackChannelPickerIsAssignableBeforeEitherSettingsWindowOpens(_ forProject: Bool) throws {
+        let scope = forProject ? "Project Settings" : "AUdit Settings"
+        let target = ShortcutTarget(kind: "control", context: scope, name: PlaybackChannelMode.key, action: "Activate")
+        let router = InterfaceShortcuts()
+        router.register(SettingsReviewShortcuts.targets)
+        #expect(router.known.contains(target))
+
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(SettingsPane.devices.rawValue, forKey: "lastSettingsPane")
+        let project = forProject ? ProjectPreferences(application: defaults, suite: suite) : nil
+        let settings = SettingsWindowController(defaults: project?.defaults ?? defaults, project: project)
+        let window = try #require(settings.window)
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(settings.selectedPane == .devices)
+        #expect(router.controls(in: window).contains { $0.target == target && $0.enabled })
+    }
+
+    @Test func sharedGroupUsesItsProjectButtonAndKeepsOldPickerBindingsDistinct() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(SettingsPane.general.rawValue, forKey: "lastSettingsPane")
+        let project = ProjectPreferences(application: defaults, suite: suite)
+        let router = InterfaceShortcuts()
+        router.register(SettingsReviewShortcuts.targets)
+        func button(_ name: String) -> ShortcutTarget {
+            ShortcutTarget(kind: "control", context: "Project Settings", name: name, action: "Activate")
+        }
+        let link = button("launchAction")
+        #expect(router.known.contains(link))
+        let settings = SettingsWindowController(defaults: project.defaults, project: project)
+        let window = try #require(settings.window)
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let controls = router.controls(in: window)
+        let open = try #require(InterfaceShortcuts.match([button("PopUpButton")], in: controls))
+        #expect(open.target == link && open.enabled)
+        let focus = try #require(InterfaceShortcuts.match([button("PopUpButton (2)")], in: controls))
+        #expect(focus.target == button("initialEditorFocus"))
+    }
+
+    @Test func olderSettingsBindingStillChangesTheVisibleSwitch() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ShortcutStore(defaults: defaults)
+        defaults.set(SettingsPane.editing.rawValue, forKey: "lastSettingsPane")
+        defaults.set(true, forKey: "closeGapAfterDelete")
+        let original = ShortcutTarget(kind: "control", context: "AUdit Settings", name: "Switch", action: "Activate")
+        try store.assign(.init("q"), to: original, replacingConflict: true)
+        let settings = SettingsWindowController(defaults: defaults)
+        let window = try #require(settings.window)
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let router = InterfaceShortcuts()
+        let availability = ShortcutAvailability(windows: [window], editor: nil, menus: nil, router: router)
+        #expect(availability.reason(original) == nil)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+                                                 isARepeat: false, keyCode: 12))
+        #expect(router.handle(event, store: store, keyWindow: window))
+        #expect(!defaults.bool(forKey: "closeGapAfterDelete"))
+        #expect(!defaults.bool(forKey: "classicMouse"))
+    }
+
+    @Test func unavailableShortcutIncludesTheDisabledControlsHelp() throws {
+        let button = NSButton(title: "Remove", target: nil, action: nil)
+        button.setAccessibilityIdentifier("remove")
+        button.isEnabled = false
+        button.setAccessibilityHelp("Select a marker first.")
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 240, height: 80),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = "Test Markers"
+        window.contentView?.addSubview(button)
+        button.sizeToFit()
+        let router = InterfaceShortcuts()
+        let target = ShortcutTarget(kind: "control", context: router.context(for: window), name: "remove", action: "Activate")
+        let availability = ShortcutAvailability(windows: [window], editor: nil, menus: nil, router: router)
+        #expect(availability.reason(target) == "Select a marker first.")
+        let action = try #require(InterfaceShortcuts.match([target], in: router.controls(in: window)))
+        #expect(!action.perform())
+    }
+
+    @Test(arguments: [false, true])
+    func directShortcutRevealsAnUnopenedSettingWithoutChangingIt(_ custom: Bool) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ShortcutStore(defaults: defaults)
+        let router = InterfaceShortcuts()
+        router.register(SettingsReviewShortcuts.targets)
+        if custom { defaults.set(0.75, forKey: "sample.jump") }
+        let name = "search.sample.jump"
+        let target = ShortcutTarget(kind: "control", context: "AUdit Settings", name: name, action: "Activate")
+        #expect(router.known.contains(target))
+        #expect(!router.known.contains(ShortcutTarget(kind: "control", context: "Project Settings",
+                                                      name: "search.shortcutLibrary.v1", action: "Activate")))
+        try store.assign(.init("q"), to: target, replacingConflict: true)
+        defaults.set(SettingsPane.general.rawValue, forKey: "lastSettingsPane")
+        let controller = SettingsWindowController(defaults: defaults)
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+                                               isARepeat: false, keyCode: 12))
+        #expect(router.handle(event, store: store, keyWindow: window))
+        await controller.navigation.revealTask?.value
+        #expect(controller.selectedPane == .editing)
+        #expect(controller.navigation.reveal?.key == "sample.jump")
+        // AppStorage registers a fallback when SwiftUI builds the pane.
+        // Only a value written to the persistent domain is an edit.
+        let saved = defaults.persistentDomain(forName: suite)?["sample.jump"] as? Double
+        #expect(saved == (custom ? 0.75 : nil))
+        let controls = router.controls(in: window)
+        let field = ShortcutTarget(kind: "control", context: "AUdit Settings", name: "sample.jump", action: "Focus")
+        #expect(controls.contains { $0.target == field } && router.known.contains(field))
+    }
+}
+
+extension SettingsWindowTests {
+    /// A layout pass alone does not reproduce AppKit's deferred window updates.
+    /// Render the content, then release the owner just as a completed test does.
+    @Test func renderedWindowsAreReleasedAfterTheirOwnerCloses() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let windows = NSHashTable<NSWindow>.weakObjects()
+        for _ in 0..<3 {
+            let controller = SettingsWindowController(defaults: defaults)
+            let window = try #require(controller.window)
+            defer { controller.close() }
+            windows.add(window)
+            let view = try #require(window.contentView)
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+        }
+
+        // The last display update can outlive close(). Wait for actual
+        // release, without depending on how many event turns the host needs.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while windows.anyObject != nil, ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            await withCheckedContinuation { continuation in
+                RunLoop.main.perform { continuation.resume() }
+            }
+        }
+        #expect(windows.allObjects.isEmpty)
     }
 }

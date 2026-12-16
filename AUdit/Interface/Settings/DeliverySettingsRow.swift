@@ -14,6 +14,8 @@ struct DeliverySettingsRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Button("Edit \(format.displayName) Delivery Specification…") { editing = true }
                 .accessibilityIdentifier(DeliverySpecification.key(format))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .projectSetting(DeliverySpecification.key(format))
             Text(current.summary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Export Audio checks these limits when verification is on. The limits don’t convert or adjust the audio.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

@@ -179,7 +179,7 @@ struct SettingsTransferView: View {
                     return
                 }
                 try ProjectSettingTransfer.apply(data, to: project, panes: selected, replacing: replacing)
-                model.resetRevision += 1
+                model.refreshFormAfterReset()
                 dismiss()
             } else if let exportData {
                 let panel = NSSavePanel()

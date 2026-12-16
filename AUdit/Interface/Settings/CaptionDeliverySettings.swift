@@ -12,23 +12,23 @@ struct CaptionDeliverySettings: View {
     @AppStorage("caption.format") private var format = CaptionFile.Format.srt
 
     var body: some View {
-        Section("Caption delivery") {
+        SettingsSection(.delivery) {
             Stepper("Maximum lines: \(lines)", value: $lines, in: 1...12)
-                .accessibilityLabel("Maximum lines").accessibilityIdentifier("caption.lines")
+                .accessibilityLabel("Maximum lines").settingIdentifier("caption.lines")
             Stepper("Characters per line: \(characters)", value: $characters, in: 1...240)
-                .accessibilityLabel("Characters per line").accessibilityIdentifier("caption.characters")
+                .accessibilityLabel("Characters per line").settingIdentifier("caption.characters")
             number("Reading speed (characters/s)", key: "speed", value: $speed, limits: 1...100)
             number("Minimum duration (seconds)", key: "minimum", value: $minimum, limits: 0...min(60, max(0, maximum)))
             number("Maximum duration (seconds)", key: "maximum", value: $maximum, limits: max(0.1, min(60, minimum))...600)
             number("Minimum gap (seconds)", key: "gap", value: $gap, limits: 0...10)
             Picker("Caption timebase", selection: $clock) {
                 ForEach(CaptionDelivery.Clock.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.accessibilityIdentifier("caption.clock")
+            }.settingIdentifier("caption.clock")
             Picker("Preferred caption format", selection: $format) {
                 Text("SubRip (.srt)").tag(CaptionFile.Format.srt)
                 Text("WebVTT (.vtt)").tag(CaptionFile.Format.vtt)
-            }.accessibilityIdentifier("caption.format")
-            Toggle("Include speaker labels in caption files", isOn: $speakers).accessibilityIdentifier("caption.speakers")
+            }.settingIdentifier("caption.format")
+            Toggle("Include speaker labels in caption files", isOn: $speakers).settingIdentifier("caption.speakers")
             Text("Check Captions flags outliers without changing the words or moving a boundary. SubRip and WebVTT both use millisecond timestamps.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -37,7 +37,7 @@ struct CaptionDeliverySettings: View {
     private func number(_ title: String, key: String, value: Binding<Double>, limits: ClosedRange<Double>) -> some View {
         TextField(title, value: Binding(get: { value.wrappedValue }, set: { number in
             if number.isFinite { value.wrappedValue = min(limits.upperBound, max(limits.lowerBound, number)) }
-        }), format: .number.precision(.fractionLength(0...4))).accessibilityIdentifier("caption." + key)
+        }), format: .number.precision(.fractionLength(0...4))).settingIdentifier("caption." + key)
     }
 }
 

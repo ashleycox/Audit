@@ -22,21 +22,21 @@ struct EffectsSettings: View {
         Form {
             Section("Effect preview") {
                 TextField("Preview duration (seconds)", value: $seconds, format: .number)
-                    .accessibilityIdentifier("effectPreviewSeconds")
+                    .settingIdentifier("effectPreviewSeconds")
                     .onSubmit { seconds = TransportPreferences.seconds("effectPreviewSeconds", fallback: 8, defaults: defaults) }
                 Picker("Preview from", selection: $position) {
                     Text("Selection start").tag("start")
                     Text("Playhead within selection").tag("playhead")
                     Text("End of selection").tag("end")
-                }.accessibilityIdentifier("effectPreviewPosition")
-                Toggle("Loop effect previews", isOn: $loop).accessibilityIdentifier("effectPreviewLoop")
-                Toggle("Show preview measurements", isOn: $showMeasurements).accessibilityIdentifier(PreviewMeasurements.effectsKey)
+                }.settingIdentifier("effectPreviewPosition")
+                Toggle("Loop effect previews", isOn: $loop).settingIdentifier("effectPreviewLoop")
+                Toggle("Show preview measurements", isOn: $showMeasurements).settingIdentifier(PreviewMeasurements.effectsKey)
                     .helpTag("Show Measure A/B alongside the playback comparison in effect windows.")
-                Toggle("Include integrated loudness", isOn: $includeLoudness).accessibilityIdentifier(PreviewMeasurements.loudnessKey)
+                Toggle("Include integrated loudness", isOn: $includeLoudness).settingIdentifier(PreviewMeasurements.loudnessKey)
                     .helpTag("Measure integrated loudness for supported preview and cut passages.")
             }
             ComparisonSettings()
-            Section("Starting values") {
+            SettingsSection(.effectDefaults) {
                 Picker("Effect", selection: $effectTitle) {
                     ForEach(EffectDefinition.all, id: \.title) { Text($0.title).tag($0.title) }
                 }.accessibilityIdentifier("effects.choice")
@@ -44,11 +44,11 @@ struct EffectsSettings: View {
                     StartingEffectPicker(effect: effect, defaults: defaults).id(effectTitle)
                 }
             }
-            Section("Plug-ins") {
+            SettingsSection(.plugins) {
                 Picker("Preferred editor", selection: $editor) {
                     Text("Vendor interface").tag("vendor")
                     Text("Labelled parameters").tag("parameters")
-                }.accessibilityIdentifier("pluginEditor")
+                }.settingIdentifier("pluginEditor")
                 SharedSetting("Plug-in folders and scanning on this Mac", pane: .effects, key: "plugin.folders") {
                     VSTCatalogFolders { update($0) }
                     HStack {
@@ -147,11 +147,11 @@ struct EffectsSettings: View {
                 let failed = entries.count { $0.state == .failed || $0.state == .unavailable }
                 let summary = "\(entries.count) plug-ins · \(failed) unavailable or failed"
                 if failed > 0 {
-                    row.finish(.attention, summary, recovery: "Review Scan results in Effects & Plug-ins settings. Retry individual plug-ins after fixing their installation.")
+                    row.finish(.attention, summary, recovery: "Review Scan results in Effects settings. Retry individual plug-ins after fixing their installation.")
                 } else { row.finish(.completed, summary) }
             } catch {
                 scanError = error is CancellationError ? "Scan cancelled." : error.localizedDescription
-                row.failed(error, recovery: "Return to Effects & Plug-ins settings and run Rescan Plug-ins.")
+                row.failed(error, recovery: "Return to Effects settings and run Rescan Plug-ins.")
             }
         }
     }
@@ -179,7 +179,7 @@ private struct StartingEffectPicker: View {
                 Text(name).tag("preset." + name)
                     .accessibilityIdentifier(ShortcutTarget.presetChoice(name, in: effect.title).presetChoiceIdentifier)
             }
-        }.accessibilityIdentifier("effect.start." + effect.title)
+        }.settingIdentifier("effect.start." + effect.title)
         if let warning = ProjectEffectLibrary.issue(effect, in: defaults) {
             EffectDependencyWarning(text: warning)
         }
@@ -188,12 +188,17 @@ private struct StartingEffectPicker: View {
 
 private struct PluginEditorPicker: View {
     @AppStorage var choice: String
-    init(id: String) { _choice = AppStorage(wrappedValue: "default", "plugin.editor." + id) }
+    let key: String
+
+    init(id: String) {
+        key = "plugin.editor." + id
+        _choice = AppStorage(wrappedValue: "default", key)
+    }
     var body: some View {
         Picker("Editor for this plug-in", selection: $choice) {
             Text("Use preferred editor").tag("default")
             Text("Vendor interface").tag("vendor")
             Text("Labelled parameters").tag("parameters")
-        }.accessibilityIdentifier("plugin.perEffect")
+        }.accessibilityIdentifier("plugin.perEffect").projectSetting(key)
     }
 }

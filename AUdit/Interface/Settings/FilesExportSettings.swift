@@ -25,9 +25,9 @@ struct FilesExportSettings: View {
                     }.accessibilityIdentifier("newM4AEncoding")
                 }
             }
-            Section("Project packages") {
+            SettingsSection(.packages) {
                 Toggle("Include listening preview in saved projects", isOn: $projectPreviewAudio)
-                    .accessibilityIdentifier(ProjectListeningPreview.preferenceKey)
+                    .settingIdentifier(ProjectListeningPreview.preferenceKey)
                 Text("Finder can play up to eight seconds from the start of the saved mix. The excerpt travels with the project.")
                     .foregroundStyle(.secondary)
             }
@@ -35,13 +35,14 @@ struct FilesExportSettings: View {
             Section("Multiple-format exports") {
                 WorkingFolderField("Default output folder", key: "exportOutputFolder", defaults: defaults)
                 TextField("Default file and folder pattern", text: $pattern)
-                    .accessibilityIdentifier("exportPathPattern")
+                    .settingIdentifier("exportPathPattern")
                 Text("Use / for folders. For example, {format}/{track_name} groups tracks by format.").foregroundStyle(.secondary)
             }
-            Section {
+            SettingsSection(.exportSetups) {
                 ExportSetupView(options: nil)
-            } header: { Text("Export setups") }
-              footer: { Text("Use Export Multiple to save the checked formats, encoder settings, range and naming together.") }
+                Text("Use Export Multiple to save formats, encoder settings, range and naming together.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Section {
                 Picker("File type", selection: $encoding) {
                     ForEach(AudioEncoding.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -108,6 +109,7 @@ private struct DefaultEncoderFields: View {
             let prerequisite = options.first { $0.id == reveal?.field }?.prerequisite(in: settings)
             if let prerequisite { Text(prerequisite.message).foregroundStyle(.secondary) }
             EncoderSettingsFields(settings: binding, prerequisite: prerequisite, reveal: reveal, scrollTo: scrollTo)
+                .environment(\.settingsEncoding, navigation?.project == nil ? nil : encoding)
             DisclosureGroup("Example filename and channel mapping") {
                 ExportConversionExample(settings: settings, pattern: pattern)
             }.accessibilityIdentifier("encoder.example")
@@ -125,20 +127,20 @@ private struct InterchangeSettings: View {
     @AppStorage("exchange.rate") private var rate = 0
 
     var body: some View {
-        Section("Timeline interchange") {
+        SettingsSection(.interchange) {
             Picker("Timeline format", selection: $format) {
                 ForEach(ProjectInterchange.Format.allCases) { Text($0.title) }
-            }.accessibilityIdentifier("exchange.format")
+            }.settingIdentifier("exchange.format")
             Picker("Timeline audio", selection: $render) {
                 ForEach(ProjectInterchange.Render.allCases) { Text($0.rawValue) }
-            }.accessibilityIdentifier("exchange.render")
+            }.settingIdentifier("exchange.render")
             TextField("Clip handles (seconds)", value: Binding(get: { handles }, set: { seconds in
                 if seconds.isFinite, seconds >= 0, seconds * 768000 <= 1e14 { handles = seconds }
-            }), format: .number).accessibilityIdentifier("exchange.handles")
+            }), format: .number).settingIdentifier("exchange.handles")
             Picker("Timeline sample rate", selection: $rate) {
                 Text("Project rate on export, 48000 Hz on import").tag(0)
                 ForEach(ProjectInterchange.rates, id: \.self) { Text("\($0) Hz") }
-            }.accessibilityIdentifier("exchange.rate")
+            }.settingIdentifier("exchange.rate")
             Text("Handles apply to editable clips. Choose complete sources separately for each export.")
                 .font(.callout).foregroundStyle(.secondary)
         }

@@ -6,16 +6,38 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case devices, recording, files, templates, effects, generators, storage
 
     var id: Self { self }
+    // Keep the original pane identifiers for stored window positions, deep
+    // links, shortcut layouts and projects. The sidebar groups related forms.
+    static let categories: [Self] = [
+        .general, .editing, .transport, .recording, .devices,
+        .display, .files, .effects, .accessibility, .shortcuts
+    ]
+
+    var category: Self {
+        switch self {
+        case .templates: .general
+        case .analysis: .editing
+        case .generators: .effects
+        case .storage: .files
+        default: self
+        }
+    }
+
+    var sections: [Self] { Self.allCases.filter { $0.category == category } }
+
     var title: String {
         switch self {
-        case .devices: "Audio Devices & Monitoring"
-        case .files: "Files & Export"
-        case .templates: "Multitrack & Templates"
-        case .effects: "Effects & Plug-ins"
-        case .storage: "Storage & Recovery"
+        case .transport: "Playback"
+        case .display: "Appearance"
+        case .devices: "Audio"
+        case .templates: "New Documents"
+        case .shortcuts: "Keyboard Shortcuts"
         default: rawValue.capitalized
         }
     }
+
+    var path: String { self == category ? title : category.title + " → " + title }
+
     var symbol: String {
         switch self {
         case .general: "gearshape"
@@ -64,8 +86,26 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     let defaults: UserDefaults
     let shortcuts: ShortcutStore
     var pane: SettingsPane
-    var query = ""
-    var changedOnly = false
+    // The highlighted search match is separate from the setting in the
+    // detail pane. Browsing results must not open another settings window.
+    var highlightedMatch: String?
+    var query = "" { didSet { filterChanged() } }
+    var changedOnly = false { didSet { filterChanged() } }
+
+    private func filterChanged() {
+        highlightedMatch = nil
+        toolbar?.reflectFilter()
+    }
+
+    @ObservationIgnored weak var toolbar: SettingsToolbar?
+    // Expansion is a navigation choice in this window. Searching or looking
+    // at a project should never create an override or change another pane.
+    var expandedGroups = Set<SettingsGroup>()
+    // Returning to a pane should expose the same profile the editor was
+    // changing. These selectors have no effect on recording or metering,
+    // so keep them with the scroll positions, outside the defaults domain.
+    var warningProfile = RecordingWarningOptions.Use.waveform
+    var meterSignal = MeterProfile.Signal.source
     var revision = 0
     @ObservationIgnored var offsets: [SettingsPane: CGFloat] = [:]
     var resetRevision = 0
@@ -96,7 +136,17 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
     let project: ProjectPreferences?
     var panes: [SettingsPane] { SettingsPane.allCases.filter { project == nil || $0 != .shortcuts } }
-    var title: String { project == nil ? pane.title : "Project Settings — " + pane.title }
+    var categories: [SettingsPane] { SettingsPane.categories.filter { project == nil || $0 != .shortcuts } }
+    var title: String { project == nil ? pane.category.title : "Project Settings — " + pane.category.title }
+
+    /// Search results stay in place while stepping through matches. A direct
+    /// command should instead expose the requested category and clear old filters.
+    func open(_ pane: SettingsPane, setting: SettingEntry? = nil) {
+        guard sheet == nil, panes.contains(setting?.pane ?? pane) else { return }
+        query = ""
+        changedOnly = false
+        show(setting?.pane ?? pane, setting: setting)
+    }
 
     func includes(_ entry: SettingEntry) -> Bool {
         project == nil || (entry.pane != .shortcuts && entry.key != WarningPreference.voiceOverShortcut.rawValue)
@@ -123,7 +173,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
 
     func show(_ pane: SettingsPane, setting: SettingEntry? = nil) {
-        guard panes.contains(pane) else { return }
+        guard panes.contains(pane), sheet == nil else { return }
+        highlightedMatch = setting?.key
         if project != nil, let setting, ProjectPreferenceSchema.shared.contains(setting.key) {
             ApplicationActions.showSettings(pane, setting: setting.key)
             return
@@ -132,6 +183,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         let switching = self.pane != pane
         if switching { retainPosition() }
         self.pane = pane
+        if let group = setting?.group { expand(group, true) }
         reveal = setting.map { SettingsReveal(key: $0.key) }
         if project == nil { defaults.set(pane.rawValue, forKey: "lastSettingsPane") }
         guard let window else { return }
@@ -146,6 +198,13 @@ enum SettingsPane: String, CaseIterable, Identifiable {
                 guard !Task.isCancelled else { return }
                 window.contentView?.layoutSubtreeIfNeeded()
                 self.focus(setting, in: window)
+                // AXScrollToVisible can complete before AppKit installs its
+                // field editor, especially on a second search in the same
+                // pane. Check the final responder after layout has settled.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                window.contentView?.layoutSubtreeIfNeeded()
+                self.revealResponder(showFollowingRow: setting.prerequisite(in: self.defaults) != nil)
             } else if switching {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
@@ -156,69 +215,100 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
-    // Try the accessibility identifier for the requested setting first, then look for a
-    // prerequisite if the requested control is currently unavailable.
-    private func focus(_ entry: SettingEntry, in window: NSWindow) {
-        guard let view = window.contentView else { return }
-        var queue: [Any] = [view]
-        var fallbackElement: AnyObject?
-        let fallback: String?
-        switch entry.key {
-        case "takesFolder", "scratchFolder", "exportOutputFolder": fallback = entry.key + ".choose"
-        case "shortcutLibrary.v1": fallback = "Preset"
-        case "recordTempo": fallback = "recordCountIn"
-        case let key where key.hasPrefix("meter"): fallback = MeterProfileSettings.fallback(for: key, in: defaults)
-        case QuickRecordingPresets.libraryKey: fallback = "quickRecording.newPreset"
-        case "newProjectRate": fallback = "Starting template"
-        case EditStatusWindow.refreshKey, EditStatusWindow.unitsKey: fallback = EditStatusWindow.enabledKey
-        default:
-            if let format = entry.encoder, let option = entry.option {
-                let settings = EncoderSettings.defaults(for: format, in: defaults)
-                fallback = option.prerequisite(in: settings)?.id ?? option.id
-            } else if let format = entry.encoder {
-                switch format {
-                case .wave, .aiff, .alac: fallback = "encoder.sampleFormat"
-                case .flac: fallback = "encoder.flac.compression"
-                case .mp3: fallback = "encoder.mp3.mode"
-                case .aac, .opus, .vorbis: fallback = "encoder.bitrate"
-                }
-            } else {
-                fallback = SettingsFocus.fallback(for: entry.key)
-            }
+    /// Opening a header at the foot of a form must reveal some of its
+    /// options. Do the minimum scroll. A search or a direct binding scrolls
+    /// to its own control instead and supersedes this pending request.
+    func setDisclosure(_ group: SettingsGroup, open: Bool) {
+        revealTask?.cancel()
+        expand(group, open)
+        guard open else { return }
+        revealTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled, let self, pane == group.pane, expandedGroups.contains(group) else { return }
+            window?.contentView?.layoutSubtreeIfNeeded()
+            guard let scroll = paneScrollView, let form = scroll.documentView,
+                  let bounds = headerBounds(of: group, in: form) else { return }
+            reveal(bounds, in: scroll, below: 136)
         }
+    }
+
+    /// Keep focus in the same field when a disclosure or resize puts it
+    /// outside the viewport. Ignore the search field and the pane selector.
+    func revealResponder(showFollowingRow: Bool = false) {
+        guard let scroll = paneScrollView, let form = scroll.documentView,
+              let editor = window?.firstResponder as? NSView else { return }
+        let bounds = form.convert(editor.bounds, from: editor)
+        // A hosted picker's native key view sits above the scroll view.
+        // Its centre lies inside the form, unlike the toolbar, category
+        // list and segmented section selector. Native fields can still
+        // need scrolling when they have moved entirely out of view.
+        guard editor.isDescendant(of: form) || form.visibleRect.contains(NSPoint(x: bounds.midX, y: bounds.midY)) else { return }
+        // Leave room for the setting a prerequisite enables. When the
+        // controlling picker is at the bottom of the window, the next row
+        // would otherwise appear out of sight as soon as it is enabled.
+        reveal(bounds, in: scroll, below: showFollowingRow ? 58 : 0)
+    }
+
+    /// An enclosing scroll view can contain hosted rows with their own
+    /// scroll views. Move only the outer clip and leave the caret alone.
+    private func reveal(_ rect: NSRect, in scroll: NSScrollView, below: CGFloat) {
+        guard let form = scroll.documentView, !rect.isEmpty else { return }
+        let clip = scroll.contentView
+        var bounds = rect
+        let extra = min(below, max(0, clip.bounds.height - bounds.height - 12))
+        if !form.isFlipped { bounds.origin.y -= extra }
+        bounds.size.height += extra
+        let target = clip.convert(bounds.insetBy(dx: 0, dy: -6).intersection(form.bounds), from: form)
+        guard !target.isEmpty, target.height <= clip.bounds.height else { return }
+        let offset = min(0, target.minY - clip.bounds.minY) + max(0, target.maxY - clip.bounds.maxY)
+        guard offset != 0 else { return }
+        let proposed = clip.bounds.offsetBy(dx: 0, dy: offset)
+        clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    /// Hosted rows need not have native subviews. Resolve their accessible
+    /// frames relative to the scrolling document, including offscreen rows.
+    func headerBounds(of group: SettingsGroup, in form: NSView) -> NSRect? {
+        guard let window, let root = detailView else { return nil }
+        var queue: [Any] = [root]
         var visited = Set<ObjectIdentifier>()
-        while !queue.isEmpty {
-            let item = queue.removeFirst() as AnyObject
-            // The hosted accessibility tree can lead back to an already visited object.
-            // Track identities so the search stays finite.
+        while let item = queue.popLast() as AnyObject? {
             guard visited.insert(ObjectIdentifier(item)).inserted else { continue }
-            let label = AUditControlString(item, "AXDescription")
-            let id = AUditControlString(item, "AXIdentifier")
-            if id == entry.key || (id != "search." + entry.key && label.localizedCaseInsensitiveCompare(entry.label) == .orderedSame) {
-                _ = AUditPerformAccessibilityAction(item, "AXScrollToVisible")
-                if SettingsFocus.focus(item, in: window) { return }
+            if AUditControlString(item, "AXIdentifier") == group.shortcutID {
+                return form.convert(window.convertFromScreen(AUditControlFrame(item)), from: nil)
             }
-            if let fallback, id == fallback || label == fallback { fallbackElement = item }
             queue.append(contentsOf: AUditControlChildren(item))
         }
-        // Use the fallback only after checking all candidates for the requested control,
-        // which may appear later in the accessibility tree.
-        if let fallbackElement {
-            _ = AUditPerformAccessibilityAction(fallbackElement, "AXScrollToVisible")
-            _ = SettingsFocus.focus(fallbackElement, in: window)
+        return nil
+    }
+
+    /// Ordinary settings update from AppStorage. Replacing the whole form
+    /// also removes focus and resets its scroll offset, so rebuild only
+    /// the generator form, whose controls maintain editable local drafts.
+    func refreshFormAfterReset() {
+        guard pane == .generators else { return }
+        retainPosition()
+        resetRevision += 1
+        revealTask?.cancel()
+        revealTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled, let self else { return }
+            detailView?.layoutSubtreeIfNeeded()
+            restorePosition()
         }
     }
 
     // Reset the option's own encoder value when possible. Clearing an entire encoder record
     // for one field would also lose the other defaults.
-    func reset(_ entries: [SettingEntry]) {
+    func reset(_ entries: [SettingEntry], reloadForm: Bool = true) {
         let entries = entries.filter { !$0.isLibrary }
         guard !entries.isEmpty else { return }
         undoReset = project?.restoration(for: entries) ?? applicationRestoration(for: entries)
         if let project {
             project.reset(entries)
             revision += 1
-            resetRevision += 1
+            if reloadForm { refreshFormAfterReset() }
             return
         }
         for entry in entries {
@@ -232,156 +322,73 @@ enum SettingsPane: String, CaseIterable, Identifiable {
             case "shortcutLibrary.v1": shortcuts.select(ShortcutPreset.factory.name)
             case QuickRecordingPresets.libraryKey: continue
             case WarningPreference.voiceOverShortcut.rawValue: shortcuts.warnAboutVoiceOverShortcuts = true
+            case NavigationDistance.fineEdge.unitKey:
+                // Removing just this key revives the legacy implicit percent
+                // mode when a saved percentage is present. Keep that amount
+                // for future use and explicitly select the factory unit.
+                defaults.set(NavigationDistance.fineEdge.initialUnit.rawValue, forKey: entry.key)
             default: defaults.removeObject(forKey: entry.key)
             }
         }
         if entries.contains(where: { $0.key == "recoveryDelay" }), defaults === UserDefaults.standard { NSDocumentController.shared.autosavingDelay = 60 }
         if entries.contains(where: { $0.key == PlaybackChannelMode.key }), defaults === UserDefaults.standard { PlaybackOutput.shared.refreshChannelMode() }
         revision += 1
-        resetRevision += 1
+        if reloadForm { refreshFormAfterReset() }
     }
 }
 
+/// Keep the form in its own hosting controller. Selecting another row
+/// replaces just the detail, preserving focus and scroll in the sidebar.
 private struct SettingsContent: View {
     @Bindable var model: SettingsNavigation
-    @FocusState private var searchFocused: Bool
-    @FocusState private var focusedPane: SettingsPane?
 
-    private var entries: [SettingEntry] {
-        _ = model.revision
-        return SettingEntry.catalogue(in: model.defaults).filter { model.includes($0) }
-    }
-    private var filtering: Bool { model.changedOnly || !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
-    private var results: [SettingEntry] {
-        entries.filter { $0.matches(model.query) && (!model.changedOnly || model.changed($0)) }
-    }
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                TextField("Search settings", text: $model.query)
-                    .focused($searchFocused)
-                    .onSubmit { if let first = results.first { model.show(first.pane, setting: first) } }
-                    .textFieldStyle(.roundedBorder).accessibilityIdentifier("settings.search")
-                Toggle("Show changed settings", isOn: $model.changedOnly).toggleStyle(.checkbox)
-                if filtering, let key = model.reveal?.key, let entry = entries.first(where: { $0.key == key }) {
-                    HStack {
-                        Button("Back to Results") { searchFocused = true }
-                            .accessibilityIdentifier("settingReview.back")
-                        Spacer()
-                        Button("Help", systemImage: "questionmark.circle") { entry.showHelp() }
-                            .labelStyle(.iconOnly).accessibilityIdentifier("settingReview.help")
-                    }
+        let entries = model.entries
+        VStack(spacing: 0) {
+            if model.pane.sections.count > 1 {
+                Picker("Settings section", selection: Binding(get: { model.pane }, set: { model.show($0) })) {
+                    ForEach(model.pane.sections) { section in Text(section.title).tag(section) }
                 }
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if filtering {
-                                if results.isEmpty { Text("No matching settings").foregroundStyle(.secondary).padding(8) }
-                                ForEach(results) { entry in
-                                    Button {
-                                        model.show(entry.pane, setting: entry)
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(entry.label)
-                                            Text(entry.location).font(.caption.weight(.medium))
-                                            Text(model.source(entry)).foregroundStyle(.secondary).font(.caption)
-                                            if let requirement = model.missingRequirement(entry) {
-                                                Text(requirement).font(.caption.weight(.medium))
-                                            }
-                                            if let value = entry.summary(in: model.defaults, shortcuts: model.shortcuts) {
-                                                Text(value).font(.caption).foregroundStyle(.secondary)
-                                            }
-                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(5).contentShape(Rectangle())
-                                    }.buttonStyle(.plain).accessibilityIdentifier("search." + entry.key)
-                                }
-                            } else {
-                                ForEach(model.panes) { pane in
-                                    Button { model.show(pane) } label: {
-                                        HStack(spacing: 8) {
-                                            Image(systemName: pane.symbol).frame(width: 20)
-                                            Text(pane.title)
-                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
-                                            .background(model.pane == pane ? Color.accentColor.opacity(0.20) : Color.clear,
-                                                        in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
-                                    }.buttonStyle(.plain).accessibilityLabel(pane.title)
-                                        .focusable()
-                                        .focused($focusedPane, equals: pane)
-                                        .onMoveCommand { direction in
-                                            guard direction == .up || direction == .down else { return }
-                                            focusedPane = model.move(from: pane, by: direction == .up ? -1 : 1)
-                                        }
-                                        .accessibilityIdentifier(pane.shortcutID)
-                                        .accessibilityAddTraits(model.pane == pane ? .isSelected : [])
-                                        .id(pane)
-                                }
-                            }
-                        }
-                    }
-                    .onChange(of: filtering ? nil : model.pane, initial: true) { _, pane in
-                        if let pane { proxy.scrollTo(pane) }
-                    }
-                    .onChange(of: focusedPane) {
-                        if !filtering, let focusedPane { proxy.scrollTo(focusedPane) }
-                    }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                        if !filtering { proxy.scrollTo(model.pane) }
-                    }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.section")
+                .fixedSize()
+                .padding(.top, 12)
+            }
+            model.pane.content(defaults: model.defaults, shortcuts: model.shortcuts, project: model.project != nil)
+                .id("\(model.pane.rawValue).\(model.resetRevision)")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+            .environment(\.projectSettingRows, model.projectSettingRows(in: entries))
+            .environment(\.modifiedSettingsGroups, model.modifiedGroups(in: entries))
+            .environment(\.assignedGroupControls, SettingsGroup.assignedControls(in: model.shortcuts))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                model.revealResponder()
+            }
+            .defaultAppStorage(model.defaults)
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.settingsReveal, model.reveal)
+            .environment(model)
+            .sheet(item: $model.sheet, onDismiss: {
+                model.pendingReset = []
+                if let entry = model.pendingReveal {
+                    model.pendingReveal = nil
+                    model.show(entry.pane, setting: entry)
                 }
-            }.padding(12).frame(width: 220).background(.bar)
-            Divider()
-            VStack(spacing: 0) {
-                model.pane.content(defaults: model.defaults, shortcuts: model.shortcuts, project: model.project != nil)
-                    .id("\(model.pane.rawValue).\(model.resetRevision)")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                        // AppKit keeps the field editor alive through a resize.
-                        // Reveal its bounds without changing first responder.
-                        guard let scroll = model.paneScrollView, let content = scroll.documentView,
-                              let editor = model.window?.firstResponder as? NSView,
-                              editor.isDescendant(of: content) else { return }
-                        content.scrollToVisible(content.convert(editor.bounds, from: editor).insetBy(dx: 0, dy: -6))
-                    }
-                Divider()
-                HStack {
-                    Button("Review…") { model.sheet = .review }.accessibilityIdentifier("settingReview.open")
-                    if model.project != nil {
-                        Button("Transfer…") { model.sheet = .transfer }.accessibilityIdentifier("settingReview.transfer")
-                    }
-                    Spacer()
-                    Button("Undo Reset", systemImage: "arrow.uturn.backward") { model.restoreReset() }
-                        .labelStyle(.iconOnly).help("Undo Reset").disabled(model.undoReset == nil)
-                        .accessibilityIdentifier("settingReview.undo")
-                    let changed = model.resettable(entries)
-                    Menu("Reset Setting") {
-                        ForEach(changed) { entry in Button(entry.label) { model.requestReset([entry]) } }
-                    }.fixedSize().disabled(changed.isEmpty)
-                    Button("Reset Section") { model.requestReset(changed) }.disabled(changed.isEmpty)
-                }.padding(10)
+            }) { sheet in
+                switch sheet {
+                case .transfer:
+                    if let project = model.project { SettingsTransferView(model: model, project: project) }
+                case .review: SettingsReviewView(model: model)
+                case .reset: SettingsResetView(model: model)
+                }
             }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .defaultAppStorage(model.defaults)
-        .environment(\.accessibilityEnabled, true)
-        .environment(\.settingsReveal, model.reveal)
-        .environment(model)
-        .sheet(item: $model.sheet, onDismiss: {
-            if let entry = model.pendingReveal {
-                model.pendingReveal = nil
-                model.show(entry.pane, setting: entry)
-            }
-        }) { sheet in
-            switch sheet {
-            case .transfer:
-                if let project = model.project { SettingsTransferView(model: model, project: project) }
-            case .review: SettingsReviewView(model: model)
-            case .reset: SettingsResetView(model: model)
-            }
-        }
     }
 }
 
 @MainActor final class SettingsWindowController: NSWindowController {
     let navigation: SettingsNavigation
+    let settingsToolbar: SettingsToolbar
     func attach(_ session: TimelineSession?) {
         navigation.attach(session)
         if let window {
@@ -395,6 +402,7 @@ private struct SettingsContent: View {
 
     init(defaults: UserDefaults = .standard, project: ProjectPreferences? = nil) {
         navigation = SettingsNavigation(defaults: defaults, project: project)
+        settingsToolbar = SettingsToolbar(model: navigation)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         super.init(window: window)
@@ -403,9 +411,25 @@ private struct SettingsContent: View {
         window.title = navigation.title
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        let host = NSHostingController(rootView: SettingsContent(model: navigation))
-        host.sizingOptions = []
-        window.contentViewController = host
+        let split = NSSplitViewController()
+        let sidebarHost = NSHostingController(rootView: SettingsSidebar(model: navigation))
+        sidebarHost.sizingOptions = []
+        // Use a noncollapsing split item. The list supplies native inset
+        // selection without stacking two vibrant sidebar backgrounds.
+        let sidebar = NSSplitViewItem(viewController: sidebarHost)
+        sidebarHost.view.setAccessibilityLabel("Settings sidebar")
+        sidebar.canCollapse = false
+        sidebar.minimumThickness = 216
+        sidebar.maximumThickness = 320
+        sidebar.preferredThicknessFraction = 0.26
+        split.addSplitViewItem(sidebar)
+        let form = NSHostingController(rootView: SettingsContent(model: navigation))
+        form.sizingOptions = []
+        let detail = NSSplitViewItem(viewController: form)
+        detail.minimumThickness = 536
+        split.addSplitViewItem(detail)
+        window.contentViewController = split
+        settingsToolbar.install(in: window)
         window.contentMinSize = .init(width: 760, height: 400)
         window.setContentSize(.init(width: 900, height: 620))
         window.center()

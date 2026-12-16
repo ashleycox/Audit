@@ -23,8 +23,16 @@ final class InterfaceShortcuts: NSObject {
         var previousTarget: ShortcutTarget?
         var legacyContextAlias = false
         var enabled = true
+        var disabledHelp: String?
         var focused = false
         let perform: @MainActor () -> Bool
+    }
+
+    /// Exploring a key must describe the same control the key would operate.
+    /// A direct match takes precedence over an older preset's alias.
+    static func match(_ candidates: [ShortcutTarget], in actions: [Action]) -> Action? {
+        actions.first(where: { candidates.contains($0.target) }) ??
+            actions.first(where: { $0.previousTarget.map(candidates.contains) == true })
     }
 
     func install() {
@@ -176,6 +184,14 @@ final class InterfaceShortcuts: NSObject {
                 }
                 return true
             }
+            if let settings = activeWindow.windowController as? SettingsWindowController {
+                let scope = context(for: activeWindow)
+                for target in candidates where target.applies(toScope: scope) && SettingsControlShortcuts.destinations[target] != nil {
+                    // Opening a setting works independently of its row being
+                    // visible in the current search. Never repeat navigation.
+                    return event.isARepeat || SettingsControlShortcuts.reveal(target, in: settings.navigation)
+                }
+            }
             actions += controls(in: activeWindow)
         }
         if candidates.contains(where: \.isMenuAction) {
@@ -186,8 +202,7 @@ final class InterfaceShortcuts: NSObject {
         }
         // Look for the current portable identifier before accepting its migration alias.
         // Repeated key-downs do not activate interface controls repeatedly.
-        if let action = actions.first(where: { candidates.contains($0.target) }) ??
-            actions.first(where: { $0.previousTarget.map(candidates.contains) == true }) {
+        if let action = Self.match(candidates, in: actions) {
             if event.isARepeat { return true }
             _ = action.perform()
             return true
@@ -350,26 +365,43 @@ final class InterfaceShortcuts: NSObject {
     }
 
     func controls(in window: NSWindow) -> [Action] {
+        // Prefer the real control if its disclosure is currently animating.
+        visibleControls(in: window) + ShortcutDisclosure.actions(in: window, scope: context(for: window))
+    }
+
+    func visibleControls(in window: NSWindow) -> [Action] {
         var result: [Action] = []
         var visited: [ObjectIdentifier: AnyObject] = [:]
         var occurrences: [String: Int] = [:]
         let scope = context(for: window)
         result = ShortcutFocus.actions(in: window, scope: scope)
+        result += ShortcutAction.actions(in: window, scope: scope)
         let catalogueFrames = ShortcutCatalogueMarker.frames(in: window)
         var nativeControls = Set<ObjectIdentifier>()
-        func visit(_ element: AnyObject, group: String, inToolbar: Bool = false) {
+        let settings = window.windowController as? SettingsWindowController
+        if let settings { result += settings.navigationActions(scope: scope) }
+        if scope == SettingsReviewView.scope { result += SettingsComparisonRows.actions(in: window) }
+        func visit(_ element: AnyObject, group: String) {
             let identity = ObjectIdentifier(element)
             guard visited[identity] == nil else { return }
             visited[identity] = element
             let role = AUditControlString(element, "AXRole")
             let nativeControl = element as? NSControl ?? (element as? NSCell)?.controlView as? NSControl
             let label = ["AXDescription", "AXTitle", "AXPlaceholderValue"].lazy.map { AUditControlString(element, $0) }.first { !$0.isEmpty } ?? ""
-            let settingsPane = inToolbar && window.windowController is SettingsWindowController
-                ? SettingsPane.allCases.first { $0.title == label } : nil
+            // Keep the original label for binding identity. A menu's image
+            // can supply a generic description such as “More”, while its
+            // attributed title carries the actual name of the menu.
+            let menuTitle = role == "AXMenuButton" ? AUditControlTitle(element) : ""
+            let displayLabel = menuTitle.isEmpty ? label : menuTitle
+            // The settings toolbar has explicit targets, including items that AppKit
+            // moves into its overflow menu. Do not also register their transient AX names.
+            if settings != nil, role == "AXToolbar" { return }
+            // Native scroll arrows and pages are implementation details
+            // of the table. Keep them out of the app shortcut catalogue
+            // without changing what the system exposes to VoiceOver.
+            if role == "AXScrollBar", settings != nil || scope == SettingsReviewView.scope { return }
             var identifier: String
-            if let settingsPane {
-                identifier = settingsPane.shortcutID
-            } else if let cell = element as? NSCell, let nativeControl, nativeControl.cell === cell {
+            if let cell = element as? NSCell, let nativeControl, nativeControl.cell === cell {
                 let ownerID = AUditControlString(nativeControl, "AXIdentifier")
                 identifier = ownerID.isEmpty ? AUditControlString(element, "AXIdentifier") : ownerID
             } else { identifier = AUditControlString(element, "AXIdentifier") }
@@ -395,7 +427,7 @@ final class InterfaceShortcuts: NSObject {
             if let nativeControl, nativeControls.insert(ObjectIdentifier(nativeControl)).inserted,
                let menu = nativeControl.menu, !menu.items.isEmpty {
                 let owner = [group, name].filter { !$0.isEmpty }.joined(separator: " › ")
-                let ownerLabel = [group, label.isEmpty ? name : label].filter { !$0.isEmpty }.joined(separator: " › ")
+                let ownerLabel = [group, displayLabel.isEmpty ? name : displayLabel].filter { !$0.isEmpty }.joined(separator: " › ")
                 result += attachedMenuActions(menu, owner: owner, ownerLabel: ownerLabel, scope: scope, control: nativeControl)
             }
             let canPress = press.contains(role) || offered.contains("AXPress")
@@ -407,7 +439,8 @@ final class InterfaceShortcuts: NSObject {
                 occurrences[base] = ordinal
                 let qualified = ordinal == 1 ? base : "\(base) (\(ordinal))"
                 func add(_ verb: String, _ perform: @escaping @MainActor () -> Bool) {
-                    let humanName = !identifier.isEmpty && !label.isEmpty ? [group, label + (ordinal == 1 ? "" : " (\(ordinal))")].filter { !$0.isEmpty }.joined(separator: " › ") : qualified
+                    let humanName = displayLabel.isEmpty ? qualified :
+                        [group, displayLabel + (ordinal == 1 ? "" : " (\(ordinal))")].filter { !$0.isEmpty }.joined(separator: " › ")
                     // Some tools can open under different windows and paths. Their
                     // documented control identifiers use the tool's scope in every
                     // presentation.
@@ -419,7 +452,16 @@ final class InterfaceShortcuts: NSObject {
                     else if identifier.hasPrefix("editTarget.") || identifier.hasPrefix("mediaReview.") || identifier.hasPrefix("timeEntry.") { stableScope = scope }
                     else if identifier.hasPrefix("compareEdit.") { stableScope = EditComparisonView.scope }
                     else if identifier.hasPrefix("clipboards.") { stableScope = EditingSheetShortcuts.clipboards }
-                    else if identifier.hasPrefix("waveform.") || identifier.hasPrefix("settingReview.") { stableScope = scope }
+                    else if identifier.hasPrefix("waveform.") || identifier.hasPrefix("settingReview.")
+                        || identifier == "settings.categories" || identifier == "settings.matches" { stableScope = scope }
+                    else if identifier.hasPrefix("inspector.") || identifier.hasPrefix("shortcuts.") || identifier.hasPrefix("search.") { stableScope = scope }
+                    else if ["processing.", "effectParameter.", "batch.parameter.", "rack.parameter."].contains(where: identifier.hasPrefix) {
+                        stableScope = scope
+                    }
+                    else if identifier.hasPrefix("generator."), scope != "AUdit Settings", scope != "Project Settings" {
+                        stableScope = scope
+                    }
+                    else if identifier.hasPrefix("editorNotice.") { stableScope = scope }
                     else if identifier.hasPrefix("effectPeak.") || identifier.hasPrefix("meter.reset.") { stableScope = scope }
                     else if RecordingShortcutCatalogue.isStable(identifier) { stableScope = scope }
                     else if identifier.hasPrefix("takes.") { stableScope = EditingSheetShortcuts.takes }
@@ -430,24 +472,33 @@ final class InterfaceShortcuts: NSObject {
                     else { stableScope = nil }
                     let target = ShortcutTarget(kind: "control", context: stableScope ?? scope,
                                                 name: stableScope == nil ? qualified : identifier, action: verb,
-                                                label: stableScope == nil || label.isEmpty ? humanName : label)
+                                                label: stableScope == nil || displayLabel.isEmpty ? humanName : displayLabel)
                     // Check enabled state when invoking the action. Discovery keeps disabled
                     // controls in the shortcut catalogue.
                     let focused = element === window.firstResponder ||
                         (AUditAttribute(element, "AXFocused") as? NSNumber)?.boolValue == true
                     let previous = EditingSheetShortcuts.previous(scope: scope, name: identifier, verb: verb)
-                    result.append(Action(target: target, previousTarget: previous, enabled: AUditControlEnabled(element), focused: focused) {
+                        ?? SettingsControlShortcuts.previous(scope: scope, name: identifier, verb: verb)
+                    let enabled = AUditControlEnabled(element)
+                    let help = enabled ? "" : AUditControlString(element, "AXHelp").trimmingCharacters(in: .whitespacesAndNewlines)
+                    result.append(Action(target: target, previousTarget: previous, enabled: enabled,
+                                         disabledHelp: help.isEmpty ? nil : help, focused: focused) {
                         AUditControlEnabled(element) && perform()
                     })
                 }
                 if canPress {
-                    add("Activate") {
-                        if let settingsPane {
-                            guard let item = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == settingsPane.rawValue }),
-                                  item.isEnabled, let action = item.action else { return false }
-                            return NSApp.sendAction(action, to: item.target, from: item)
+                    // A segmented picker in the split view can report
+                    // AXPress without selecting the segment. Use the same
+                    // window-specific storage as the SwiftUI selection.
+                    if let settings, settings.navigation.pane == .generators,
+                       let tab = GeneratorSettings.Tab.allCases.first(where: { $0.shortcutID == identifier }) {
+                        add("Activate") { [weak settings] in
+                            guard let model = settings?.navigation, model.pane == .generators else { return false }
+                            model.defaults.set(tab.rawValue, forKey: GeneratorSettings.Tab.preference)
+                            return true
                         }
-                        return AUditActivateControl(element, #selector(NSAccessibilityProtocol.accessibilityPerformPress))
+                    } else {
+                        add("Activate") { AUditActivateControl(element, #selector(NSAccessibilityProtocol.accessibilityPerformPress)) }
                     }
                 }
                 if canAdjust {
@@ -467,13 +518,13 @@ final class InterfaceShortcuts: NSObject {
             }
             // The records of the shortcut catalogue are data; indexing them again recursively
             // would create a new command for each previously discovered command on every refresh.
-            if identifier == "shortcutCatalogue" { return }
+            if ["shortcutCatalogue", "settingReview.settings", "settings.categories", "settings.matches"].contains(identifier) { return }
             if let outline = element as? NSOutlineView, let scroll = outline.enclosingScrollView {
                 let viewport = scroll.convert(scroll.bounds, to: nil)
                 if catalogueFrames.contains(where: { $0.intersects(viewport) }) { return }
             }
             for child in AUditControlChildren(element) {
-                visit(child as AnyObject, group: childGroup, inToolbar: inToolbar || role == "AXToolbar")
+                visit(child as AnyObject, group: childGroup)
             }
         }
         visit(window, group: "")

@@ -21,38 +21,39 @@ struct DisplaySettings: View {
                 Text("Bottom").tag("bottom")
                 Text("Right side").tag("side")
                 Text("Hidden").tag("hidden")
-            }
+            }.settingIdentifier("transportLayout")
             SharedSetting("Automatic window tiling", pane: .display, key: AutomaticWindowTiling.preference) {
-                Toggle("Automatically tile document windows when a document opens or closes", isOn: $autoTile)
+                Toggle("Automatically tile document windows when a document opens or closes", isOn: $autoTile).accessibilityIdentifier(AutomaticWindowTiling.preference)
             }
-            Toggle("Show full-file overview", isOn: $overview)
-            Toggle("Show level meter", isOn: $showMeter)
+            Toggle("Show full-file overview", isOn: $overview).settingIdentifier("showOverview")
+            Toggle("Show level meter", isOn: $showMeter).settingIdentifier("showMeter")
             WaveformAppearanceSettings()
-            Section("Editor legibility") {
+            SettingsSection(.legibility) {
                 Picker("Editor text size", selection: $editorTextSize) {
                     ForEach(EditorDisplay.TextSize.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                .accessibilityIdentifier(EditorDisplay.Key.textSize)
+                .settingIdentifier(EditorDisplay.Key.textSize)
                 .helpTag("Enlarge time rulers, track names, meters, selection readouts and transport controls.")
                 Picker("Transport button labels", selection: $transportLabels) {
                     ForEach(EditorDisplay.TransportLabels.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                .accessibilityIdentifier(EditorDisplay.Key.transportLabels)
+                .settingIdentifier(EditorDisplay.Key.transportLabels)
                 .helpTag("Automatic adds text labels at the two larger editor text sizes when the transport has room.")
                 Toggle("High-contrast editor guides", isOn: $strongGuides)
-                    .accessibilityIdentifier(EditorDisplay.Key.strongGuides)
+                    .settingIdentifier(EditorDisplay.Key.strongGuides)
                     .helpTag("Strengthen the playhead, selection boundaries, focus and ruler guides. The Mac’s Increase Contrast setting also enables this treatment.")
                 Toggle("Differentiate waveform channels by pattern", isOn: $channelPatterns)
-                    .accessibilityIdentifier(EditorDisplay.Key.channelPatterns)
+                    .settingIdentifier(EditorDisplay.Key.channelPatterns)
                     .helpTag("Use distinct line patterns and a legend in overlaid waveforms. Stack more than four channels to keep them distinguishable.")
                 Toggle("Always show numeric meters", isOn: $numericMeters)
-                    .accessibilityIdentifier(EditorDisplay.Key.numericMeters)
+                    .settingIdentifier(EditorDisplay.Key.numericMeters)
                     .helpTag("Show the current reading in the selected units at the standard text size. Larger text sizes always show the numbers.")
                 Toggle("Show clipping indicators", isOn: $clippingIndicator)
-                    .accessibilityIdentifier(EditorDisplay.Key.clippingIndicator)
+                    .settingIdentifier(EditorDisplay.Key.clippingIndicator)
                     .helpTag("Show CLIP at full scale, then HELD until the overload resets.")
             }
             WaveformDisplaySettings()
+            TrackAppearanceSettings()
             WaveformLayoutSettings(defaults: defaults)
         }
         .formStyle(.grouped)

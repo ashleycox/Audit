@@ -37,7 +37,7 @@ struct ComparisonSettings: View {
     @AppStorage("compare.context") private var context = false
     @AppStorage("compare.tail") private var tail = ComparisonOptions.Tail.limit
     var body: some View {
-        Section("A/B listening") {
+        SettingsSection(.comparison) {
             Toggle("Match preview loudness", isOn: $match).accessibilityIdentifier("compare.match")
             ComparisonFields(basis: $basis, follow: $follow, tail: $tail)
             Toggle("Include other channels or the project mix", isOn: $context).accessibilityIdentifier("compare.context")

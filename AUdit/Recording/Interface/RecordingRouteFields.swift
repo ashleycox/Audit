@@ -8,12 +8,27 @@ struct RecordingRouteFields: View {
     var chooseAutomatically = true
     var preserveUnavailable = false
     var roles: [InputChoice] = []
+    var allowsMultichannel = false
     var loadSources: @Sendable () async throws -> ([InputChoice], CaptureSource?) = inventory
     var didLoad: () -> Void = {}
     @State private var choices = [InputChoice]()
     private var selected: InputChoice? { choices.first { $0.id == route?.source } }
 
-    var body: some View {
+    /// Preserve the existing two-channel chooser in dictation, Quick
+    /// Recording and waveform preferences. A new project track uses the
+    /// same channel picker and span editor as Set Up Recording.
+    @ViewBuilder private var fields: some View {
+        if allowsMultichannel {
+            RecordingInputFields(route: Binding(get: { route }, set: {
+                error = nil
+                route = $0
+            }), choices: choices, allowsMultichannel: true, projectDefaults: true)
+        } else {
+            stereoFields
+        }
+    }
+
+    private var stereoFields: some View {
         VStack(alignment: .leading, spacing: 12) {
             Picker("Input", selection: Binding(get: { route?.source }, set: { source in
                 error = nil
@@ -43,15 +58,18 @@ struct RecordingRouteFields: View {
                 }
             }
         }
-        .task {
+    }
+
+    var body: some View {
+        fields.task {
             do {
                 let (sources, microphone) = try await loadSources()
                 try Task.checkCancellation()
                 defer { didLoad() }
                 choices = roles + sources.filter { $0.channels > 0 }
                 if let current = route, let choice = choices.first(where: { $0.id == current.source }),
-                   current.firstChannel >= 0, current.firstChannel < choice.channels,
-                   (1...2).contains(current.channels), current.channels <= choice.channels - current.firstChannel {
+                   current.isAvailable(in: choice),
+                   allowsMultichannel ? current.validProjectConfiguration : current.validConfiguration {
                     if preserveUnavailable { error = nil }
                     return
                 }

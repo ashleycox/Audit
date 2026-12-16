@@ -82,6 +82,7 @@ struct ShortcutFieldMarker: NSViewRepresentable {
 /// used for keyboard navigation without making a second focusable element.
 struct ShortcutFocus: NSViewRepresentable {
     let name: String
+    let label: String?
     let focused: FocusState<Bool>.Binding
     var adjust: ((Double) -> Void)?
     @Environment(\.isEnabled) private var enabled
@@ -92,8 +93,9 @@ struct ShortcutFocus: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
-    init(name: String, focused: FocusState<Bool>.Binding, adjust: ((Double) -> Void)? = nil) {
+    init(name: String, label: String? = nil, focused: FocusState<Bool>.Binding, adjust: ((Double) -> Void)? = nil) {
         self.name = name
+        self.label = label
         self.focused = focused
         self.adjust = adjust
     }
@@ -112,15 +114,21 @@ struct ShortcutFocus: NSViewRepresentable {
         for marker in markers.allObjects where marker.window === window && !marker.isHiddenOrHasHiddenAncestor {
             guard let control = marker.control else { continue }
             for verb in control.adjust == nil ? ["Focus"] : ["Focus", "Increase", "Decrease"] {
-                let target = ShortcutTarget(kind: "control", context: scope, name: control.name, action: verb)
+                let target = ShortcutTarget(kind: "control", context: scope, name: control.name, action: verb, label: control.label)
                 let previous = scope == "Export Timeline" && control.name == "Format"
                     ? ShortcutTarget(kind: "control", context: scope, name: control.name, action: "Activate") : nil
                 actions.append(.init(target: target, previousTarget: previous, enabled: control.enabled,
                                      focused: control.focused.wrappedValue && verb == "Focus") { [weak marker, weak window] in
                     guard let marker, let window, marker.window === window, !marker.isHiddenOrHasHiddenAncestor,
-                          let current = marker.control, current.enabled else { return false }
+                          let current = marker.control, current.enabled,
+                          current.name == target.controlName else { return false }
+                    // A reused SwiftUI row may now represent a different
+                    // strip, parameter or step. Never apply a stale target.
                     if verb == "Focus" { current.focused.wrappedValue = true }
-                    else { current.adjust?(verb == "Increase" ? 1 : -1) }
+                    else {
+                        guard let adjust = current.adjust else { return false }
+                        adjust(verb == "Increase" ? 1 : -1)
+                    }
                     return true
                 })
             }

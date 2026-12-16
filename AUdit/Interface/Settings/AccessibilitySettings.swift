@@ -19,57 +19,63 @@ struct AccessibilitySettings: View {
     @AppStorage(EditorSpeech.Policy.coalesce) private var coalesce = false
     @AppStorage(EditorSpeech.Policy.quiet) private var quiet = false
     @AppStorage(EditorSpeech.Policy.priority) private var priority = true
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     @State private var exampleVoice: AVSpeechSynthesizer?
 
     var body: some View {
         Form {
             Section("Help and edit status") {
-                Toggle("Show help tags", isOn: $helpTags).accessibilityIdentifier(HelpTags.preference)
+                Toggle("Show help tags", isOn: $helpTags).settingIdentifier(HelpTags.preference)
                     .helpTag("Show a short explanation when you point at a command or control.")
-                Toggle("Enable Edit Status readout", isOn: $editStatus).accessibilityIdentifier(EditStatusWindow.enabledKey)
+                Toggle("Enable Edit Status readout", isOn: $editStatus).settingIdentifier(EditStatusWindow.enabledKey)
                     .helpTag("Make Show Edit Status available from the Window menu and its shortcut.")
                 Toggle("Update Edit Status during playback", isOn: $liveStatus)
-                    .accessibilityIdentifier(EditStatusWindow.refreshKey).disabled(!editStatus)
+                    .disabled(!editStatus).settingIdentifier(EditStatusWindow.refreshKey)
                     .helpTag("Follow the playhead automatically. Turn this off to read a stable snapshot.")
                 Picker("Edit Status positions", selection: $statusUnits) {
                     Text("Time").tag("time")
                     Text("Sample frames").tag("frames")
-                }.accessibilityIdentifier(EditStatusWindow.unitsKey).disabled(!editStatus)
+                }.disabled(!editStatus).settingIdentifier(EditStatusWindow.unitsKey)
                     .helpTag("Choose the units used for the playhead and selection in Edit Status.")
             }
-            Section("VoiceOver announcements") {
-                Toggle("Detailed edit confirmations", isOn: $detailed).accessibilityIdentifier(EditorSpeech.Policy.detailed)
-                Toggle("Combine repeated announcements", isOn: $coalesce).accessibilityIdentifier(EditorSpeech.Policy.coalesce)
-                Toggle("Pause routine announcements during playback", isOn: $quiet).accessibilityIdentifier(EditorSpeech.Policy.quiet)
-                Toggle("Give recording warnings priority", isOn: $priority).accessibilityIdentifier(EditorSpeech.Policy.priority)
+            SettingsSection(.announcements) {
+                Toggle("Detailed edit confirmations", isOn: $detailed).settingIdentifier(EditorSpeech.Policy.detailed)
+                Toggle("Combine repeated announcements", isOn: $coalesce).settingIdentifier(EditorSpeech.Policy.coalesce)
+                Toggle("Pause routine announcements during playback", isOn: $quiet).settingIdentifier(EditorSpeech.Policy.quiet)
+                Toggle("Give recording warnings priority", isOn: $priority).settingIdentifier(EditorSpeech.Policy.priority)
                 Text("Requested readings, input warnings and clipping alerts remain available during playback.")
                     .font(.callout).foregroundStyle(.secondary)
                 AnnouncementPreferences(defaults: defaults, preview: previewAnnouncements)
                 Toggle("Include times when setting brackets or markers", isOn: $announceTimes)
                     .accessibilityIdentifier("Include times when setting markers")
+                    .projectSetting("announceTimes")
                 Picker("Held seek announcements", selection: $heldInterval) {
                     Text("First and final position").tag(0.0)
                     ForEach([0.25, 0.5, 1, 2], id: \.self) { Text("Also every \($0.formatted()) s").tag($0) }
-                }.accessibilityIdentifier("heldSeekSeconds")
+                }.settingIdentifier("heldSeekSeconds")
                 Picker("Meter reading interval", selection: $meterInterval) {
                     ForEach([0.5, 1, 3, 5, 10], id: \.self) { Text("\($0.formatted()) s").tag($0) }
-                }.accessibilityIdentifier("spokenMeterSeconds")
+                }.settingIdentifier("spokenMeterSeconds")
                 Picker("Repeat clipping warnings", selection: $clipInterval) {
                     Text("Once until reset").tag(0.0)
                     ForEach([1.0, 3, 5, 10, 30], id: \.self) { Text("Every \($0.formatted()) s").tag($0) }
-                }.accessibilityIdentifier("clippingRepeatSeconds")
+                }.settingIdentifier("clippingRepeatSeconds")
             }
-            Section("Spoken position") {
+            SettingsSection(.spokenPosition) {
                 Picker("Spoken positions", selection: $spokenTimeUnits) {
                     Text("Seconds").tag("seconds")
                     Text("Sample frames").tag("frames")
-                }
+                }.settingIdentifier("spokenTimeUnits")
                 if spokenTimeUnits == "seconds" {
                     Picker("Maximum decimal places", selection: $precision) {
                         ForEach(0...6, id: \.self) { Text($0.formatted()).tag($0) }
-                    }.accessibilityIdentifier("spokenPrecision")
+                    }.settingIdentifier("spokenPrecision")
                 }
                 let fields = SpokenField.ordered(order)
+                if navigation?.project != nil {
+                    Text("Spoken field order").frame(maxWidth: .infinity, alignment: .leading)
+                        .projectSetting("spokenFieldOrder")
+                }
                 ForEach(fields, id: \.self) { field in
                     LabeledContent {
                         if field != .time { SpokenFieldToggle(field: field) }
@@ -99,10 +105,10 @@ struct AccessibilitySettings: View {
                 Button("Hear Example") { speakExample(positionExample) }
                     .accessibilityIdentifier("speech.hearExample")
             }
-            Section("Waveform description") {
+            SettingsSection(.description) {
                 Picker("Activity threshold", selection: $activity) {
                     ForEach([-96, -80, -72, -60, -48, -36, -24], id: \.self) { Text("\($0) dBFS").tag($0) }
-                }.accessibilityIdentifier("waveActivityDB")
+                }.settingIdentifier("waveActivityDB")
                 Button("Hear Waveform Example") {
                     let time = EditorTime.spoken(60_012, rate: 48_000, units: spokenTimeUnits, precision: precision)
                     speakExample("First sample above \(activity) dBFS at " + time)
@@ -177,6 +183,6 @@ private struct SpokenFieldToggle: View {
 
     var body: some View {
         Toggle("Speak " + field.title, isOn: $enabled)
-            .accessibilityIdentifier(field.preference)
+            .settingIdentifier(field.preference)
     }
 }

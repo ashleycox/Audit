@@ -56,16 +56,16 @@ struct WaveformAppearanceSettings: View {
 
     var body: some View {
         Section("Waveform and selection") {
-            colourPicker("Waveform", selection: $wave)
-            colourPicker("Selection", selection: $selection)
+            colourPicker("Waveform", selection: $wave).settingIdentifier("waveformColour")
+            colourPicker("Selection", selection: $selection).settingIdentifier("selectionColour")
             Picker("Selection bracket thickness", selection: $markerWidth) {
                 ForEach([1, 2, 3, 4], id: \.self) { Text($0 == 1 ? "1 point" : "\($0) points").tag($0) }
-            }.accessibilityIdentifier("markerWidth")
-            colourPicker("Start bracket colour", selection: $marker).accessibilityIdentifier("Selection markers")
+            }.settingIdentifier("markerWidth")
+            colourPicker("Start bracket colour", selection: $marker).accessibilityIdentifier("Selection markers").projectSetting("markerColour")
             Picker("Finish bracket colour", selection: $finishColour) {
                 Text("Match start bracket").tag("same")
                 ForEach(WaveColour.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
-            }.accessibilityIdentifier("finishMarkerColour")
+            }.settingIdentifier("finishMarkerColour")
             Toggle("Show waveform example", isOn: $showing).accessibilityIdentifier("display.example")
             if showing { WaveformAppearanceExample() }
         }

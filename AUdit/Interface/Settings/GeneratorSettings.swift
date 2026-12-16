@@ -4,6 +4,8 @@ struct GeneratorSettings: View {
     enum Tab: String, CaseIterable {
         case tone, noise, textToSpeech, silence
 
+        static let preference = "settings.generators.selectedTab"
+        var shortcutID: String { "settings.generators." + rawValue }
         var title: String { self == .textToSpeech ? "Text to Speech" : rawValue.capitalized }
         var signal: SignalGeneratorKind? { SignalGeneratorKind(rawValue: rawValue) }
     }
@@ -16,7 +18,7 @@ struct GeneratorSettings: View {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        _tab = AppStorage(wrappedValue: .tone, "settings.generators.selectedTab", store: defaults)
+        _tab = AppStorage(wrappedValue: .tone, Tab.preference, store: defaults)
         _speech = State(initialValue: SpeechGeneratorOptions.load(defaults: defaults))
     }
 
@@ -24,7 +26,7 @@ struct GeneratorSettings: View {
         VStack(spacing: 0) {
             Picker("Generator", selection: $tab) {
                 ForEach(Tab.allCases, id: \.self) { tab in
-                    Text(tab.title).tag(tab).accessibilityIdentifier("settings.generators." + tab.rawValue)
+                    Text(tab.title).tag(tab).accessibilityIdentifier(tab.shortcutID)
                 }
             }
             .pickerStyle(.segmented).labelsHidden()
@@ -114,13 +116,7 @@ private struct SignalGeneratorSettings: View {
 
     var body: some View {
         Form {
-            Section("Starting values") {
-                SignalGeneratorFields(values: $values)
-                if let message = values.validationError() {
-                    Text(message + " These changes have not been saved.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
+            SignalGeneratorFields(values: $values)
         }.formStyle(.grouped)
         .onChange(of: values) { _, values in values.save(in: defaults) }
     }

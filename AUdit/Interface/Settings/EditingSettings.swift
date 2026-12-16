@@ -17,19 +17,20 @@ struct EditingSettings: View {
         Form {
             Toggle("Snap selection brackets to the nearest zero crossing", isOn: $snap)
                 .accessibilityIdentifier("Snap waveform markers to the nearest zero crossing")
+                .projectSetting("snapMarkersToZero")
             TextField("Zero-crossing search radius (ms)", value: $snapRadius, format: .number)
-                .accessibilityIdentifier("snapSearchMS")
+                .settingIdentifier("snapSearchMS")
                 .helpTag("Limit how far automatic and on-demand zero-crossing commands can move a bracket.")
                 .onSubmit { snapRadius = min(100, max(0.1, snapRadius)) }
             Picker("Reference channel", selection: $snapReference) {
                 Text("First selected channel").tag(0)
                 ForEach(1...32, id: \.self) { Text("Channel \($0)").tag($0) }
-            }.accessibilityIdentifier("snapReference")
-            Toggle("Close gap after Cut or Delete", isOn: $closeGap)
+            }.settingIdentifier("snapReference")
+            Toggle("Close gaps automatically", isOn: $closeGap).settingIdentifier("closeGapAfterDelete")
             LabeledContent(ProjectSelectionSwitch.title) {
                 ProjectSelectionSwitch(isOn: $selectAllTracksOnOpen).controlSize(.mini).fixedSize()
-            }
-            Toggle("Set start with primary click and finish with secondary click", isOn: $classicMouse)
+            }.projectSetting("timelineEditAllTracks")
+            Toggle("Set start with primary click and finish with secondary click", isOn: $classicMouse).settingIdentifier("classicMouse")
             if classicMouse {
                 Text("Control-click the waveform to open its action menu.").foregroundStyle(.secondary)
             }
@@ -37,23 +38,23 @@ struct EditingSettings: View {
                 NavigationDistanceField("Fine nudge", .fineEdge)
                 NavigationDistanceField("Coarse nudge", .coarseEdge)
             }
-            Section("Preview range") {
+            SettingsSection(.previewRange) {
                 Picker("Preview range units", selection: $previewRangeUnits) {
                     Text("Sample frames").tag("frames")
                     Text("Seconds").tag("seconds")
-                }.accessibilityIdentifier("previewRangeUnits")
+                }.settingIdentifier("previewRangeUnits")
                     .helpTag("Choose the initial units when entering an independent preview range.")
-                Toggle("Show preview range on waveform", isOn: $showPreviewRange).accessibilityIdentifier("showPreviewRange")
+                Toggle("Show preview range on waveform", isOn: $showPreviewRange).settingIdentifier("showPreviewRange")
                     .helpTag("Draw a dashed outline around the independent preview range.")
             }
             PointerSettings()
             FadeSettings()
             PostEditSettings()
             SampleRepairSettings()
-            Section("Run Command") {
-                Toggle("Show unavailable commands", isOn: $paletteUnavailable).accessibilityIdentifier(CommandPalette.showUnavailableKey)
+            SettingsSection(.commandSearch) {
+                Toggle("Show unavailable commands", isOn: $paletteUnavailable).settingIdentifier(CommandPalette.showUnavailableKey)
                     .helpTag("Include commands that the current document and editor state cannot run.")
-                Toggle("Show command shortcuts", isOn: $paletteShortcuts).accessibilityIdentifier(CommandPalette.showKeysKey)
+                Toggle("Show command shortcuts", isOn: $paletteShortcuts).settingIdentifier(CommandPalette.showKeysKey)
                     .helpTag("Display the active shortcut assignments in Run Command results.")
             }
         }
@@ -112,20 +113,20 @@ private struct SampleRepairSettings: View {
     @AppStorage("sample.length") private var length = 1
 
     var body: some View {
-        Section("Sample Editor") {
+        SettingsSection(.repair) {
             Picker("Graph width", selection: $span) {
                 ForEach(SampleRepairDefaults.spans, id: \.self) { Text("\($0) frames") }
-            }.accessibilityIdentifier("sample.span")
-            Toggle("Fit scale to visible samples", isOn: $fit).accessibilityIdentifier("sample.fit")
+            }.settingIdentifier("sample.span")
+            Toggle("Fit scale to visible samples", isOn: $fit).settingIdentifier("sample.fit")
             Picker("Repair context", selection: $context) {
                 ForEach(SampleRepairDefaults.durations, id: \.self) { Text("\($0.formatted()) s") }
-            }.accessibilityIdentifier("sample.context")
+            }.settingIdentifier("sample.context")
             TextField("Minimum sample jump", value: Binding(get: { jump }, set: {
-                if $0.isFinite, $0 > 0 { jump = $0 }
-            }), format: .number).accessibilityIdentifier("sample.jump")
+                if $0.isFinite, $0 > 0, $0 != jump { jump = $0 }
+            }), format: .number).settingIdentifier("sample.jump")
             TextField("Interpolation length (frames)", value: Binding(get: { length }, set: {
                 length = max(1, min(8192, $0))
-            }), format: .number.grouping(.never)).accessibilityIdentifier("sample.length")
+            }), format: .number.grouping(.never)).settingIdentifier("sample.length")
             Text("Interpolation needs a sample on either side. Choose a length from 1 to 8192 frames.")
                 .font(.callout).foregroundStyle(.secondary)
         }

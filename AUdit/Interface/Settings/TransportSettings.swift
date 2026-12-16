@@ -2,7 +2,6 @@ import SwiftUI
 
 struct TransportSettings: View {
     @AppStorage(PausedWindMode.preference) private var pausedWindMode = PausedWindMode.hold
-    @AppStorage("recordButtonDictation") private var dictationButton = false
     @AppStorage("rewindSpeed") private var reverse = 3.0
     @AppStorage("fastForwardSpeed") private var forward = 3.0
     // Each numbered play command has a separately configured region. Repeat and preview
@@ -24,45 +23,47 @@ struct TransportSettings: View {
             Section("Navigation") {
                 durationField("Bracket preview (seconds)", value: $previewSeconds)
                     .accessibilityIdentifier("Marker preview (seconds)")
-                Toggle("Use bracket preview duration on both sides of a cut", isOn: $linked)
-                    .accessibilityIdentifier("cutPreviewLinked")
-                if !linked {
-                    durationField("Before cut (seconds)", value: $before).accessibilityIdentifier("cutPreviewBefore")
-                    durationField("After cut (seconds)", value: $after).accessibilityIdentifier("cutPreviewAfter")
-                }
-                TextField("Possible abrupt join threshold (dBFS)", value: $joinThreshold, format: .number)
-                    .accessibilityIdentifier(PreviewMeasurements.joinKey)
-                    .helpTag("Flag a cut when the change between adjacent samples reaches this level.")
-                    .onSubmit { joinThreshold = joinThreshold.isFinite ? min(0, max(-80, joinThreshold)) : -24 }
+                    .projectSetting("markerPreviewSeconds")
                 NavigationDistanceField("Seek distance", .seek)
                 NavigationDistanceField("Skip distance", .skip)
                 Picker("Rewind and fast-forward when paused", selection: $pausedWindMode) {
                     ForEach(PausedWindMode.allCases, id: \.self) { mode in
                         Text(mode.title).tag(mode)
                     }
-                }
-                speedControl("Rewind speed", value: $reverse)
-                speedControl("Fast-forward speed", value: $forward)
+                }.settingIdentifier(PausedWindMode.preference)
+                speedControl("Rewind speed", value: $reverse, key: "rewindSpeed")
+                speedControl("Fast-forward speed", value: $forward, key: "fastForwardSpeed")
             }
             Section("Playback") {
                 Picker("Stop", selection: $stop) {
                     ForEach(PlaybackRules.Stop.allCases, id: \.self) { Text($0.rawValue) }
-                }.accessibilityIdentifier("transport.stopRule")
+                }.settingIdentifier("transport.stopRule")
                 Picker("At the end of a selection", selection: $selectionEnd) {
                     ForEach(PlaybackRules.End.allCases, id: \.self) { Text($0.rawValue) }
-                }.accessibilityIdentifier("transport.selectionEnd")
+                }.settingIdentifier("transport.selectionEnd")
                 TextField("Pause between passes (seconds)", value: $pause, format: .number)
-                    .accessibilityIdentifier("transport.passPause")
+                    .settingIdentifier("transport.passPause")
                     .onSubmit { pause = min(60, max(0, pause)) }
+            }
+            SettingsSection(.cutPreview) {
+                Toggle("Use bracket preview duration on both sides of a cut", isOn: $linked)
+                    .settingIdentifier("cutPreviewLinked")
+                if !linked {
+                    durationField("Before cut (seconds)", value: $before).settingIdentifier("cutPreviewBefore")
+                    durationField("After cut (seconds)", value: $after).settingIdentifier("cutPreviewAfter")
+                }
+                TextField("Possible abrupt join threshold (dBFS)", value: $joinThreshold, format: .number)
+                    .settingIdentifier(PreviewMeasurements.joinKey)
+                    .helpTag("Flag a cut when the change between adjacent samples reaches this level.")
+                    .onSubmit { joinThreshold = joinThreshold.isFinite ? min(0, max(-80, joinThreshold)) : -24 }
+            }
+            SettingsSection(.playRegions) {
                 regionPicker(.playOne, selection: $playOne)
                 regionPicker(.playTwo, selection: $playTwo)
                 regionPicker(.playThree, selection: $playThree)
             }
             ScrubSettings()
             AuditionContextSettings()
-            Section("Recording") {
-                Toggle("Use Record Dictation for the waveform Record button", isOn: $dictationButton)
-            }
         }
         .formStyle(.grouped)
     }
@@ -71,7 +72,7 @@ struct TransportSettings: View {
         VStack(alignment: .leading) {
             Picker(command.title, selection: selection) {
                 ForEach(PlaybackRegion.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
+            }.settingIdentifier(command.rawValue + "Region")
             PlaybackRepeatPicker(command: command)
         }
     }
@@ -81,15 +82,14 @@ struct TransportSettings: View {
             .onSubmit { value.wrappedValue = value.wrappedValue.isFinite ? min(3600, max(0.001, value.wrappedValue)) : 3 }
     }
 
-    private func speedControl(_ title: String, value: Binding<Double>) -> some View {
+    private func speedControl(_ title: String, value: Binding<Double>, key: String) -> some View {
         LabeledContent(title) {
             TextField(title, value: value, format: .number.precision(.fractionLength(0...2)))
-                .labelsHidden()
-                .accessibilityLabel(title)
+                .labelsHidden().shortcutField(key)
                 .frame(width: 62).multilineTextAlignment(.trailing)
                 .onSubmit { value.wrappedValue = min(16, max(0.125, value.wrappedValue.isFinite ? value.wrappedValue : 3)) }
             Text("×").accessibilityHidden(true)
-        }
+        }.projectSetting(key)
     }
 }
 
@@ -105,5 +105,6 @@ private struct PlaybackRepeatPicker: View {
             .accessibilityIdentifier("transport.repeatCount.\(command.rawValue)")
             .accessibilityLabel("\(command.title) loop passes")
             .accessibilityValue(repeats == 0 ? "Until stopped" : repeats.formatted())
+            .projectSetting(command.rawValue + "Repeats")
     }
 }

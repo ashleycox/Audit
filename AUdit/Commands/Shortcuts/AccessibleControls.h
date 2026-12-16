@@ -29,6 +29,15 @@ NS_INLINE NSString * _Nonnull AUditControlString(id _Nonnull object, NSString * 
     if (![value isKindOfClass:NSString.class] || ![value length]) value = AUditAttribute(object, attribute);
     return [value isKindOfClass:NSString.class] ? value : @"";
 }
+// SwiftUI menu buttons can return an attributed title even through a selector
+// declared to return NSString. Check the object before bridging it to Swift.
+// The older plain-string lookup above remains the source of preset identifiers.
+NS_INLINE NSString * _Nonnull AUditControlTitle(id _Nonnull object) {
+    id value = [object respondsToSelector:@selector(accessibilityTitle)] ? [object accessibilityTitle] : nil;
+    if (!value) value = AUditAttribute(object, NSAccessibilityTitleAttribute);
+    if ([value isKindOfClass:NSAttributedString.class]) return [(NSAttributedString *)value string];
+    return [value isKindOfClass:NSString.class] ? value : @"";
+}
 NS_INLINE id _Nullable AUditHelpHitTest(NSView * _Nonnull view, NSPoint screenPoint) {
     return [view accessibilityHitTest:screenPoint];
 }

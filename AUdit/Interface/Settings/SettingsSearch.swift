@@ -4,87 +4,47 @@ extension SettingEntry {
     /// These labels use the same group names as the visible forms. A
     /// control in an untitled group needs only the pane name.
     var subsection: String? {
+        if let group { return group.title }
         switch pane {
         case .general:
+            if ["recoveryDelay", "archivedTakeRetention"].contains(key) { return "Recovery" }
             return key.hasPrefix("warnAbout") ? "Warnings" : nil
-        case .editing:
-            if key.hasPrefix("sample.") { return "Sample Editor" }
-            if key.hasPrefix("pointer.") { return "Mouse and trackpad" }
-            if key.hasPrefix("postEdit.") { return "After editing" }
-            if key.hasPrefix("fade.") { return "Fades and overlaps" }
-            if key.hasPrefix("commandPalette") { return "Run Command" }
-            if key.hasPrefix("snap.") { return "Snapping while dragging" }
-            if key.lowercased().contains("previewrange") { return "Preview range" }
-            return nil
+        case .editing: return key.hasPrefix("navigation.") ? "Selection edges" : nil
         case .display:
-            if key.hasPrefix("spectrum.") { return "Spectrogram" }
-            if key.hasPrefix("ruler.") || key.hasPrefix("guide.") { return "Rulers and guides" }
-            if key == WaveformWindowLayout.toolbar { return "Saved layouts on this Mac" }
-            if key.hasPrefix("layout.") || ["showSelectionControls", "showEditorTransport"].contains(key) { return "Window layout" }
-            if ["markerColour", "finishMarkerColour", "markerWidth", "waveformColour", "selectionColour"].contains(key) {
-                return "Waveform and selection"
-            }
-            if key.hasPrefix("meter") { return "Level meters" }
-            if key.hasPrefix("editor.") { return "Editor legibility" }
-            return nil
-        case .transport:
-            if key.hasPrefix("audition.") { return "Audition context" }
-            if key.hasPrefix("scrub.") { return "Ruler scrubbing" }
-            if key == "recordButtonDictation" { return "Recording" }
-            if key.hasPrefix("transport.") { return "Playback" }
-            return "Navigation"
+            return ["markerColour", "finishMarkerColour", "markerWidth", "waveformColour", "selectionColour"].contains(key)
+                ? "Waveform and selection" : nil
+        case .transport: return key.hasPrefix("transport.") || key.hasPrefix("play") ? "Playback" : "Navigation"
         case .recording:
-            if key.hasPrefix("take") { return "Take files" }
-            if [InputCalibration.key, InputCalibration.offsetKey, "recordingOffsets"].contains(key) { return "Input timing correction" }
-            if [QuickRecordingPresets.menuBarKey, QuickRecordingPresets.libraryKey].contains(key) { return "Quick Recording" }
             if ["recordCountIn", "recordTempo", "recordPreRoll", RecordingLeadIn.countdownKey].contains(key) { return "Before recording" }
-            if ["recordingInput", "dictationInput", "projectRecordingInput", "projectRecordingOwnInput", "monitorNewTracks"].contains(key) { return "Preferred inputs" }
+            if ["recordingInput", "dictationInput", "projectRecordingInput", "projectRecordingOwnInput"].contains(key) { return "Preferred inputs" }
+            if ["recordWithoutMonitor", "recordAvailableInputs", "monitorNewTracks"].contains(key) { return "Monitoring" }
             return "Input warnings"
         case .devices:
-            if ["playbackRole", "playbackPair", "playbackDevice"].contains(key) { return "Playback" }
-            if ["monitorRole", "monitorPair", "monitorDevice"].contains(key) { return "Input monitoring" }
-            return key.hasPrefix("equipment") ? nil : "Output behaviour"
+            if key == PlaybackChannelMode.key { return "Listening" }
+            if key.hasPrefix("monitor") { return "Monitor input" }
+            return "Playback"
         case .storage:
-            if [WorkPrivacy.commands, WorkPrivacy.analysis].contains(key) { return "Privacy" }
-            if ["scratchFolder", "takesFolder", "minimumRecordingSpaceMB"].contains(key) { return "Working storage" }
             if key == WaveformSession.preference { return "Waveform sessions" }
-            return ["recoveryDelay", "archivedTakeRetention"].contains(key) ? "Recovery" : "Local storage"
+            return "Working storage"
         case .files:
             if encoder != nil { return "Default encoder options" }
             if deliveryFormat != nil { return "Delivery specification" }
-            if key == ExportSetup.key { return "Export setups" }
-            if key == ProjectListeningPreview.preferenceKey { return "Project packages" }
-            if key == "newM4AEncoding" { return "New documents" }
-            return key.hasPrefix("exchange.") ? "Timeline interchange" : "Multiple-format exports"
-        case .effects:
-            if key.hasPrefix("effect.start.") { return "Starting values" }
-            if key.lowercased().contains("plugin") { return "Plug-ins" }
-            return nil
+            return key == "newM4AEncoding" ? "New documents" : "Multiple-format exports"
+        case .effects: return "Effect preview"
         case .analysis:
-            if key.hasPrefix("timing.") { return "Align Recording and Restore Speed" }
-            if key.hasPrefix("caption.") { return "Caption delivery" }
-            if key.hasPrefix("analysis.lead") || key == "analysis.dialogueFocus" { return "Finding auditions" }
-            if key.hasPrefix("analysis.sound") || key.hasPrefix("analysis.topic") || key == "analysis.takeWords" { return "Search and repeated takes" }
-            if key.hasPrefix("analysis.quality") || key.hasPrefix("quality.") { return "Recording quality" }
-            if key == "analysis.paneBelowEditor" || key == "analysis.highlightFinding" { return "Editor pane" }
-            return nil
-        case .accessibility:
-            if key.hasPrefix("spoken") || key == "announceTimes" { return "Spoken position" }
-            if key.hasPrefix("editStatus") || key == HelpTags.preference { return "Help and edit status" }
-            if key == "waveActivityDB" { return "Waveform description" }
-            return "VoiceOver announcements"
-        case .templates:
-            if key.hasPrefix("trackHeader.") { return "Track headers" }
-            if key.hasPrefix("newTrack.") { return "New tracks and clips" }
-            if key.hasPrefix("newSound") { return "New sounds" }
-            if key.hasPrefix("newProject") { return "New projects" }
-            return nil
+            if key == "analysis.announceResults" || key == "analysis.paneBelowEditor" || key == "analysis.highlightFinding" { return "Editor pane" }
+            return "Analysis recipes"
+        case .accessibility: return "Help and edit status"
+        case .templates: return key.hasPrefix("newSound") ? "New sounds" : "New projects"
         case .generators: return "Starting values"
         case .shortcuts: return nil
         }
     }
 
-    var location: String { [pane.title, subsection].compactMap { $0 }.joined(separator: " → ") }
+    var location: String {
+        guard let subsection, subsection != pane.title else { return pane.path }
+        return pane.path + " → " + subsection
+    }
 
     var searchTerms: String {
         var words = [label, key, location, keywords]
@@ -103,12 +63,47 @@ extension SettingEntry {
 }
 
 extension SettingsNavigation {
+    // Use the detail controller, not a width heuristic that can match the
+    // sidebar or an embedded table after the split divider has moved.
+    var detailView: NSView? {
+        (window?.contentViewController as? NSSplitViewController)?.splitViewItems.last?.viewController.view
+    }
+
+    var entries: [SettingEntry] {
+        _ = revision
+        return SettingEntry.catalogue(in: defaults).filter { includes($0) }
+    }
+
+    var filtering: Bool { changedOnly || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var results: [SettingEntry] {
+        matches(for: query) { !changedOnly || ($0.isValue && changed($0)) }
+    }
+
+    /// Search and Compare use the same names and ordering. First apply
+    /// the window-specific filter so an excluded alias can never win.
+    func matches(for query: String, including include: (SettingEntry) -> Bool) -> [SettingEntry] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matches = entries.filter { (term.isEmpty || $0.matches(term)) && include($0) }
+        guard !term.isEmpty else { return matches }
+        // A literal field name should beat an alias on a different pane.
+        // Keep the original catalogue order within each rank.
+        var exact = [SettingEntry](), prefixes = [SettingEntry](), others = [SettingEntry]()
+        for entry in matches {
+            let name = entry.label.lowercased()
+            if name == term { exact.append(entry) }
+            else if name.hasPrefix(term) { prefixes.append(entry) }
+            else { others.append(entry) }
+        }
+        return exact + prefixes + others
+    }
+
     /// Keep each window's offsets in memory. A saved offset is relative to
     /// the top so it works in both flipped forms and native table views.
     var paneScrollView: NSScrollView? {
-        guard let root = window?.contentView else { return nil }
+        guard let root = detailView else { return nil }
         func search(_ view: NSView) -> NSScrollView? {
-            if let scroll = view as? NSScrollView, scroll.bounds.width > 300, !scroll.isHiddenOrHasHiddenAncestor {
+            if let scroll = view as? NSScrollView, !scroll.isHiddenOrHasHiddenAncestor {
                 return scroll
             }
             for child in view.subviews {
@@ -133,12 +128,5 @@ extension SettingsNavigation {
         let distance = min(offset, maximum)
         clip.scroll(to: .init(x: clip.bounds.minX, y: content.isFlipped ? distance : maximum - distance))
         scroll.reflectScrolledClipView(clip)
-    }
-
-    func move(from current: SettingsPane, by amount: Int) -> SettingsPane {
-        guard let index = panes.firstIndex(of: current), panes.indices.contains(index + amount) else { return current }
-        let destination = panes[index + amount]
-        show(destination)
-        return destination
     }
 }

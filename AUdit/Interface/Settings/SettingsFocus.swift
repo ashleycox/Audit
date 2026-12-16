@@ -22,21 +22,32 @@ enum SettingsFocus {
         return InterfaceShortcuts.focus(element, in: window)
     }
 
-    // A dependent control can be absent from the view. Return the control or section that
-    // can make it reachable.
-    static func fallback(for key: String) -> String? {
+    /// Some controls deliberately keep a shortcut ID older than their
+    /// storage key. Resolve those aliases without changing assigned keys.
+    @MainActor static func alias(for entry: SettingEntry) -> String? {
+        let key = entry.key
+        if let format = entry.encoder {
+            if let option = entry.option { return option.id }
+            switch format {
+            case .wave, .aiff, .alac: return "encoder.sampleFormat"
+            case .flac: return "encoder.flac.compression"
+            case .mp3: return "encoder.mp3.mode"
+            case .aac, .opus, .vorbis: return "encoder.bitrate"
+            }
+        }
         switch key {
-        case "defaults.tone.pulseWidth", "defaults.tone.harmonics": return "defaults.tone.wave"
-        case "defaults.tone.endFrequency": return "defaults.tone.sweep"
-        case "defaults.noise.spectrum": return "defaults.noise.color"
-        case "generator.speech.list", "generator.speech.punctuationPhrasing": return "generator.speech.punctuation"
+        case "takesFolder", "scratchFolder", "exportOutputFolder": return key + ".choose"
+        case "shortcutLibrary.v1": return "shortcuts.preset"
+        case SavedAnalysisRecipe.key: return SavedAnalysisRecipe.selectedKey
+        case EquipmentRole.localKey: return EquipmentRole.libraryKey
+        case ExportSetup.key: return SettingsGroup.exportSetups.shortcutID
+        case QuickRecordingPresets.libraryKey: return "quickRecording.newPreset"
+        case "generator.speech.intendedName", SpeechVoicePlan.key: return "generator.speech.voice"
+        case let key where key.hasPrefix("plugin.editor."): return "plugin.perEffect"
         case "snapMarkersToZero": return "Snap waveform markers to the nearest zero crossing"
         case "markerPreviewSeconds": return "Marker preview (seconds)"
         case "markerColour": return "Selection markers"
         case "announceTimes": return "Include times when setting markers"
-        case "cutPreviewBefore", "cutPreviewAfter": return "cutPreviewLinked"
-        case "openingZoomSeconds": return "openingZoomCustom"
-        case "spokenPrecision": return "Spoken positions"
         case "spokenFieldOrder": return "spoken.order.time.down"
         case "playbackPair": return "playbackDevice"
         case "monitorPair": return "monitorDevice"
@@ -46,12 +57,53 @@ enum SettingsFocus {
         for command: EditorCommand in [.playOne, .playTwo, .playThree] where key == command.rawValue + "Repeats" {
             return "transport.repeatCount." + command.rawValue
         }
-        for distance: NavigationDistance in [.seek, .skip, .fineEdge, .coarseEdge] {
-            if distance.units.contains(where: { key == distance.key($0) }) { return distance.unitKey }
-        }
         for state in SpeechTransport.allCases {
             if let event = SpeechEvent.allCases.first(where: { $0.key(state) == key }) { return event.rawValue }
         }
         return nil
+    }
+}
+
+extension SettingsNavigation {
+    /// Search the detail only. An identically named row in the sidebar
+    /// must never win against the control itself. Keep labels as a final
+    /// fallback for embedded native controls with no stable identifier.
+    func focus(_ entry: SettingEntry, in window: NSWindow) {
+        guard let view = detailView else { return }
+        let target = entry.prerequisite(in: defaults)?.id ?? entry.key
+        let alias = target == entry.key ? SettingsFocus.alias(for: entry) : nil
+        var queue: [Any] = [view]
+        var visited = Set<ObjectIdentifier>()
+        var alternate: AnyObject?
+        var labelled: AnyObject?
+        var header: AnyObject?
+        let groupID = entry.group?.shortcutID
+
+        func activate(_ item: AnyObject) -> Bool {
+            _ = AUditPerformAccessibilityAction(item, "AXScrollToVisible")
+            return SettingsFocus.focus(item, in: window)
+        }
+
+        // A hosted tree can lead back to its container. Visit each
+        // element once and retain the array so identities stay valid.
+        var index = 0
+        while index < queue.count {
+            let item = queue[index] as AnyObject
+            index += 1
+            guard visited.insert(ObjectIdentifier(item)).inserted else { continue }
+            queue.append(contentsOf: AUditControlChildren(item))
+            guard AUditControlEnabled(item) else { continue }
+            let id = AUditControlString(item, "AXIdentifier")
+            if id == target, activate(item) { return }
+            if let groupID, id == groupID { header = item }
+            let label = AUditControlString(item, "AXDescription")
+            if let alias, id == alias || label == alias { alternate = item }
+            if target == entry.key, label.localizedCaseInsensitiveCompare(entry.label) == .orderedSame {
+                labelled = item
+            }
+        }
+        for item in [alternate, labelled, header].compactMap({ $0 }) {
+            if activate(item) { return }
+        }
     }
 }

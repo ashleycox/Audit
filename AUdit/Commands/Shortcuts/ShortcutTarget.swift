@@ -117,6 +117,17 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
         return [[parts[0], parts[1], encode(path.joined(separator: " › ")), parts[3]].joined(separator: "/")]
     }
 
+    /// Match a control by the portable name saved with its binding. Its
+    /// displayed title can contain the current value or a translated label.
+    var controlName: String? { controlComponent(2) }
+    var controlAction: String? { controlComponent(3) }
+
+    private func controlComponent(_ index: Int) -> String? {
+        let parts = id.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "control" else { return nil }
+        return Self.decode(String(parts[index]))
+    }
+
     var context: String? {
         id.hasPrefix("control/") ? String(id.split(separator: "/")[1]) : nil
     }

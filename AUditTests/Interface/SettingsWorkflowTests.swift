@@ -172,7 +172,7 @@ import Testing
         search.insertText("file and folder pattern", replacementRange: search.selectedRange())
         // Select a search result through its exposed action and wait for the reveal task. The next
         // keystrokes should go to the revealed field.
-        try #require(action("Default file and folder pattern, Files & Export", window: window).perform())
+        try #require(action("Default file and folder pattern, Files", window: window).perform())
         await controller.navigation.revealTask?.value
         let field = try #require(window.firstResponder as? NSTextView)
         field.selectAll(nil)
@@ -277,7 +277,7 @@ extension SettingsWorkflowTests {
             #expect(entries.contains { $0.key == key && $0.matches(query) }, "Missing \(key) for \(query)")
         }
         let bitrate = try #require(entries.first { $0.encoder == .mp3 && $0.matches("bitrate") })
-        #expect(bitrate.location == "Files & Export → Default encoder options")
+        #expect(bitrate.location == "Files → Default encoder options")
         #expect(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
     }
 
@@ -298,9 +298,9 @@ extension SettingsWorkflowTests {
         model.retainPosition()
         let saved = try #require(model.offsets[.display])
         #expect(saved > 0)
-        #expect(model.move(from: .display, by: -1) == .transport)
+        model.show(.transport)
         await model.revealTask?.value
-        #expect(model.move(from: .transport, by: 1) == .display)
+        model.show(.display)
         await model.revealTask?.value
         model.retainPosition()
         #expect(abs((model.offsets[.display] ?? 0) - saved) < 2)
@@ -332,7 +332,7 @@ extension SettingsWorkflowTests {
             let anchor = await HelpDestination.resolve(entry.helpKeys)
             #expect(anchor?.hasPrefix("setting-") == true, "No paragraph for \(key)")
         }
-        for menu in ["Edit", "Controls", "View", "Window", "Recording", "Effects", "Tools", "Analysis", "File"] {
+        for menu in ["Edit", "Transport", "Tracks", "View", "Window", "Recording", "Effects", "Tools", "Analysis", "File"] {
             for topic in Set(EditorCommand.allCases.map { $0.helpTopic(menu: menu) }) {
                 #expect(await HelpDestination.resolve([topic]) == topic)
             }
@@ -399,5 +399,319 @@ extension SettingsWorkflowTests {
         #expect(EncoderSettings.defaults(for: .mp3, in: prefs.defaults).mp3Mode == .variable)
         #expect(ProjectEncoderOverrides.read(.mp3, in: prefs.defaults) == nil)
         #expect(!EncoderSettings.defaults(for: .wave, in: prefs.defaults).includeTags)
+    }
+}
+
+extension SettingsWorkflowTests {
+    @Test func recordingSectionResetsVisibleTakePreferencesAndRetainsOtherStorageChoices() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let model = SettingsNavigation(defaults: app)
+        model.show(.recording)
+        let folder = Data([1, 2, 3])
+        app.set(folder, forKey: "takesFolder")
+        app.set(false, forKey: "keepRecordingHistory")
+        app.set(30, forKey: "archivedTakeRetention")
+        app.set(90, forKey: "sessionRetention")
+        model.requestReset(model.entries)
+        #expect(Set(model.pendingReset.map(\.key)) == ["takesFolder", "keepRecordingHistory", "archivedTakeRetention"])
+        model.confirmReset()
+        #expect(app.data(forKey: "takesFolder") == nil)
+        #expect(app.integer(forKey: "sessionRetention") == 90)
+        model.restoreReset()
+        #expect(app.data(forKey: "takesFolder") == folder)
+        #expect(app.integer(forKey: "archivedTakeRetention") == 30)
+        #expect(app.object(forKey: "keepRecordingHistory") as? Bool == false)
+    }
+
+    @Test func resettingASectionPreservesNamedCollectionsAndWarnings() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SettingsNavigation(defaults: defaults)
+        // These blobs may be from a future version. No decoder or reset
+        // should be able to discard the original bytes incidentally.
+        let saved = Data("Saved collection".utf8)
+        for key in [ExportSetup.key, EquipmentRole.libraryKey, SavedAnalysisRecipe.key] {
+            defaults.set(saved, forKey: key)
+            let entry = try #require(model.entries.first { $0.key == key })
+            model.show(entry.pane)
+            #expect(!model.resettable(model.entries).contains { $0.key == key })
+            model.requestReset([entry])
+            #expect(model.sheet == nil)
+            #expect(defaults.data(forKey: key) == saved)
+        }
+        model.show(.general)
+        WarningPreference.layeredAudioSave.setEnabled(false, in: defaults)
+        #expect(model.resettable(model.entries).isEmpty)
+    }
+
+    @Test func resetFineNudgeUnitsDoesNotReactivateLegacyPercentUntilUndo() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SettingsNavigation(defaults: defaults)
+        let distance = NavigationDistance.fineEdge
+        defaults.set(7.5, forKey: distance.key(.percent))
+        let unit = try #require(model.entries.first { $0.key == distance.unitKey })
+        #expect(model.changed(unit))
+        #expect(unit.value(in: defaults, shortcuts: model.shortcuts) == "Percent of view")
+        model.requestReset([unit])
+        model.confirmReset()
+        #expect(!model.changed(unit))
+        #expect(distance.configuredUnit(in: defaults) == .interval)
+        #expect(defaults.double(forKey: distance.key(.percent)) == 7.5)
+        model.restoreReset()
+        #expect(distance.configuredUnit(in: defaults) == .percent)
+    }
+
+    @Test func hiddenSettingsExplainTheNextChoiceAndFollowTheCurrentDomain() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SettingsNavigation(defaults: defaults)
+        let entries = Dictionary(uniqueKeysWithValues: model.entries.map { ($0.key, $0) })
+        func check(_ key: String, parent: String, option: Any) throws {
+            let entry = try #require(entries[key])
+            let requirement = try #require(entry.prerequisite(in: defaults), "Missing prerequisite for \(key)")
+            #expect(requirement.id == parent)
+            #expect(entry.summary(in: defaults, shortcuts: model.shortcuts)?.contains(requirement.message) == true)
+            defaults.set(option, forKey: parent)
+            #expect(entry.prerequisite(in: defaults) == nil, "Still blocked for \(key)")
+            defaults.removeObject(forKey: parent)
+        }
+        for tool in AuditionContext.Tool.allCases {
+            try check(tool.key("in"), parent: tool.key("source"), option: AuditionContext.Source.custom.rawValue)
+            try check(tool.key("out"), parent: tool.key("source"), option: AuditionContext.Source.custom.rawValue)
+        }
+        for tool in DetectionTool.allCases {
+            try check(tool.key("channel"), parent: tool.key("channels"), option: DetectionOptions.Channels.one.rawValue)
+        }
+        for use in RecordingWarningOptions.Use.allCases where use != .waveform {
+            try check(use.key(RecordingWarningOptions.thresholdKey), parent: use.key("separate"), option: true)
+        }
+        try check("recordTempo", parent: "recordCountIn", option: 1)
+        try check("takeSplitSeconds", parent: "takeSplitRule", option: TakeFilePolicy.Rule.seconds.rawValue)
+        try check("meterAverageMS", parent: "meterStyle", option: MeterProfile.Style.rms.rawValue)
+        try check("ruler.secondOrigin", parent: "ruler.secondary", option: "seconds")
+        try check("cutPreviewAfter", parent: "cutPreviewLinked", option: false)
+    }
+
+    @Test func searchingAHiddenChannelNumberFocusesTheRuleWithoutEnablingIt() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = SettingsWindowController(defaults: defaults)
+        defer { controller.close() }
+        let model = controller.navigation
+        let window = try #require(controller.window)
+        let tool = DetectionTool.pauses
+        window.appearance = NSAppearance(named: .aqua)
+        window.setContentSize(window.contentMinSize)
+        let entry = try #require(model.entries.first { $0.key == tool.key("channel") })
+        model.query = "pauses number"
+        model.show(.analysis, setting: entry)
+        await model.revealTask?.value
+        let responder = try #require(window.firstResponder as? NSView)
+        let rect = window.convertToScreen(responder.convert(responder.bounds, to: nil))
+        func find(_ root: AnyObject) -> AnyObject? {
+            if AUditControlString(root, "AXIdentifier") == tool.key("channels") { return root }
+            return AUditControlChildren(root).lazy.compactMap { find($0 as AnyObject) }.first
+        }
+        let detail = try #require(model.detailView)
+        let role = try #require(find(detail))
+        let frame = AUditControlFrame(role)
+        #expect(abs(frame.minX - rect.minX) <= 1 && abs(frame.midY - rect.midY) <= 1)
+        #expect(!responder.visibleRect.isEmpty)
+        #expect(tool.options(defaults).channels == .combined)
+        let scroll = try #require(model.paneScrollView)
+        let form = try #require(scroll.documentView)
+        let picker = form.convert(responder.bounds, from: responder)
+        let below = form.isFlipped ? form.visibleRect.maxY - picker.maxY : picker.minY - form.visibleRect.minY
+        #expect(below >= 32)
+        try captureQualityWindow(window, name: "settings-prerequisite-small", appearance: .aqua)
+        window.setContentSize(.init(width: 940, height: 700))
+        model.show(.analysis, setting: entry)
+        await model.revealTask?.value
+        // Frame the illustration from the header so both the prerequisite
+        // and the currently unavailable field are shown in context.
+        if ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil {
+            let group = try #require(entry.group)
+            let rect = try #require(model.headerBounds(of: group, in: form))
+            let y = form.isFlipped ? rect.minY : form.bounds.maxY - rect.maxY
+            model.offsets[model.pane] = max(0, y - 22)
+            model.restorePosition()
+            try captureQualityWindow(window, name: "settings-prerequisite", appearance: .aqua)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setContentSize(.init(width: 1512, height: 930))
+            await Task.yield()
+            try captureQualityWindow(window, name: "settings-prerequisite-dark", appearance: .darkAqua)
+        }
+    }
+
+    @Test func onlyProjectInputSettingsAcceptAndDescribeWideChannelSpans() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let entries = SettingEntry.catalogue(in: defaults)
+        let schema = ProjectPreferenceSchema(entries)
+        let route = RecordingRoute(source: .system, firstChannel: 2, channels: 6)
+        let data = try JSONEncoder().encode(route)
+        for key in ["recordingInput", "dictationInput", "projectRecordingInput"] {
+            let entry = try #require(entries.first { $0.key == key })
+            let accepts = key == "projectRecordingInput"
+            #expect(schema.accepts(key, value: data) == accepts)
+            #expect(entry.display(data) == (accepts ? "Mac audio, channels 3 to 8" : "Invalid input"))
+        }
+    }
+
+    @Test(arguments: [SettingsPane.recording, .devices])
+    func categoryChangesKeepTheProfileInThisWindowOnly(_ pane: SettingsPane) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let project = ProjectPreferences(application: defaults, suite: suite)
+        let controller = SettingsWindowController(defaults: project.defaults, project: project)
+        defer { controller.close() }
+        let window = try #require(controller.window)
+        let model = controller.navigation
+        let key = pane == .recording ? RecordingWarningOptions.Use.dictation.key("separate") : MeterProfile.Signal.track.key("meterStyle")
+        let entry = try #require(model.entries.first { $0.key == key })
+        model.show(pane, setting: entry)
+        await model.revealTask?.value
+        model.show(.general)
+        await model.revealTask?.value
+        model.show(pane)
+        await model.revealTask?.value
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(InterfaceShortcuts().visibleControls(in: window).contains { $0.target.controlName == key })
+        #expect(!project.overrides(entry))
+        #expect(defaults.object(forKey: key) == nil)
+        let other = SettingsNavigation(defaults: project.defaults, project: project)
+        #expect(other.warningProfile == .waveform)
+        #expect(other.meterSignal == .source)
+    }
+
+    @Test func meterComparisonAndResetUseTheResultingScale() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SettingsNavigation(defaults: defaults)
+        model.show(.devices)
+        let entries = Dictionary(uniqueKeysWithValues: model.entries.map { ($0.key, $0) })
+        for signal in MeterProfile.Signal.allCases {
+            let floor = try #require(entries[signal.key("meterFloor")])
+            let relative = try #require(entries[signal.key("meterRelative")])
+            let style = try #require(entries[signal.key("meterStyle")])
+            let hold = try #require(entries[signal.key("meterHoldSeconds")])
+            let average = try #require(entries[signal.key("meterAverageMS")])
+            defaults.set(MeterProfile.Style.momentary.rawValue, forKey: style.key)
+            defaults.set(-48, forKey: floor.key)
+            defaults.set(true, forKey: relative.key)
+            #expect(floor.value(in: defaults, shortcuts: model.shortcuts) == "-48 LUFS")
+            #expect(relative.value(in: defaults, shortcuts: model.shortcuts) == "LU relative to reference")
+            #expect(hold.value(in: defaults, shortcuts: model.shortcuts) == "Until reset")
+            #expect(average.value(in: defaults, shortcuts: model.shortcuts) == "50 ms")
+            model.requestReset([floor])
+            #expect(model.resetValue(for: floor) == "-60 LUFS")
+            model.confirmReset()
+            #expect(floor.value(in: defaults, shortcuts: model.shortcuts) == "-60 LUFS")
+            model.restoreReset()
+            model.requestReset([style, floor])
+            #expect(model.resetValue(for: floor) == "-60 dBFS")
+            model.confirmReset()
+            #expect(floor.value(in: defaults, shortcuts: model.shortcuts) == "-60 dBFS")
+        }
+    }
+
+    @Test func resettingWarningsCanBeUndoneWithoutChangingOtherSettings() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SettingsNavigation(defaults: defaults)
+        model.show(.general)
+        WarningPreference.layeredAudioSave.setEnabled(false, in: defaults)
+        model.shortcuts.warnAboutVoiceOverShortcuts = false
+        defaults.set(30, forKey: "recoveryDelay")
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let form = GeneralSettings(defaults: defaults, shortcuts: model.shortcuts, speech: speech)
+            .environment(model)
+            .defaultAppStorage(defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(form))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 640, height: 620))
+        func resetButton() throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return try #require(InterfaceShortcuts().controls(in: window).first { $0.target.controlName == "settings.resetWarnings" })
+        }
+        let reset = try resetButton()
+        #expect(reset.perform())
+        await Task.yield()
+        #expect(WarningPreference.layeredAudioSave.enabled(in: defaults))
+        #expect(model.shortcuts.warnAboutVoiceOverShortcuts)
+        #expect(try !resetButton().enabled)
+        model.restoreReset()
+        await Task.yield()
+        #expect(!WarningPreference.layeredAudioSave.enabled(in: defaults))
+        #expect(!model.shortcuts.warnAboutVoiceOverShortcuts)
+        #expect(try resetButton().enabled)
+        #expect(defaults.integer(forKey: "recoveryDelay") == 30)
+        #expect(model.undoReset == nil)
+    }
+
+    @Test func searchingForADictationThresholdRevealsTheSeparateWarningsSwitch() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = SettingsWindowController(defaults: defaults)
+        defer { controller.close() }
+        let window = try #require(controller.window)
+        let model = controller.navigation
+        let use = RecordingWarningOptions.Use.dictation
+        let key = use.key(RecordingWarningOptions.thresholdKey)
+        let entry = try #require(model.entries.first { $0.key == key })
+        model.show(.recording, setting: entry)
+        await model.revealTask?.value
+        #expect(model.expandedGroups == [.inputWarnings])
+        #expect(defaults.object(forKey: key) == nil)
+        #expect(defaults.object(forKey: use.key("separate")) == nil)
+        let toggle = try #require(InterfaceShortcuts().visibleControls(in: window).first {
+            $0.target.controlName == use.key("separate") && $0.target.controlAction == "Activate"
+        })
+        // AXPress can report false even after the native switch changed.
+        // Check the value that must actually reach this warning profile.
+        _ = toggle.perform()
+        await Task.yield()
+        #expect(defaults.bool(forKey: use.key("separate")))
+        model.show(.recording, setting: entry)
+        await model.revealTask?.value
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.selectAll(nil)
+        field.insertText("-45", replacementRange: field.selectedRange())
+        field.insertNewline(nil)
+        #expect(defaults.double(forKey: key) == -45)
+        #expect(defaults.object(forKey: RecordingWarningOptions.thresholdKey) == nil)
+    }
+
+    @Test func legacyPlaybackTransfersStillRestoreTheRecordButtonPreference() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let project = ProjectPreferences(application: defaults, suite: suite)
+        let key = "recordButtonDictation"
+        let data = try PropertyListSerialization.data(fromPropertyList: [
+            "version": 1, "sections": ["transport"], "values": [key: true]
+        ], format: .binary, options: 0)
+        try ProjectSettingTransfer.apply(data, to: project, panes: [.transport], replacing: false)
+        #expect(project.defaults.bool(forKey: key))
+        let current = try ProjectSettingTransfer.capture(project, panes: [.recording])
+        let recipient = ProjectPreferences(application: defaults, suite: suite)
+        try ProjectSettingTransfer.apply(current, to: recipient, panes: [.recording], replacing: false)
+        #expect(recipient.defaults.bool(forKey: key))
+        let playbackOnly = try ProjectSettingTransfer.capture(project, panes: [.transport])
+        try ProjectSettingTransfer.apply(playbackOnly, to: recipient, panes: [.transport], replacing: true)
+        #expect(recipient.defaults.bool(forKey: key))
     }
 }

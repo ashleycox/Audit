@@ -107,7 +107,11 @@ import SwiftUI
 /// Inspect control states when the pane becomes active or the editor asks
 /// for a refresh. Do not retain windows, perform actions or open sheets.
 @MainActor struct ShortcutAvailability {
-    private var live: [ShortcutTarget: Bool] = [:]
+    // Keep a snapshot of text only. Retaining a control's action would
+    // keep the window and its editing session alive after close.
+    private enum State { case enabled, disabled(String) }
+    private var live: [ShortcutTarget: State] = [:]
+    private var aliases: [ShortcutTarget: State] = [:]
     private var contexts = Set<String>()
     private weak var editor: NSWindow?
     private var menus: ApplicationMenus?
@@ -120,7 +124,10 @@ import SwiftUI
         for window in windows {
             contexts.insert(router.context(for: window))
             for action in router.controls(in: window) {
-                live[action.target] = action.enabled || live[action.target] == true
+                let state: State = action.enabled ? .enabled : .disabled(action.disabledHelp ?? "This control is disabled in the open window.")
+                // A control available in any one open document can be used.
+                if action.enabled || live[action.target] == nil { live[action.target] = state }
+                if let old = action.previousTarget, action.enabled || aliases[old] == nil { aliases[old] = state }
             }
         }
     }
@@ -129,11 +136,16 @@ import SwiftUI
         if let command = EditorCommand(rawValue: target.id) {
             return menus?.unavailableReason(command, in: editor)
         }
-        if let enabled = live[target] {
-            return enabled ? nil : "This control is disabled in the open window."
+        switch live[target] ?? aliases[target] {
+        case .enabled: return nil
+        case let .disabled(message): return message
+        case nil: break
         }
         if target.isMenuAction { return nil }
-        if contexts.contains(where: target.applies(toScope:)) { return "This control is hidden in the current view." }
+        if contexts.contains(where: target.applies(toScope:)) {
+            if SettingsControlShortcuts.destinations[target] != nil { return nil }
+            return "This control is hidden in the current view."
+        }
         let scope = target.title.components(separatedBy: " › ").first ?? "the matching window"
         return "Open \(scope) to use this shortcut."
     }
@@ -177,7 +189,7 @@ struct ShortcutChangeReview: View {
             }
             .overlay {
                 if visible.isEmpty { Text(rows.isEmpty ? "All assignments match." : "No matching changes.").foregroundStyle(.secondary) }
-            }.accessibilityLabel("Shortcut changes").accessibilityIdentifier("shortcuts.changes")
+            }.accessibilityLabel("Shortcut changes").shortcutField("shortcuts.changes")
             HStack {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction).accessibilityIdentifier("shortcuts.cancelReview")

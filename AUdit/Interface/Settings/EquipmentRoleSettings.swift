@@ -13,7 +13,6 @@ struct EquipmentRoleSettings: View {
     @State private var direction = EquipmentRole.Kind.input
     @State private var stereo = false
     @State private var inputs: [InputChoice] = []
-    @State private var expanded = false
 
     private var local: UserDefaults { navigation?.project?.local ?? defaults }
     private var roles: [EquipmentRole] { _ = data; return EquipmentRole.library(defaults) }
@@ -24,45 +23,41 @@ struct EquipmentRoleSettings: View {
     }
 
     var body: some View {
-        Section {
-            DisclosureGroup("Equipment roles", isExpanded: $expanded) {
-                Picker("Role", selection: $selected) {
-                    Text("New role").tag(UUID?.none)
-                    ForEach(roles) { Text($0.name + " · " + $0.kind.rawValue).tag(Optional($0.id)) }
-                }.accessibilityIdentifier(EquipmentRole.libraryKey)
-                TextField("Role name", text: $name, prompt: Text("Studio headphones"))
-                    .accessibilityIdentifier("equipment.name")
-                if role == nil {
-                    Picker("Use for", selection: $direction) {
-                        ForEach(EquipmentRole.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.accessibilityIdentifier("equipment.direction")
-                    if direction == .input {
-                        Toggle("Stereo input", isOn: $stereo).accessibilityIdentifier("equipment.stereo")
-                    }
-                }
-                HStack {
-                    Button(role == nil ? "Add Role" : "Rename Role") { save() }
-                        .disabled(!allowed || trimmed == role?.name).accessibilityIdentifier("equipment.save")
-                    if let role {
-                        Button("Remove Role") {
-                            data = try? JSONEncoder().encode(roles.filter { $0.id != role.id })
-                            selected = nil
-                            revision = UUID()
-                        }.accessibilityIdentifier("equipment.remove")
-                    }
-                }
-                if let role { mapping(role) }
-                Text("Choose a role for playback, input monitoring or a track. The project saves the role and channel count. Each Mac keeps its own device and channels.")
-                    .foregroundStyle(.secondary).font(.callout)
-            }
-            .accessibilityIdentifier("equipment.expand")
+        SettingsSection(.equipment) {
+            Picker("Role", selection: $selected) {
+                Text("New role").tag(UUID?.none)
+                ForEach(roles) { Text($0.name + " · " + $0.kind.title).tag(Optional($0.id)) }
+            }.settingIdentifier(EquipmentRole.libraryKey)
             .onChange(of: selected) { name = role?.name ?? "" }
             .task(id: revision) {
-                inputs = (try? await Task.detached { try CaptureHardware.sources().filter { $0.id.isHardware } }.value) ?? []
+                let sources = try? await Task.detached { try CaptureHardware.sources().filter { $0.id.isHardware } }.value
+                guard !Task.isCancelled else { return }
+                inputs = sources ?? []
             }
-            .onSettingsReveal { key in
-                if key == EquipmentRole.libraryKey || key == EquipmentRole.localKey { expanded = true }
+            TextField("Role name", text: $name, prompt: Text("Studio headphones"))
+                .accessibilityIdentifier("equipment.name")
+            if role == nil {
+                Picker("Use for", selection: $direction) {
+                    ForEach(EquipmentRole.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.accessibilityIdentifier("equipment.direction")
+                if direction == .input {
+                    Toggle("Stereo input", isOn: $stereo).accessibilityIdentifier("equipment.stereo")
+                }
             }
+            HStack {
+                Button(role == nil ? "Add Role" : "Rename Role") { save() }
+                    .disabled(!allowed || trimmed == role?.name).accessibilityIdentifier("equipment.save")
+                if let role {
+                    Button("Remove Role") {
+                        data = try? JSONEncoder().encode(roles.filter { $0.id != role.id })
+                        selected = nil
+                        revision = UUID()
+                    }.accessibilityIdentifier("equipment.remove")
+                }
+            }
+            if let role { mapping(role) }
+            Text("Choose a role for playback, input monitoring or a track. The project saves the role and channel count. Each Mac keeps its own device and channels.")
+                .foregroundStyle(.secondary).font(.callout)
         }
     }
 

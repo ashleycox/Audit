@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor extension SettingEntry {
-    static func waveformEntries(in defaults: UserDefaults) -> [Self] {
+    static var waveformEntries: [Self] {
         var entries: [Self] = []
         func add(_ pane: SettingsPane, _ key: String, _ title: String, _ factory: Any, _ aliases: String = "") {
             entries.append(Self(pane: pane, key: key, label: title, factory: factory, keywords: aliases))

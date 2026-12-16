@@ -11,6 +11,12 @@ extension SettingEntry {
          "documentLayouts", "builtInChains", "generator.speech.manageVoices"].contains(key)
     }
 
+    /// Libraries that can be pinned and transferred are still saved work.
+    /// A broad reset must not delete recipes, named setups or routing roles.
+    var isSavedCollection: Bool {
+        isLibrary || [SavedAnalysisRecipe.key, ExportSetup.key, EquipmentRole.libraryKey].contains(key)
+    }
+
     var deliveryFormat: AudioEncoding? { AudioEncoding.allCases.first { DeliverySpecification.key($0) == key } }
 
     /// A format heading is a search destination, not an additional override.
@@ -21,37 +27,70 @@ extension SettingEntry {
         HelpDestination.open(helpKeys, fallback: label)
     }
 
-    func value(in defaults: UserDefaults?, shortcuts: ShortcutStore) -> String {
+    func value(in defaults: UserDefaults?, shortcuts: ShortcutStore, meterDefaults: UserDefaults? = nil) -> String {
         if let encoder, let option {
             return option.value(defaults.map { EncoderSettings.defaults(for: encoder, in: $0) } ?? .init(encoding: encoder))
         }
         if let format = deliveryFormat {
             return (defaults.map { DeliverySpecification.saved(for: format, in: $0) } ?? .init()).summary
         }
-        if key == "shortcutLibrary.v1" { return defaults == nil ? ShortcutPreset.factory.name : shortcuts.activeName }
-        if key == "generator.speech.list" {
-            let rules = defaults.map { SpeechGeneratorOptions.load(defaults: $0).list.rules } ?? SpeechPunctuationRule.startingList
-            return "\(rules.count) punctuation rules"
+        if key == "playbackRole" || key == "monitorRole" {
+            guard let defaults, let id = defaults.string(forKey: key), !id.isEmpty else { return "Direct device" }
+            return EquipmentRole.library(defaults).first { $0.id.uuidString == id }?.name ?? "Missing role"
         }
-        let text = display(defaults?.object(forKey: key) ?? factory)
+        if key == "shortcutLibrary.v1" { return defaults == nil ? ShortcutPreset.factory.name : shortcuts.activeName }
+        if key == SpeechPreviewLength.key {
+            return (defaults.map { SpeechPreviewLength.value(in: $0) } ?? SpeechPreviewLength.standard).formatted()
+        }
+        if key == NavigationDistance.fineEdge.unitKey, let defaults {
+            return NavigationDistance.fineEdge.configuredUnit(in: defaults).title
+        }
+        if key == "generator.speech.list" {
+            if let defaults {
+                let list = SpeechGeneratorOptions.load(defaults: defaults).list
+                if let id = list.presetID, let presets = SpeechPunctuationPreset.load(defaults: defaults).first(where: { $0.id == id }) {
+                    return presets.name
+                }
+                return "Custom list (\(list.rules.count.formatted()) entries)"
+            }
+            return "Custom list (\(SpeechPunctuationRule.startingList.count.formatted()) entries)"
+        }
+        let meterStyle = meterStyleKey.map { key in
+            (meterDefaults ?? defaults)?.string(forKey: key).flatMap(MeterProfile.Style.init(rawValue:)) ?? .peak
+        }
+        let text = display(defaults?.object(forKey: key) ?? factory, meterStyle: meterStyle)
         return text.isEmpty ? "None" : text
     }
 }
 
 extension SettingsNavigation {
+    /// Resetting a meter floor alone keeps its scale. A section reset can
+    /// change both, in which case use the scale the reset will restore.
+    func resetValue(for entry: SettingEntry) -> String {
+        let keepStyle = entry.meterStyleKey.map { key in !pendingReset.contains { $0.key == key } } ?? false
+        return entry.value(in: project?.local, shortcuts: shortcuts, meterDefaults: keepStyle ? defaults : nil)
+    }
+
     func resettable(_ entries: [SettingEntry]) -> [SettingEntry] {
-        entries.filter { $0.pane == pane && $0.isValue && WarningPreference(rawValue: $0.key) == nil && changed($0) }
+        entries.filter {
+            $0.appears(in: pane) && $0.isValue && !$0.isSavedCollection && (project == nil || $0.isProjectValue)
+                && WarningPreference(rawValue: $0.key) == nil && changed($0)
+        }
     }
 
     func requestReset(_ entries: [SettingEntry]) {
-        guard !entries.isEmpty else { return }
-        pendingReset = entries
+        // Revalidate actions from menus that may have stayed open across
+        // a preference change. Never reset a library or hidden section.
+        guard sheet == nil else { return }
+        let selected = resettable(entries)
+        guard !selected.isEmpty else { return }
+        pendingReset = selected
         sheet = .reset
     }
 
     func confirmReset() {
         guard sheet == .reset else { return }
-        reset(pendingReset)
+        reset(resettable(pendingReset))
         pendingReset = []
         sheet = nil
     }
@@ -84,7 +123,10 @@ extension SettingsNavigation {
                 }
             }
             if self.defaults === UserDefaults.standard {
-                if keys.contains("recoveryDelay") { NSDocumentController.shared.autosavingDelay = self.defaults.double(forKey: "recoveryDelay") }
+                if keys.contains("recoveryDelay") {
+                    let seconds = self.defaults.object(forKey: "recoveryDelay") as? Double ?? 60
+                    NSDocumentController.shared.autosavingDelay = min(3_600, max(5, seconds))
+                }
                 if keys.contains(PlaybackChannelMode.key) { PlaybackOutput.shared.refreshChannelMode() }
             }
         }
@@ -95,11 +137,20 @@ extension SettingsNavigation {
         undoReset()
         self.undoReset = nil
         revision += 1
-        resetRevision += 1
+        refreshFormAfterReset()
     }
 
     func missingRequirement(_ entry: SettingEntry) -> String? {
         if project?.needsLocalFolder(entry.key) == true { return "Choose this folder on this Mac." }
+        if entry.key == "playbackRole" || entry.key == "monitorRole",
+           let id = defaults.string(forKey: entry.key), !id.isEmpty,
+           !EquipmentRole.library(defaults).contains(where: { $0.id.uuidString == id }) {
+            return "Choose a role or select Direct device."
+        }
+        if entry.key == SavedAnalysisRecipe.selectedKey, let name = defaults.string(forKey: entry.key),
+           !name.isEmpty, !SavedAnalysisRecipe.decode(defaults.data(forKey: SavedAnalysisRecipe.key)).contains(where: { $0.name == name }) {
+            return "Choose an available analysis recipe."
+        }
         if entry.key.hasPrefix("effect.start."),
            let effect = EffectDefinition.all.first(where: { "effect.start." + $0.title == entry.key }) {
             return ProjectEffectLibrary.issue(effect, in: defaults)
@@ -129,9 +180,13 @@ struct SettingsResetView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(entry.label).fontWeight(.medium)
                         let current = entry.value(in: model.defaults, shortcuts: model.shortcuts)
-                        let result = entry.value(in: model.project?.local, shortcuts: model.shortcuts)
-                        Text(current + " → " + result)
-                        Text(entry.key).font(.caption).foregroundStyle(.secondary)
+                        let result = model.resetValue(for: entry)
+                        if model.project != nil && current == result {
+                            Text(current + " · Follow AUdit Settings")
+                        } else {
+                            Text(current + " → " + result)
+                                .accessibilityLabel("From " + current + " to " + result)
+                        }
                     }.accessibilityElement(children: .combine)
                 }
                 let changes = model.encoderConsequences
@@ -141,7 +196,7 @@ struct SettingsResetView: View {
                     }
                 }
             }.listStyle(.bordered).shortcutField("settingReview.values")
-            Text("Saved items, shortcut layouts and warnings are kept. Undo Reset restores these settings.")
+            Text("Saved items, layouts and warnings stay as they are. You can undo this reset in Settings Actions.")
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -154,21 +209,22 @@ struct SettingsResetView: View {
 }
 
 struct SettingsReviewView: View {
+    // Keep existing shortcut layouts independent of the sheet's display title.
     static let scope = "Review Settings"
     let model: SettingsNavigation
     @State private var filter = Filter.all
     @State private var query = ""
     @State private var selection: String?
+    @FocusState private var searching: Bool
     @Environment(\.dismiss) private var dismiss
 
     private enum Filter: String, CaseIterable {
-        case all = "All", changed = "Changed", inherited = "Inherited", shared = "This Mac", missing = "Unresolved"
+        case all = "All", changed = "Changed", inherited = "Inherited", shared = "This Mac", missing = "Unavailable Settings"
     }
 
     private var entries: [SettingEntry] {
-        _ = model.revision
-        return SettingEntry.catalogue(in: model.defaults).filter { entry in
-            guard entry.isValue, model.includes(entry), entry.matches(query) else { return false }
+        model.matches(for: query) { entry in
+            guard entry.isValue else { return false }
             switch filter {
             case .all: return true
             case .changed: return model.changed(entry)
@@ -181,79 +237,72 @@ struct SettingsReviewView: View {
 
     var body: some View {
         let results = entries
-        let selected = results.first(where: { $0.key == selection })
-            ?? results.first(where: { $0.pane == model.pane && !ProjectPreferenceSchema.shared.contains($0.key) })
-            ?? results.first
+        let selected = results.first(where: { $0.key == selection }) ?? initialSelection(in: results)
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.project == nil ? Self.scope : "Review Project Settings").font(.title2.bold())
+            Text(model.project == nil ? "Compare Settings" : "Compare Project Settings").font(.title2.bold())
             HStack {
                 TextField("Search settings", text: $query).textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("settingReview.search")
+                    .focused($searching)
+                    .defaultFocus($searching, true)
                 Picker("Show", selection: $filter) {
                     ForEach(Filter.allCases.filter { model.project != nil || $0 != .inherited }, id: \.self) { choice in
                         Text(choice == .changed && model.project != nil ? "Overrides" : choice.rawValue).tag(choice)
                     }
-                }.frame(width: 185).accessibilityIdentifier("settingReview.filter")
+                }.frame(width: 226).accessibilityIdentifier("settingReview.filter")
             }
+            // A single selection drives the comparison and the action
+            // buttons. Let AppKit handle arrow keys and scrolling.
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(results) { entry in
-                            let active = entry.key == selected?.key
-                            Button {
-                                selection = entry.key
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(entry.label).fontWeight(.medium)
-                                        Text(entry.pane.title + " · " + model.source(entry)).font(.caption)
-                                    }
-                                    Spacer()
-                                    Text(entry.value(in: model.defaults, shortcuts: model.shortcuts))
-                                        .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.trailing)
-                                }
-                                .padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
-                                .background(active ? Color.accentColor.opacity(0.20) : Color.clear)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("settingReview.row." + entry.key)
-                            .accessibilityAddTraits(active ? .isSelected : [])
-                            .id(entry.key)
-                            Divider()
-                        }
+                Table(results, selection: Binding(get: { selected?.key }, set: { selection = $0 })) {
+                    TableColumn("Setting") { entry in
+                        Text(entry.label).lineLimit(1)
+                    }.width(min: 200, ideal: 284)
+                    TableColumn("Current value") { entry in
+                        Text(entry.value(in: model.defaults, shortcuts: model.shortcuts))
+                            .lineLimit(1).truncationMode(.middle)
+                    }.width(min: 140, ideal: 214)
+                    TableColumn("Source") { entry in
+                        Text(model.source(entry))
+                    }.width(min: 130, ideal: 150)
+                }
+                .background(SettingsComparisonRows(entries: results, selection: $selection))
+                .accessibilityLabel("Settings and current values")
+                .shortcutField("settingReview.settings")
+                .overlay {
+                    if results.isEmpty {
+                        ContentUnavailableView("No matching settings", systemImage: "magnifyingglass")
                     }
                 }
-                .background(.background, in: RoundedRectangle(cornerRadius: 6))
-                .overlay { if results.isEmpty { Text("No matching settings").foregroundStyle(.secondary) } }
-                .onChange(of: selected?.key, initial: true) { _, key in
-                    if let key { proxy.scrollTo(key) }
-                }
-                .onMoveCommand { direction in
-                    guard let index = results.firstIndex(where: { $0.key == selected?.key }) else { return }
-                    switch direction {
-                    case .up: selection = results[max(0, index - 1)].key
-                    case .down: selection = results[min(results.count - 1, index + 1)].key
-                    default: break
-                    }
+                .task(id: selected?.key) {
+                    // Request the scroll after AppKit has finished laying out
+                    // rows. Doing it inside selection changes reenters the table.
+                    await Task.yield()
+                    guard !Task.isCancelled, let key = selected?.key else { return }
+                    proxy.scrollTo(key)
                 }
             }
             if let entry = selected {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(entry.label).font(.headline)
-                    if let project = model.project {
-                        Text("AUdit setting · " + entry.value(in: project.local, shortcuts: model.shortcuts))
+                    Text(entry.location).foregroundStyle(.secondary)
+                    LabeledContent("Current value", value: entry.value(in: model.defaults, shortcuts: model.shortcuts))
+                    if let project = model.project, entry.isProjectValue {
+                        LabeledContent("AUdit setting", value: entry.value(in: project.local, shortcuts: model.shortcuts))
                     }
-                    Text("Factory default · " + entry.value(in: nil, shortcuts: model.shortcuts))
+                    LabeledContent("Factory default", value: entry.value(in: nil, shortcuts: model.shortcuts))
+                    if let requirement = entry.prerequisite(in: model.defaults) {
+                        Text(requirement.message).foregroundStyle(.secondary)
+                    }
                     if let warning = model.missingRequirement(entry) { Text(warning).foregroundStyle(.red) }
                 }.lineLimit(2).truncationMode(.middle)
                 HStack {
                     Button("Show Setting") { model.pendingReveal = entry; dismiss() }.accessibilityIdentifier("settingReview.show")
                     Button("Help") { entry.showHelp() }.accessibilityIdentifier("settingReview.help")
-                    if let project = model.project, !ProjectPreferenceSchema.shared.contains(entry.key) {
+                    if let project = model.project, entry.isProjectValue {
                         let pinned = model.changed(entry)
                         Button(pinned ? "Use Application Setting" : "Keep This Value in Project") {
-                            if pinned { model.reset([entry]) }
-                            else { project.pin(entry); model.resetRevision += 1 }
+                            model.setOverride(!pinned, for: entry)
                         }.accessibilityIdentifier("settingReview.pin").disabled(!pinned && !project.canPin(entry))
                     }
                     Spacer()
@@ -262,6 +311,14 @@ struct SettingsReviewView: View {
             } else { HStack { Spacer(); close } }
         }.padding(20).frame(minWidth: 690, idealWidth: 740, minHeight: 480, idealHeight: 545)
             .shortcutScope(Self.scope)
+    }
+
+    /// With no query, start at an override from this section, so opening
+    /// Compare on a changed group immediately shows a useful comparison.
+    private func initialSelection(in results: [SettingEntry]) -> SettingEntry? {
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return results.first }
+        let local = results.filter { $0.appears(in: model.pane) && !ProjectPreferenceSchema.shared.contains($0.key) }
+        return local.first { model.changed($0) } ?? local.first ?? results.first
     }
 
     private var close: some View {

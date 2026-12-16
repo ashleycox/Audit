@@ -14,10 +14,26 @@ struct RecordingRoute: Codable, Hashable, Sendable {
     var firstChannel: Int
     var channels: Int
 
+    /// Project tracks can use wider spans than the waveform recorder. Validate
+    /// against this input without adding possibly corrupt channel offsets.
+    func isAvailable(in input: InputChoice) -> Bool {
+        input.id == source && firstChannel >= 0 && channels > 0 &&
+            channels <= input.channels && firstChannel <= input.channels - channels
+    }
+
     /// Device presence is checked on the recording Mac. A missing interface
     /// must retain its identity, but the stored channel span must be safe.
     var validConfiguration: Bool {
-        guard (1...2).contains(channels), firstChannel >= 0, firstChannel <= Int.max - channels else { return false }
+        (1...2).contains(channels) && firstChannel >= 0 && firstChannel <= Int.max - channels && validSource
+    }
+
+    /// A project take stores the entire span in the capture file, even
+    /// on a stereo mix strip. Match the recorder's 256-channel limit.
+    var validProjectConfiguration: Bool {
+        (1...256).contains(channels) && firstChannel >= 0 && firstChannel <= 256 - channels && validSource
+    }
+
+    private var validSource: Bool {
         switch source {
         case .device(let id), .application(let id):
             return !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && id.rangeOfCharacter(from: .controlCharacters) == nil

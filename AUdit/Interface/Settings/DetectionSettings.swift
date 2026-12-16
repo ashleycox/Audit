@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// All four sections are present at once, so searching Settings can
-/// reveal any field without changing a detector or hiding its neighbours.
+/// A search can open just this detector. Copying its options is a
+/// separate, explicit operation that does not depend on disclosure state.
 struct DetectionSettings: View {
     let tool: DetectionTool
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
@@ -18,14 +18,14 @@ struct DetectionSettings: View {
     }
 
     var body: some View {
-        Section(tool.title) {
-            if tool == .find { Toggle("Find silence", isOn: $quiet).accessibilityIdentifier("detection.find.quiet") }
+        SettingsSection(.detector(tool)) {
+            if tool == .find { Toggle("Find silence", isOn: $quiet).settingIdentifier("detection.find.quiet") }
             Picker("Channel rule", selection: $channels) {
                 ForEach(DetectionOptions.Channels.allCases, id: \.self) { Text($0.rawValue) }
-            }.accessibilityIdentifier(tool.key("channels"))
+            }.settingIdentifier(tool.key("channels"))
             Picker("Channel number", selection: $channel) {
                 ForEach(1...32, id: \.self) { Text($0.formatted()) }
-            }.accessibilityIdentifier(tool.key("channel")).disabled(channels != .one)
+            }.disabled(channels != .one).settingIdentifier(tool.key("channel"))
             ForEach(DetectionOptions.numbers, id: \.name) { field in
                 DetectionField(tool: tool, field: field)
             }
@@ -58,7 +58,10 @@ struct DetectionSettings: View {
             countMessage = nil
             return
         }
-        guard let document = ApplicationActions.current else { countMessage = "Open a sound or project to count pauses."; return }
+        // Project Settings stays attached to the document that opened it,
+        // even after another window becomes the last active editor.
+        let target = navigation?.project == nil ? ApplicationActions.current : navigation?.owner?.analysisDocument
+        guard let document = target else { countMessage = "Open a sound or project to count pauses."; return }
         let source = AnalysisSource(document: document)
         let revision = source.revision
         let settings = QualityAnalysisSettings(defaults: defaults)
@@ -98,7 +101,7 @@ private struct DetectionField: View {
     var body: some View {
         TextField(tool.label(field), value: $value, format: .number.grouping(.never).precision(.fractionLength(0...9)))
             .accessibilityLabel(tool.label(field))
-            .accessibilityIdentifier(tool.key(field.name))
+            .settingIdentifier(tool.key(field.name))
             .onSubmit {
                 var options = tool.factory
                 options[keyPath: field.path] = value
@@ -120,10 +123,10 @@ extension DetectionTool {
 
     var help: String {
         switch self {
-        case .find: "Search for sound or silence. Zero duration allows a single sample. Review matches before moving the head."
-        case .markers: "Each marker goes at the start of a match, including leading padding. Check the count before adding markers."
-        case .pauses: "Checks 100 ms RMS windows. Count Pauses checks the current selection or the entire sound or project mix."
-        case .split: "Snap cuts to silence checks quiet gaps during batch preview. Padding reserves extra quiet audio on each side of a cut."
+        case .find: "A minimum duration of zero allows a match as short as one sample."
+        case .markers: "Each marker goes at the start of the match, including any leading padding."
+        case .pauses: "Count Pauses checks the selection. With no selection it checks the whole sound or project mix."
+        case .split: "Padding keeps some quiet audio on either side of a batch cut."
         }
     }
 }

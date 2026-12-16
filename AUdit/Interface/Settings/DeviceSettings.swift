@@ -10,8 +10,6 @@ struct DeviceSettings: View {
     @AppStorage("monitorPair") private var monitorPair = 0
     @AppStorage("outputBufferFrames") private var buffer = 0
     @AppStorage("fallbackToSystemOutput") private var fallback = false
-    @AppStorage("recordWithoutMonitor") private var withoutMonitor = false
-    @AppStorage("recordAvailableInputs") private var availableOnly = false
     @AppStorage("playbackRole") private var playbackRole = ""
     @AppStorage("monitorRole") private var monitorRole = ""
     @AppStorage(EquipmentRole.libraryKey) private var roles: Data?
@@ -27,32 +25,32 @@ struct DeviceSettings: View {
 
     var body: some View {
         Form {
-            EquipmentRoleSettings(defaults: defaults, outputs: outputs, revision: $refresh)
             route("Playback", id: $playback, pair: $playbackPair, role: $playbackRole, monitoring: false)
-            route("Input monitoring", id: $monitor, pair: $monitorPair, role: $monitorRole, monitoring: true)
-            Section("Output behaviour") {
+            route("Monitor input", id: $monitor, pair: $monitorPair, role: $monitorRole, monitoring: true)
+            Section("Listening") {
                 PlaybackChannelModePicker(selection: $channelMode)
+                    .projectSetting(PlaybackChannelMode.key)
                     // Each project observes its own route. Keep changes in
                     // this pane scoped to the corresponding playback source.
                     .onChange(of: channelMode) {
                         if defaults === UserDefaults.standard { PlaybackOutput.shared.refreshChannelMode() }
                     }
+                Button("Refresh Devices") { refresh = UUID() }
+            }
+            SettingsSection(.deviceBehaviour) {
                 Picker("Requested buffer (frames)", selection: $buffer) {
                     Text("Device setting").tag(0)
                     ForEach([32, 64, 128, 256, 512, 1024, 2048], id: \.self) { Text($0.formatted()).tag($0) }
-                }.accessibilityIdentifier("outputBufferFrames")
+                }.settingIdentifier("outputBufferFrames")
                     .onChange(of: buffer) { stopTest() }
                 Toggle("Use the Mac output if the playback device is missing", isOn: $fallback)
-                    .accessibilityIdentifier("fallbackToSystemOutput")
+                    .settingIdentifier("fallbackToSystemOutput")
                     .onChange(of: fallback) { stopTest() }
-                Toggle("Skip unavailable inputs on armed tracks", isOn: $availableOnly)
-                    .accessibilityIdentifier("recordAvailableInputs")
-                Toggle("Record without software monitoring if the output is unavailable", isOn: $withoutMonitor)
-                    .accessibilityIdentifier("recordWithoutMonitor")
                 Text("Routing and the buffer apply at the next start. Changing a device buffer can affect other apps. Listening controls leave the mix and exported audio unchanged.")
                     .foregroundStyle(.secondary)
-                Button("Refresh Devices") { refresh = UUID() }
             }
+            MeterProfileSettings()
+            EquipmentRoleSettings(defaults: defaults, outputs: outputs, revision: $refresh)
             if let error { Text(error).foregroundStyle(.red) }
         }.formStyle(.grouped)
         // An inventory request can outlast the device list that triggered it. Publish the
@@ -90,7 +88,7 @@ struct DeviceSettings: View {
                     }
                     ForEach(options) { Text($0.name).tag($0.id.uuidString) }
                 }
-                .accessibilityIdentifier(monitoring ? "monitorRole" : "playbackRole")
+                .settingIdentifier(monitoring ? "monitorRole" : "playbackRole")
                 .onChange(of: role.wrappedValue) { stopTest() }
             }
             if role.wrappedValue.isEmpty {
@@ -118,8 +116,10 @@ struct DeviceSettings: View {
                 Text(request.description(devices: outputs, system: system)).foregroundStyle(.secondary)
             }
             HStack {
-                Button("Test Left") { test(monitoring, right: false) }.accessibilityIdentifier(title + ".testLeft")
-                Button("Test Right") { test(monitoring, right: true) }.accessibilityIdentifier(title + ".testRight")
+                // The monitor title changed. Keep the original shortcut IDs.
+                let prefix = monitoring ? "Input monitoring" : "Playback"
+                Button("Test Left") { test(monitoring, right: false) }.accessibilityIdentifier(prefix + ".testLeft")
+                Button("Test Right") { test(monitoring, right: true) }.accessibilityIdentifier(prefix + ".testRight")
             }.disabled(chosen == nil || !valid)
         }
     }
@@ -127,20 +127,28 @@ struct DeviceSettings: View {
     @ViewBuilder private func directRoute(_ title: String, id: Binding<String>, pair: Binding<Int>, monitoring: Bool,
                                           disconnected: Bool, channels: Int) -> some View {
         let availablePairs = disconnected ? [] : Array(stride(from: 1, to: channels, by: 2))
-        Picker(title + " device", selection: id) {
+        // Only choosing another device resets its channels. Observing all
+        // domain updates here used to erase an independent pair override
+        // when the device started inheriting again.
+        let choice = Binding(get: { id.wrappedValue }, set: { next in
+            guard id.wrappedValue != next else { return }
+            id.wrappedValue = next
+            pair.wrappedValue = 0
+        })
+        Picker(title + " device", selection: choice) {
             Text("Follow Mac output").tag("")
             if disconnected { Text("Disconnected device").tag(id.wrappedValue) }
             ForEach(outputs) { Text($0.name).tag($0.id) }
-        }.accessibilityIdentifier(monitoring ? "monitorDevice" : "playbackDevice")
-            .onChange(of: id.wrappedValue) { stopTest(); pair.wrappedValue = 0 }
+        }.settingIdentifier(monitoring ? "monitorDevice" : "playbackDevice")
+            .onChange(of: id.wrappedValue) { stopTest() }
         Picker(title + " channels", selection: pair) {
             Text("Device layout").tag(0)
             if pair.wrappedValue > 0, !availablePairs.contains(pair.wrappedValue) {
                 Text("Saved pair starting at channel \(pair.wrappedValue)").tag(pair.wrappedValue)
             }
             ForEach(availablePairs, id: \.self) { i in Text("\(i) and \(i + 1)").tag(i) }
-        }.accessibilityIdentifier(monitoring ? "monitorPair" : "playbackPair")
-            .disabled(disconnected)
+        }.disabled(disconnected)
+            .settingIdentifier(monitoring ? "monitorPair" : "playbackPair")
             .onChange(of: pair.wrappedValue) { stopTest() }
     }
 

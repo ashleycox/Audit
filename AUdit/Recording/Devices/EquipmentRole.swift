@@ -9,6 +9,9 @@ struct EquipmentRole: Codable, Equatable, Identifiable, Sendable {
         case input = "Input"
         case playback = "Playback"
         case monitor = "Input monitoring"
+
+        // Preserve the encoded direction in existing projects.
+        var title: String { self == .monitor ? "Monitor input" : rawValue }
     }
 
     let id: UUID
@@ -56,7 +59,7 @@ struct EquipmentRole: Codable, Equatable, Identifiable, Sendable {
         guard let binding = bindings(defaults).routes[id], !binding.uid.isEmpty,
               (0...255).contains(binding.first), (1...role.channels).contains(route.channels),
               (0...(role.channels - route.channels)).contains(route.firstChannel) else {
-            throw TimelineFailure.invalid("Map “\(role.name)” to an input on this Mac in Audio Devices & Monitoring.")
+            throw TimelineFailure.invalid("Map “\(role.name)” to an input on this Mac in Audio.")
         }
         return RecordingRoute(source: .device(binding.uid), firstChannel: binding.first + route.firstChannel, channels: route.channels)
     }
@@ -73,9 +76,7 @@ struct EquipmentRole: Codable, Equatable, Identifiable, Sendable {
                 var confirmed = item
                 confirmed.route = try resolved(item.route, defaults: defaults)
                 let route = confirmed.route
-                guard let device = available.first(where: { $0.id == route.source }),
-                      route.channels > 0, route.channels <= device.channels, route.firstChannel >= 0,
-                      route.firstChannel <= device.channels - route.channels else {
+                guard available.contains(where: { route.isAvailable(in: $0) }) else {
                     throw TimelineFailure.invalid("“\(name)” has no connected input with the selected channels.")
                 }
                 connected.append(confirmed)

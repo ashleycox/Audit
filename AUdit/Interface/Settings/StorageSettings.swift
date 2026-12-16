@@ -23,12 +23,10 @@ struct WorkingFolderField: View {
                     Text(key == "scratchFolder" ? "Folder unavailable. Using the system temporary folder." :
                          "Folder unavailable. Choose a folder before writing.")
                         .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                } else if let project {
-                    Text(project.overrides(key: key) ? "Set in this project" : "Uses AUdit Settings")
-                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(bookmark == nil ? "Application default" : (path.isEmpty ? "Reading folder…" : path))
+                        .font(.callout).textSelection(.enabled)
                 }
-                Text(bookmark == nil ? "Application default" : (missing ? "Not located on this Mac" : (path.isEmpty ? "Reading folder…" : path)))
-                    .font(.callout).textSelection(.enabled)
                 HStack {
                     Button(missing ? "Locate on This Mac…" : "Choose…") {
                         let panel = NSOpenPanel()
@@ -49,15 +47,26 @@ struct WorkingFolderField: View {
                             }
                         }
                     }.disabled(saving).accessibilityLabel((missing ? "Locate on This Mac, " : "Choose ") + title).accessibilityIdentifier(key + ".choose")
-                    Button(project == nil ? "Reset" : "Use AUdit Setting") { bookmark = nil }
-                        .disabled(saving || !(project?.overrides(key: key) ?? (bookmark != nil)))
-                        .accessibilityLabel((project == nil ? "Reset " : "Use AUdit setting for ") + title).accessibilityIdentifier(key + ".reset")
+                    if project == nil {
+                        Button("Reset") {
+                            // Use the same review and undo as Reset Setting.
+                            if let navigation, let entry = navigation.entries.first(where: { $0.key == key }) {
+                                navigation.requestReset([entry])
+                            } else {
+                                bookmark = nil
+                            }
+                        }
+                        .disabled(saving || bookmark == nil)
+                        .accessibilityLabel("Reset " + title)
+                        .accessibilityIdentifier(key + ".reset")
+                    }
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
         // Resolve a saved folder bookmark for display. The persisted bookmark is the
         // capability used by storage code, while the path is a description for the user.
-        }.task(id: bookmark) {
+        }.projectSetting(key, busy: saving)
+        .task(id: bookmark) {
             path = ""
             guard let bookmark, !bookmark.isEmpty else { return }
             let resolved = (try? await WorkingFolders.displayPath(for: bookmark)) ?? "Unavailable folder"
@@ -68,9 +77,7 @@ struct WorkingFolderField: View {
 
 struct StorageSettings: View {
     let defaults: UserDefaults
-    @AppStorage("recoveryDelay") private var delay = 60
     @AppStorage("minimumRecordingSpaceMB") private var minimum = 0
-    @AppStorage("archivedTakeRetention") private var days = 0
     @AppStorage(WaveformSession.preference) private var rememberSessions = false
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     @AppStorage(WorkPrivacy.analysis) private var analysis = true
@@ -79,8 +86,6 @@ struct StorageSettings: View {
     @State private var managingSessions = false
     @State private var reporting = false
     @AppStorage("waveformCacheMiB") private var cacheBudget = 32
-    @AppStorage("keepRecordingHistory") private var keepHistory = true
-    @State private var reviewing = false
     @State private var scratchSpace = ""
     @State private var recordingSpace = ""
     @AppStorage("scratchFolder") private var scratchBookmark: Data?
@@ -95,7 +100,7 @@ struct StorageSettings: View {
                         Toggle("Remember waveform sessions", isOn: $rememberSessions)
                             .accessibilityLabel("Remember waveform sessions")
                             .accessibilityIdentifier(WaveformSession.preference)
-                        Text("Reopen saved sounds with their playhead, selection, zoom, pending edits and undo history. History can include deleted audio and takes up space on this Mac.")
+                        Text("Restore your place, edits and undo history when reopening a sound. History can include deleted audio.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Button("Manage Saved Sessions…") { managingSessions = true }
                             .accessibilityIdentifier("clearWaveformSessions")
@@ -103,35 +108,33 @@ struct StorageSettings: View {
                             .sheet(isPresented: $managingSessions) { SavedSessionsView() }
                     }
                 }
-                Section("Privacy") {
+                SettingsSection(.privacy) {
                     if let navigation {
                         Button("Review Privacy…") { privacy = true }
                             .accessibilityIdentifier("privacy.review")
                             .sheet(isPresented: $privacy) { PrivacyReview(navigation: navigation) }
                     }
                     Toggle("Remember Run Command searches and commands", isOn: $commands)
-                        .accessibilityIdentifier(WorkPrivacy.commands)
+                        .settingIdentifier(WorkPrivacy.commands)
                     Toggle("Keep analysis between scopes and with new takes", isOn: $analysis)
-                        .accessibilityIdentifier(WorkPrivacy.analysis)
+                        .settingIdentifier(WorkPrivacy.analysis)
                 }
                 Section("Working storage") {
                     WorkingFolderField("Scratch folder", key: "scratchFolder", defaults: defaults)
-                    Text("AUdit uses the system temporary folder for larger edits and audio processing. Choose a folder on another drive to put temporary writes there. If the drive is unavailable, new work uses the system folder.")
+                    Text("AUdit uses the system temporary folder unless you choose another folder for large edits.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !scratchSpace.isEmpty { LabeledContent("Scratch disk", value: scratchSpace) }
                     WorkingFolderField("Recording folder", key: "takesFolder", defaults: defaults)
                     if !recordingSpace.isEmpty { LabeledContent("Recording disk", value: recordingSpace) }
                     TextField("Minimum free space before recording (MB)", value: $minimum, format: .number)
+                        .settingIdentifier("minimumRecordingSpaceMB")
                         .onSubmit { minimum = min(1_000_000, max(0, minimum)) }
                 }
-                Section("Local storage") {
+                SettingsSection(.localStorage) {
                     Button("Review Local Storage…") { reporting = true }
                         .accessibilityIdentifier("storage.review")
                         .sheet(isPresented: $reporting) { StorageReportView(defaults: defaults) }
-                    Toggle("Save recording history with new takes", isOn: $keepHistory)
-                        .accessibilityIdentifier("keepRecordingHistory")
-                    Text("Turn this off to keep events and captions out of new take folders. Audio and recovery information are still saved.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    RecordingHistoryFields()
                     SharedSetting("Waveform cache on this Mac", pane: .storage, key: "waveformCacheMiB") {
                         TextField("Waveform cache (MiB)", value: $cacheBudget, format: .number)
                             .accessibilityIdentifier("waveformCacheMiB")
@@ -143,31 +146,8 @@ struct StorageSettings: View {
                             }
                     }
                     RetentionPicker("Keep waveform sessions", key: "sessionRetention")
-                    RetentionPicker("Keep recorded levels and warnings", key: "eventRetention")
-                    RetentionPicker("Keep recorded captions and sound analysis", key: "analysisRetention")
                     Text("AUdit checks these limits at launch. Open sessions, pending edits, rack originals, interrupted takes and recording markers are protected.")
                         .font(.callout).foregroundStyle(.secondary)
-                }
-                Section("Recovery") {
-                    TextField("Document recovery interval (seconds)", value: $delay, format: .number)
-                        .onSubmit { delay = min(3600, max(5, delay)) }
-                        // Update the live NSDocumentController as well as the persisted value.
-                        // Autosave scheduling already in use should see the same supported
-                        // interval.
-                        .onChange(of: delay) {
-                            if defaults === UserDefaults.standard {
-                                NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay)))
-                            }
-                        }
-                    SharedSetting("Archived take retention on this Mac", pane: .storage, key: "archivedTakeRetention") {
-                        Picker("Keep archived take backups", selection: $days) {
-                            Text("Indefinitely").tag(0)
-                            ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
-                        }
-                        Text("Only takes with a verified archive copy are eligible for automatic removal to the Trash.")
-                            .foregroundStyle(.secondary)
-                    }
-                    Button("Review Recoverable Takes…") { reviewing = true }
                 }
             }.formStyle(.grouped)
         }
@@ -179,7 +159,40 @@ struct StorageSettings: View {
             do { recordingSpace = try await WorkingFolders.space(bookmark: recordingBookmark, recording: true) }
             catch { recordingSpace = error.localizedDescription }
         }
-        .sheet(isPresented: $reviewing) { RecoveryBrowser(defaults: defaults) }
+    }
+}
+
+/// Recording and Storage show the same controls. Both read the window's
+/// domain so an inherited project preference stays inherited until edited.
+struct RecordingHistoryFields: View {
+    @AppStorage("keepRecordingHistory") private var keepHistory = true
+
+    var body: some View {
+        Toggle("Save recording history with new takes", isOn: $keepHistory)
+            .settingIdentifier("keepRecordingHistory")
+        Text("Turning this off omits events and captions. AUdit still saves the audio and recovery information.")
+            .font(.callout).foregroundStyle(.secondary)
+        RetentionPicker("Keep recorded levels and warnings", key: "eventRetention")
+        RetentionPicker("Keep recorded captions and sound analysis", key: "analysisRetention")
+    }
+}
+
+struct ArchivedTakeFields: View {
+    let defaults: UserDefaults
+    @AppStorage("archivedTakeRetention") private var days = 0
+    @State private var reviewing = false
+
+    var body: some View {
+        SharedSetting("Archived take retention on this Mac", pane: .general, key: "archivedTakeRetention") {
+            Picker("Keep archived take backups", selection: $days) {
+                Text("Indefinitely").tag(0)
+                ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
+            }.accessibilityIdentifier("archivedTakeRetention")
+            Text("AUdit checks the archive copy before moving the original to the Trash.")
+                .foregroundStyle(.secondary)
+        }
+        Button("Review Recoverable Takes…") { reviewing = true }
+            .sheet(isPresented: $reviewing) { RecoveryBrowser(defaults: defaults) }
     }
 }
 

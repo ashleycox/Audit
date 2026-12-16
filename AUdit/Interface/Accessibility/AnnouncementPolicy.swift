@@ -73,9 +73,10 @@ struct AnnouncementPreferences: View {
         Group {
             Picker("Transport state", selection: $state) {
                 ForEach(SpeechTransport.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-            }
+            }.accessibilityIdentifier("speech.state")
             ForEach(SpeechEvent.allCases, id: \.self) { event in
                 SpeechToggle(event: event, state: state, defaults: defaults).id(event.key(state))
+                    .accessibilityIdentifier(event.key(state))
             }
             if let preview {
                 Button("Hear Announcement Example") { preview(state) }

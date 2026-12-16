@@ -28,7 +28,6 @@ struct ShortcutPreferences: View {
     @State private var selected: ShortcutTarget? = ShortcutTarget(.playPause)
     @State private var editing: Assignment?
     @State private var naming = false
-    @State private var proposedName = ""
     @State private var imported: ShortcutPreset?
     @State private var failure: String?
     @State private var importWarning: VoiceOverShortcutWarning?
@@ -67,9 +66,9 @@ struct ShortcutPreferences: View {
                         Text(preset.name).tag(preset.name)
                             .accessibilityIdentifier(ShortcutTarget.presetChoice(preset.name, in: PresetNameMigration.shortcuts).presetChoiceIdentifier)
                     }
-                }.accessibilityIdentifier("PopUpButton")
+                }.accessibilityIdentifier("shortcuts.preset")
                 Menu("Manage") {
-                    Button("Duplicate Preset…") { proposedName = ""; naming = true }
+                    Button("Duplicate Preset…") { failure = nil; naming = true }
                     Button("Restore Default Preset") { imported = .factory }
                         .disabled(store.activeName == ShortcutPreset.factory.name)
                     Divider()
@@ -77,10 +76,27 @@ struct ShortcutPreferences: View {
                     Button("Export Preset…") { exportFile() }
                     Divider()
                     Toggle("Warn About VoiceOver Shortcuts", isOn: $preferences.warnAboutVoiceOverShortcuts)
-                }.fixedSize()
+                }.fixedSize().accessibilityIdentifier("MenuButton")
+            }
+            if let failure {
+                // An unreadable import or a write error belongs to Manage.
+                // Keep the existing layout and the command list usable.
+                HStack(alignment: .firstTextBaseline) {
+                    Label(failure, systemImage: "exclamationmark.triangle")
+                        .lineLimit(3).truncationMode(.middle)
+                        .help(failure).accessibilityLabel(failure)
+                    Spacer(minLength: 4)
+                    Button("Dismiss", systemImage: "xmark") { self.failure = nil }
+                        .labelStyle(.iconOnly).accessibilityIdentifier("shortcuts.dismissError")
+                }
             }
             HStack {
-                TextField("Search commands or shortcuts", text: $search).textFieldStyle(.roundedBorder)
+                TextField("Search commands or shortcuts", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    // Keep the original shortcut target, previously
+                    // supplied by the empty field's placeholder.
+                    .accessibilityIdentifier("Search commands or shortcuts")
+                    .accessibilityLabel("Search commands or shortcuts")
                 Picker("Filter shortcuts", selection: $filter) {
                     ForEach(ShortcutReview.Filter.allCases) { choice in Text(choice.rawValue).tag(choice) }
                 }.labelsHidden().frame(width: 158).accessibilityIdentifier("shortcuts.filter")
@@ -94,7 +110,7 @@ struct ShortcutPreferences: View {
                 let chords = store.shortcuts(for: command)
                 let spoken = chords.isEmpty ? "Unassigned" : summary(chords, for: command, spoken: true)
                 return .init(target: command, bindings: summary(chords, for: command, spoken: false),
-                             spoken: command.title + ", " + spoken + ". " + review.explanation(command))
+                             spoken: command.title + ", " + spoken)
             }, selection: $selected)
                 .background { ShortcutCatalogueMarker() }
                 .border(.separator).accessibilityLabel("Commands and shortcuts").accessibilityIdentifier("shortcutCatalogue")
@@ -154,14 +170,8 @@ struct ShortcutPreferences: View {
             })
                 .modifier(VoiceOverShortcutConfirmation(warning: $importWarning) { apply(preset, approval: $0) })
         }
-        .alert("Duplicate Shortcut Preset", isPresented: $naming) {
-            TextField("Preset name", text: $proposedName)
-            Button("Cancel", role: .cancel) {}
-            Button("Duplicate") { do { try store.duplicate(name: proposedName) } catch { failure = error.localizedDescription } }
-        }
-        .alert("Shortcut Preset", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("OK") { failure = nil }
-        } message: { Text(failure ?? "") }
+        .sheet(isPresented: $naming) { ShortcutPresetCopy(store: store) }
+        .onChange(of: store.activeName) { failure = nil }
     }
 
     // Use the store's import validation for both the first attempt and approval retries. The
@@ -193,6 +203,7 @@ struct ShortcutPreferences: View {
     }
 
     private func importFile() {
+        failure = nil
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -211,11 +222,59 @@ struct ShortcutPreferences: View {
     }
 
     private func exportFile() {
+        failure = nil
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = store.activeName + ".json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try store.exportData().write(to: url, options: .atomic) } catch { failure = error.localizedDescription }
+    }
+}
+
+/// Keep the draft intact until the store has accepted it. In particular,
+/// a duplicate name must not dismiss the sheet and discard what was typed.
+struct ShortcutPresetCopy: View {
+    static let scope = "Duplicate Shortcut Preset"
+    let store: ShortcutStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var failure: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let issue = failure ?? (name.isEmpty ? nil : store.duplicateNameProblem(name))
+        VStack(alignment: .leading, spacing: 12) {
+            Text(Self.scope).font(.headline)
+            TextField("Preset name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .shortcutField("shortcuts.copyName")
+                .accessibilityHint(issue ?? "")
+                .onChange(of: name) { failure = nil }
+            if let issue {
+                Label(issue, systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction).accessibilityIdentifier("shortcuts.cancelCopy")
+                Button("Duplicate") {
+                    do {
+                        try store.duplicate(name: name)
+                        dismiss()
+                    } catch {
+                        failure = error.localizedDescription
+                        focused = true
+                    }
+                }
+                .disabled(name.isEmpty || issue != nil)
+                .keyboardShortcut(.defaultAction).accessibilityIdentifier("shortcuts.copy")
+            }
+        }
+        .padding(20).frame(width: 410)
+        .shortcutScope(Self.scope)
+        .onAppear { focused = true }
     }
 }
 
@@ -263,13 +322,13 @@ struct ShortcutAssignment: View {
                         Text(ShortcutChord(key).label).accessibilityLabel(ShortcutChord(key).spokenLabel)
                             .tag(ShortcutChord(key, chord.modifiers, heldKey: chord.heldKey))
                     }
-                }.frame(maxWidth: 170)
+                }.frame(maxWidth: 170).accessibilityIdentifier("PopUpButton")
                 ForEach([ShortcutModifiers.command, .shift, .option, .control], id: \.self) { flag in
                     Toggle(flagName(flag), isOn: Binding(get: { chord.modifiers.contains(flag) }, set: { enabled in
                         var flags = chord.modifiers
                         if enabled { flags.insert(flag) } else { flags.remove(flag) }
                         chord = ShortcutChord(chord.key, flags, heldKey: chord.heldKey)
-                    }))
+                    })).accessibilityIdentifier(flagName(flag))
                 }
             }
             if command.acceptsHeldShortcut {

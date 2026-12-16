@@ -12,6 +12,7 @@ struct AnalysisRecipeSettings: View {
     @State private var name = ""
     @State private var confirmation: Change?
     @State private var status = ""
+    @FocusState private var recipeFocused: Bool
 
     private enum Change: String, Identifiable {
         case update = "Update Recipe", remove = "Delete Recipe"
@@ -29,29 +30,35 @@ struct AnalysisRecipeSettings: View {
             Picker("Recipe", selection: Binding(get: { active?.name ?? "" }, set: choose)) {
                 Text("Current settings").tag("")
                 ForEach(recipes) { Text($0.name).tag($0.name) }
-            }.accessibilityIdentifier(SavedAnalysisRecipe.selectedKey)
+            }.focused($recipeFocused).settingIdentifier(SavedAnalysisRecipe.selectedKey)
             HStack {
                 TextField("Recipe name", text: $name).accessibilityIdentifier("analysisRecipe.name")
                 Button("Save New") { save() }.disabled(!unique).accessibilityIdentifier("analysisRecipe.save")
             }
-            HStack {
-                Button("Reload") { choose(selected) }.accessibilityIdentifier("analysisRecipe.reload")
-                Button("Update…") { confirmation = .update }.accessibilityIdentifier("analysisRecipe.update")
-                Button("Rename") { save(rename: true) }.disabled(!unique).accessibilityIdentifier("analysisRecipe.rename")
-                Button("Delete…") { confirmation = .remove }.accessibilityIdentifier("analysisRecipe.remove")
-            }.disabled(active == nil)
-            Text("Choosing a recipe restores its checks, source, order, measurement, search and speech settings. Save New keeps a copy of the current values.")
+            if active != nil {
+                HStack {
+                    Button("Reload") { choose(selected) }.accessibilityIdentifier("analysisRecipe.reload")
+                    Button("Update…") { confirmation = .update }.accessibilityIdentifier("analysisRecipe.update")
+                    Button("Rename") { save(rename: true) }.disabled(!unique).accessibilityIdentifier("analysisRecipe.rename")
+                    Button("Delete…") { confirmation = .remove }.accessibilityIdentifier("analysisRecipe.remove")
+                }
+            }
+            if navigation?.project != nil, !data.isEmpty {
+                LabeledContent("Saved analysis recipes", value: recipes.count.formatted())
+                    .projectSetting(SavedAnalysisRecipe.key)
+            }
+            Text("Choose a recipe to load its settings, or save your current settings under a new name.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !status.isEmpty { Text(status).font(.callout) }
             Picker("Processing stage", selection: $stage) {
                 ForEach(AnalysisRecipe.Stage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.accessibilityIdentifier("analysis.stage")
+            }.settingIdentifier("analysis.stage")
             Picker("Channels for new runs", selection: $channels) {
                 ForEach(AnalysisRecipe.Channels.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.accessibilityIdentifier("analysis.channels")
+            }.settingIdentifier("analysis.channels")
             Picker("Finding order", selection: $order) {
                 ForEach(AnalysisRecipe.Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.accessibilityIdentifier("analysis.order")
+            }.settingIdentifier("analysis.order")
             number("Loudness target (LUFS)", "analysis.target", $target, -60...0)
             number("Tolerance (LU)", "analysis.tolerance", $tolerance, 0...20)
         }.confirmationDialog((confirmation?.rawValue ?? "Change Recipe") + " “" + selected + "”?",
@@ -62,7 +69,7 @@ struct AnalysisRecipeSettings: View {
         } message: { change in
             Text(change == .update ? "Replace the saved values with the current settings?" : "Current settings and completed measurements will stay in place.")
         }
-        Section("Checks for recording quality and playback review") {
+        SettingsSection(.recipeChecks) {
             ForEach(AnalysisRecipe.checks, id: \.self) { check in
                 AnalysisCheckSetting(check: check)
             }
@@ -74,7 +81,7 @@ struct AnalysisRecipeSettings: View {
     private func number(_ label: String, _ key: String, _ value: Binding<Double>, _ limits: ClosedRange<Double>) -> some View {
         TextField(label, value: Binding(get: { value.wrappedValue }, set: { number in
             if number.isFinite { value.wrappedValue = min(limits.upperBound, max(limits.lowerBound, number)) }
-        }), format: .number.precision(.fractionLength(0...2))).accessibilityIdentifier(key)
+        }), format: .number.precision(.fractionLength(0...2))).settingIdentifier(key)
     }
 
     private func choose(_ title: String) {
@@ -123,6 +130,9 @@ struct AnalysisRecipeSettings: View {
             selected = title
             name = ""
             status = message
+            // Saving or renaming disables the action, and deleting removes
+            // its entire row. Keep the keyboard on the resulting selection.
+            recipeFocused = true
         } catch { status = error.localizedDescription }
     }
 }
@@ -135,7 +145,7 @@ private struct AnalysisCheckSetting: View {
         _enabled = AppStorage(wrappedValue: true, AnalysisRecipe.key(check))
     }
     var body: some View {
-        Toggle(check.checkTitle, isOn: $enabled).accessibilityIdentifier(AnalysisRecipe.key(check))
+        Toggle(check.checkTitle, isOn: $enabled).settingIdentifier(AnalysisRecipe.key(check))
     }
 }
 

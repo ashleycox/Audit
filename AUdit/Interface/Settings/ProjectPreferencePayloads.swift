@@ -32,9 +32,11 @@ extension ProjectPreferenceSchema {
             // A project contains a UUID (or no value) instead.
             rules[key] = .data { _ in true }
         }
-        for key in ["recordingInput", "dictationInput", "projectRecordingInput"] {
+        for key in ["recordingInput", "dictationInput"] {
             rules[key] = .json(RecordingRoute.self) { $0.validConfiguration }
         }
+        // Only a project track can keep more than two input channels.
+        rules["projectRecordingInput"] = .json(RecordingRoute.self) { $0.validProjectConfiguration }
         rules[QuickRecordingPresets.libraryKey] = .data(QuickRecordingPresets.valid)
         rules[EquipmentRole.libraryKey] = .json([EquipmentRole].self) { roles in
             Set(roles.map(\.id)).count == roles.count && roles.allSatisfy {

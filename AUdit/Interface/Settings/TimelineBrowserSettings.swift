@@ -12,33 +12,33 @@ struct TimelineBrowserSettings: View {
     @AppStorage(TimelineBrowserState.cueSecondsKey) private var cueSeconds = TimelineBrowserState.defaultCueSeconds
 
     var body: some View {
-        Section("Clips & Markers") {
+        SettingsSection(.clipBrowser) {
             Picker("Starting browser filter", selection: $filter) {
                 ForEach(TimelineBrowserFilter.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.accessibilityIdentifier(TimelineBrowserState.filterKey)
+            }.settingIdentifier(TimelineBrowserState.filterKey)
                 .helpTag("Choose whether Clips & Markers opens with clips, markers, or both.")
             Picker("Browser sort order", selection: $order) {
                 ForEach(TimelineBrowserOrder.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.accessibilityIdentifier(TimelineBrowserState.orderKey)
+            }.settingIdentifier(TimelineBrowserState.orderKey)
                 .helpTag("Sort results by start position, track order or name.")
             Picker("Browser time units", selection: $units) {
                 ForEach(TimelineBrowserTime.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.accessibilityIdentifier(TimelineBrowserState.timeKey)
+            }.settingIdentifier(TimelineBrowserState.timeKey)
                 .helpTag("Show browser positions and lengths as minutes and seconds or exact sample frames.")
             Toggle("Focus search when opening Clips & Markers", isOn: $focusSearch)
-                .accessibilityIdentifier(TimelineBrowserState.searchFocusKey)
+                .settingIdentifier(TimelineBrowserState.searchFocusKey)
                 .helpTag("Focus the search field on opening. Turn this off to focus the results when available.")
             Toggle("Show Clips & Markers VoiceOver rotors", isOn: $showsRotors)
-                .accessibilityIdentifier(TimelineBrowserState.rotorKey)
+                .settingIdentifier(TimelineBrowserState.rotorKey)
                 .helpTag("Include separate Clips and Markers lists in the VoiceOver rotor while browsing.")
             Toggle("Show Clips & Markers beside the timeline when there is room", isOn: $besideEditor)
-                .accessibilityIdentifier(TimelineBrowserState.sideBySideKey)
+                .settingIdentifier(TimelineBrowserState.sideBySideKey)
                 .helpTag("Keep the timeline visible beside the browser in a wide editor window.")
             Stepper(value: $cueSeconds, in: 1...30) {
                 LabeledContent("Marker audition length (seconds)", value: cueSeconds.formatted())
             }.accessibilityLabel("Marker audition length (seconds)")
                 .accessibilityValue(cueSeconds.formatted())
-                .accessibilityIdentifier(TimelineBrowserState.cueSecondsKey)
+                .settingIdentifier(TimelineBrowserState.cueSecondsKey)
                 .helpTag("Set the maximum length of an audition started from a marker. A marker at the end plays the preceding audio.")
         }
     }

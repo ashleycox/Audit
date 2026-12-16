@@ -92,6 +92,9 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         keys[ShortcutTarget(.projectSettings)] = [ShortcutChord(",", [.command, .option])]
         keys[ShortcutTarget(.sampleEditor)] = [ShortcutChord("p", [.command, .option])]
         keys[ShortcutTarget(.effectsRack)] = [ShortcutChord("e", [.command, .option])]
+        keys[ShortcutTarget(.quickRecord)] = [ShortcutChord("r", [.command, .shift])]
+        keys[ShortcutTarget(.changeVolume)] = [ShortcutChord("g", [.command, .option])]
+        keys[ShortcutTarget(.exportSound)] = [ShortcutChord("e", [.command, .shift])]
         keys[ShortcutTarget(.recordTake)] = [ShortcutChord("f9", .shift)]
         keys[ShortcutTarget(.manageTakes)] = [ShortcutChord("t", [.command, .shift])]
         keys[ShortcutTarget(.audioClipboards)] = [ShortcutChord("v", [.command, .shift])]
@@ -307,13 +310,23 @@ final class ShortcutStore {
         persist()
     }
 
-    func duplicate(name raw: String) throws {
+    /// Use the same validation during entry and at commit. Presets may
+    /// have changed in another window while the sheet was open.
+    func duplicateNameProblem(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 80, !presets.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-            throw ShortcutIssue(message: "Choose a unique preset name of up to 80 characters.")
+        if name.isEmpty { return "Enter a preset name." }
+        if name.count > 80 { return "Use up to 80 characters." }
+        if name.rangeOfCharacter(from: .controlCharacters) != nil { return "Use a single line for the name." }
+        if presets.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            return "A preset already has this name. Choose another name."
         }
+        return nil
+    }
+
+    func duplicate(name raw: String) throws {
+        if let problem = duplicateNameProblem(raw) { throw ShortcutIssue(message: problem) }
         var copy = active
-        copy.name = name
+        copy.name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         install(copy)
     }
 

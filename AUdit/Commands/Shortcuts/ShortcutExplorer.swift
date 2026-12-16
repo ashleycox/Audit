@@ -88,9 +88,15 @@ import SwiftUI
         }
         if ShortcutStore.isReserved(chord) {
             announce(heading + "Reserved by macOS.")
+        } else if window?.windowController is SettingsWindowController,
+                  let target = targets.first(where: { $0.applies(toScope: owner) && SettingsControlShortcuts.destinations[$0] != nil }),
+                  let index = SettingsControlShortcuts.destinations.index(forKey: target) {
+            let destination = SettingsControlShortcuts.destinations[index].key
+            announce(heading + destination.title + ". Available." + suffix)
         } else if let window, targets.contains(where: { $0.routesInScope(owner) }),
-                  let action = router.controls(in: window).first(where: { targets.contains($0.target) }) {
-            announce(heading + action.target.title + (action.enabled ? ". Available." : ". Disabled.") + suffix)
+                  let action = InterfaceShortcuts.match(targets, in: router.controls(in: window)) {
+            let status = action.enabled ? ". Available." : ". Disabled." + (action.disabledHelp.map { " " + $0 } ?? "")
+            announce(heading + action.target.title + status + suffix)
         } else if let command = targets.compactMap({ EditorCommand(rawValue: $0.id) }).first {
             let reason = menus?.unavailableReason(command, in: window)
             announce(heading + command.title + ". " + (reason ?? "Available.") + suffix)

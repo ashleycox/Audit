@@ -1,22 +1,38 @@
 import SwiftUI
 
+extension MeterProfile.Signal {
+    /// Original source keys are unqualified. Use the same resolution in
+    /// the picker, the prerequisite check and the comparison sheet.
+    static func profile(for key: String) -> Self {
+        allCases.first { $0 != .source && key.hasPrefix($0.key("")) } ?? .source
+    }
+}
+
+extension MeterProfile.Style {
+    /// Use the same unit descriptions in the picker and setting summaries.
+    func unitsLabel(relative: Bool) -> String {
+        guard relative else { return unit }
+        return self == .momentary ? "LU relative to reference" : "dB relative to reference"
+    }
+}
+
 struct MeterProfileSettings: View {
-    @State private var signal = MeterProfile.Signal.source
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
+    @State private var localSignal = MeterProfile.Signal.source
     @State private var showsExample: Bool
 
     init(showsExample: Bool = false) { _showsExample = State(initialValue: showsExample) }
 
-    static func fallback(for key: String, in defaults: UserDefaults) -> String? {
-        let signal = MeterProfile.Signal.allCases.first { $0 != .source && key.hasPrefix($0.key("")) } ?? .source
-        if signal != .source && defaults.bool(forKey: signal.key("linked")) { return signal.key("linked") }
-        if key == signal.key("meterAverageMS") { return signal.key("meterStyle") }
-        if key == signal.key("meterReference") { return signal.key("meterRelative") }
-        return nil
+    private var selectedSignal: Binding<MeterProfile.Signal> {
+        guard let navigation else { return $localSignal }
+        @Bindable var model = navigation
+        return $model.meterSignal
     }
 
     var body: some View {
-        Section("Level meters") {
-            Picker("Signal", selection: $signal) {
+        SettingsSection(.meters) {
+            let signal = selectedSignal.wrappedValue
+            Picker("Signal", selection: selectedSignal) {
                 ForEach(MeterProfile.Signal.allCases, id: \.self) { signal in
                     Text(signal.rawValue).tag(signal)
                 }
@@ -32,7 +48,7 @@ struct MeterProfileSettings: View {
             // Recreate the fields with the right property wrappers before
             // Settings moves focus to a result in another meter profile.
             if key.hasPrefix("meter") {
-                signal = MeterProfile.Signal.allCases.first { $0 != .source && key.hasPrefix($0.key("")) } ?? .source
+                selectedSignal.wrappedValue = .profile(for: key)
             }
         }
     }
@@ -102,45 +118,45 @@ private struct MeterProfileFields: View {
         let name = signal.rawValue
         if signal != .source {
             Toggle("Use source settings for \(name.lowercased()) meters", isOn: $linked)
-                .accessibilityIdentifier(signal.key("linked"))
+                .settingIdentifier(signal.key("linked"))
         }
         if signal == .source || !linked {
             Picker(signal == .source ? "Channel meters" : "\(name) meters", selection: $style) {
                 ForEach(MeterProfile.Style.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .accessibilityIdentifier(signal.key("meterStyle"))
+            .settingIdentifier(signal.key("meterStyle"))
             if style == .rms {
                 Picker("\(name) RMS averaging", selection: $average) {
                     ForEach(MeterProfile.averages, id: \.self) { Text("\($0) ms").tag($0) }
                 }
-                .accessibilityIdentifier(signal.key("meterAverageMS"))
+                .settingIdentifier(signal.key("meterAverageMS"))
             }
             Picker("\(name) meter units", selection: $relative) {
-                Text(style.unit).tag(false)
-                Text(style == .momentary ? "LU relative to reference" : "dB relative to reference").tag(true)
+                Text(style.unitsLabel(relative: false)).tag(false)
+                Text(style.unitsLabel(relative: true)).tag(true)
             }
-            .accessibilityIdentifier(signal.key("meterRelative"))
+            .settingIdentifier(signal.key("meterRelative"))
             if relative {
                 Picker("\(name) meter reference", selection: $reference) {
                     ForEach(MeterProfile.references, id: \.self) { Text("\($0) \(style.unit)").tag($0) }
                 }
-                .accessibilityIdentifier(signal.key("meterReference"))
+                .settingIdentifier(signal.key("meterReference"))
             }
             Picker("\(name) meter floor", selection: $floor) {
                 ForEach(MeterProfile.floors, id: \.self) { Text("\($0) \(style.unit)").tag($0) }
             }
-            .accessibilityIdentifier(signal.key("meterFloor"))
+            .settingIdentifier(signal.key("meterFloor"))
             Picker("\(name) peak hold", selection: $hold) {
                 Text("Until reset").tag(0)
                 ForEach(MeterProfile.durations.dropFirst(), id: \.self) { Text($0 == 1 ? "1 second" : "\($0) seconds").tag($0) }
             }
-            .accessibilityIdentifier(signal.key("meterHoldSeconds"))
+            .settingIdentifier(signal.key("meterHoldSeconds"))
             Picker("\(name) overload reset", selection: $overload) {
                 ForEach(MeterProfile.ClipReset.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            .accessibilityIdentifier(signal.key("meterClipReset"))
+            .settingIdentifier(signal.key("meterClipReset"))
             Toggle(signal == .source ? "Reset source peak hold when playback stops" : "Reset \(name.lowercased()) peak hold when stopped", isOn: $reset)
-                .accessibilityIdentifier(signal.key("meterResetWhenStopped"))
+                .settingIdentifier(signal.key("meterResetWhenStopped"))
         }
         Text(helpText).font(.callout).foregroundStyle(.secondary)
     }

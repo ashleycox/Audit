@@ -2,7 +2,7 @@ import SwiftUI
 
 struct PostEditSettings: View {
     var body: some View {
-        Section("After editing") {
+        SettingsSection(.afterEdit) {
             ForEach(PostEditFamily.allCases, id: \.self) { PostEditRow($0) }
             Text("Keep previous range preserves the head and brackets at their original frame numbers, up to the new end. Playback can continue during an edit.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -22,6 +22,6 @@ private struct PostEditRow: View {
     var body: some View {
         Picker(family.title, selection: $rule) {
             ForEach(PostEditFamily.Rule.allCases, id: \.self) { Text($0.rawValue) }
-        }.accessibilityIdentifier(family.key)
+        }.settingIdentifier(family.key)
     }
 }

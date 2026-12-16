@@ -24,9 +24,9 @@ struct InputCalibrationSettings: View {
     }
 
     var body: some View {
-        Section("Input timing correction") {
+        SettingsSection(.calibration) {
             TextField("Project offset (frames)", value: $projectOffset, format: .number)
-                .accessibilityIdentifier(InputCalibration.offsetKey)
+                .settingIdentifier(InputCalibration.offsetKey)
                 .onSubmit { projectOffset = min(768_000, max(-768_000, projectOffset)) }
             Text("Positive values move recorded clips earlier. The project offset adds to the correction measured on this Mac.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -34,20 +34,20 @@ struct InputCalibrationSettings: View {
                 selection.disabled(test != nil)
                 if let input { calibration(input) }
             }
+            .task(id: revision) {
+                let inventory = await Task.detached {
+                    let inputs = (try? CaptureHardware.hardwareInputs()) ?? []
+                    let outputs = (try? OutputRouting.devices()) ?? []
+                    let device = (try? CaptureHardware.uint32(CaptureHardware.system, kAudioHardwarePropertyDefaultOutputDevice)) ?? 0
+                    return (inputs, outputs, device)
+                }.value
+                guard !Task.isCancelled else { return }
+                (devices, outputs, system) = inventory
+                load()
+            }
+            .onChange(of: path) { load() }
+            .onDisappear { test?.cancel() }
         }
-        .task(id: revision) {
-            let inventory = await Task.detached {
-                let inputs = (try? CaptureHardware.hardwareInputs()) ?? []
-                let outputs = (try? OutputRouting.devices()) ?? []
-                let device = (try? CaptureHardware.uint32(CaptureHardware.system, kAudioHardwarePropertyDefaultOutputDevice)) ?? 0
-                return (inputs, outputs, device)
-            }.value
-            guard !Task.isCancelled else { return }
-            (devices, outputs, system) = inventory
-            load()
-        }
-        .onChange(of: path) { load() }
-        .onDisappear { test?.cancel() }
     }
 
     private var selection: some View {

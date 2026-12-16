@@ -21,8 +21,13 @@ import Foundation
     // Encoder settings have format-specific defaults and are stored as a group. Compare the
     // selected option against that encoding's factory value.
     func changed(in defaults: UserDefaults, shortcuts: ShortcutStore) -> Bool {
-        if ["generator.speech.presets", "generator.speech.manageVoices", QuickRecordingPresets.libraryKey].contains(key) { return false }
+        if ["generator.speech.presets", "generator.speech.manageVoices"].contains(key) { return false }
+        if key == QuickRecordingPresets.libraryKey { return !QuickRecordingPresets(in: defaults).entries.isEmpty }
         if key == "shortcutLibrary.v1" { return shortcuts.activeName != ShortcutPreset.factory.name }
+        if key == NavigationDistance.fineEdge.unitKey {
+            let distance = NavigationDistance.fineEdge
+            return distance.configuredUnit(in: defaults) != distance.initialUnit
+        }
         if let encoder {
             guard let option else { return false }
             return option.changed(EncoderSettings.defaults(for: encoder, in: defaults))
@@ -31,13 +36,30 @@ import Foundation
         return !value.isEqual(factory)
     }
 
+    static func pluginEditor(_ key: String) -> Self {
+        Self(pane: .effects, key: key, label: "Editor · " + String(key.dropFirst("plugin.editor.".count)),
+             factory: "default", keywords: "")
+    }
+
     static func catalogue(in defaults: UserDefaults) -> [Self] {
+        // Only individual plug-in choices vary with the preference domain.
+        // Do not recreate the whole index when typing one character or
+        // changing a value in a second open settings window.
+        let keys = defaults.dictionaryRepresentation().keys.filter { ProjectPreferenceSchema.isPlugin($0) }.sorted()
+        if keys.isEmpty { return standardEntries }
+        return standardEntries + keys.map(pluginEditor)
+    }
+
+    private static let standardEntries = makeStandardEntries()
+
+    private static func makeStandardEntries() -> [Self] {
         var items: [Self] = []
         func add(_ pane: SettingsPane, _ key: String, _ title: String, _ factory: Any?, _ aliases: String = "") {
             items.append(Self(pane: pane, key: key, label: title, factory: factory, keywords: aliases))
         }
         // General
-        add(.general, "launchAction", "When opening AUdit without a document", "sound", "startup launch")
+        add(.general, DocumentLaunchAction.key, "When opening AUdit without a document", DocumentLaunchAction.choice.rawValue,
+            "startup launch ask each time new sound project open file")
         add(.general, "initialEditorFocus", "Initial keyboard focus", "editor")
         add(.general, "warnAboutLayeredAudioSave", "Warn before saving a layered sound as a mix", true)
         add(.general, "warnAboutVoiceOverShortcuts", "Warn about VoiceOver shortcut conflicts", true)
@@ -55,7 +77,7 @@ import Foundation
         add(.editing, "snapSelectionToMarkers", "Snap selection to nearby markers", false, "drag waveform brackets")
         add(.editing, "snapSearchMS", "Zero-crossing search radius (ms)", 10)
         add(.editing, "snapReference", "Reference channel", 0)
-        add(.editing, "closeGapAfterDelete", "Close gap after Cut or Delete", true, "ripple")
+        add(.editing, "closeGapAfterDelete", "Close gaps automatically", true, "ripple")
         add(.editing, "timelineEditAllTracks", "Select all tracks when opening a project", false)
         add(.editing, "classicMouse", "Set start with primary click and finish with secondary click", false, "classic mouse")
         // Transport
@@ -67,13 +89,11 @@ import Foundation
         add(.transport, "pausedWindMode", "Rewind and fast-forward when paused", "hold")
         add(.transport, "rewindSpeed", "Rewind speed", 3)
         add(.transport, "fastForwardSpeed", "Fast-forward speed", 3)
-        add(.transport, "recordButtonDictation", "Use Record Dictation for the waveform Record button", false)
         // Display
         add(.display, "transportLayout", "Transport", "bottom")
-        add(.display, "showSelectionControls", "Show Selection Controls", true, "layout restore visible")
+        add(.display, "showSelectionControls", "Show Selection Playback Controls", true, "layout restore visible")
         add(.display, "showEditorTransport", "Show Transport Controls", true, "layout restore visible")
-        add(.display, "layout.projectControls", "Show project controls", true, "import mix track")
-        add(.display, WaveformWindowLayout.inspector, "Open the project inspector", false, "layout")
+        add(.display, WaveformWindowLayout.inspector, "Open the inspector", false, "layout")
         add(.display, WaveformWindowLayout.overview, "Show project overview", false, "layout")
         add(.display, WaveformWindowLayout.analysis, "Open the Analysis pane", false, "layout results")
         add(.display, WaveformWindowLayout.toolbar, "Saved toolbar buttons", nil, "layout restore visible")
@@ -92,10 +112,10 @@ import Foundation
         add(.display, "markerWidth", "Selection bracket thickness", 1)
         add(.display, "markerColour", "Start bracket colour", "blue")
         add(.display, "finishMarkerColour", "Finish bracket colour", "same")
-        add(.display, "meterStyle", "Channel meters", "peak")
-        add(.display, "meterFloor", "Source meter floor", -60)
-        add(.display, "meterHoldSeconds", "Source peak hold", 0)
-        add(.display, "meterResetWhenStopped", "Reset source peak hold when playback stops", false)
+        add(.devices, "meterStyle", "Channel meters", "peak")
+        add(.devices, "meterFloor", "Source meter floor", -60)
+        add(.devices, "meterHoldSeconds", "Source peak hold", 0)
+        add(.devices, "meterResetWhenStopped", "Reset source peak hold when playback stops", false)
         add(.display, EditorDisplay.Key.textSize, "Editor text size", EditorDisplay.TextSize.standard.rawValue, "large text low vision ruler")
         add(.display, EditorDisplay.Key.transportLabels, "Transport button labels", EditorDisplay.TransportLabels.automatic.rawValue, "large controls icons text")
         add(.display, EditorDisplay.Key.strongGuides, "High-contrast editor guides", false, "selection brackets focus playhead")
@@ -153,17 +173,18 @@ import Foundation
         add(.analysis, speech.appearance, "Use system caption appearance", true)
         // Devices
         add(.devices, "playbackDevice", "Playback device", "", "headphones speakers audio output")
-        add(.devices, "monitorDevice", "Input monitoring device", "", "headphones routing listen")
+        add(.devices, "monitorDevice", "Monitor input device", "", "headphones routing listen")
         add(.devices, "playbackPair", "Playback channels", 0)
-        add(.devices, "monitorPair", "Input monitoring channels", 0)
+        add(.devices, "monitorPair", "Monitor input channels", 0)
         add(.devices, PlaybackChannelMode.key, "Playback channel mode", PlaybackChannelMode.stereo.rawValue, "mono left right listening headphones")
         add(.devices, "outputBufferFrames", "Requested buffer (frames)", 0, "latency")
         add(.devices, "fallbackToSystemOutput", "Use the Mac output if the playback device is missing", false, "missing unavailable device speakers fallback")
         // Recording
+        add(.recording, "recordButtonDictation", "Use Record Dictation for the waveform Record button", false, "playback transport")
         add(.recording, "recordingInput", "Waveform recording", nil, "input microphone missing unavailable device")
         add(.recording, "dictationInput", "Dictation", nil)
         add(.recording, QuickRecordingPresets.menuBarKey, "Show AUdit Recording in the menu bar", false)
-        add(.recording, QuickRecordingPresets.libraryKey, "Default Quick Record preset", nil, "recording presets")
+        add(.recording, QuickRecordingPresets.libraryKey, "Default Quick Record preset", nil, "recording presets scheduled trigger threshold preceding audio history")
         add(.recording, "recordCountIn", "Count-in", 0)
         add(.recording, "recordTempo", "Tempo", 120)
         add(.recording, "recordPreRoll", "Pre-roll (seconds)", 0)
@@ -183,8 +204,8 @@ import Foundation
         add(.storage, "scratchFolder", "Scratch folder", nil)
         add(.storage, "takesFolder", "Recording folder", nil)
         add(.storage, "minimumRecordingSpaceMB", "Minimum free space before recording (MB)", 0)
-        add(.storage, "recoveryDelay", "Document recovery interval (seconds)", 60, "autosave backup")
-        add(.storage, "archivedTakeRetention", "Keep archived take backups", 0)
+        add(.general, "recoveryDelay", "Document recovery interval (seconds)", 60, "autosave backup")
+        add(.general, "archivedTakeRetention", "Keep archived take backups", 0)
         // Effects
         add(.effects, PreviewMeasurements.effectsKey, "Show preview measurements", true, "measure compare A/B")
         add(.effects, PreviewMeasurements.loudnessKey, "Include integrated loudness", true, "preview measurements LUFS")
@@ -271,12 +292,9 @@ import Foundation
         for effect in EffectDefinition.all {
             add(.effects, "effect.start." + effect.title, effect.title + " starting values", "last")
         }
-        for key in defaults.dictionaryRepresentation().keys.sorted() where ProjectPreferenceSchema.isPlugin(key) {
-            add(.effects, key, "Editor · " + String(key.dropFirst("plugin.editor.".count)), "default")
-        }
-        items += waveformEntries(in: defaults)
-        items += recordingEntries(in: defaults)
-        items += trackEntries(in: defaults)
+        items += waveformEntries
+        items += recordingEntries
+        items += trackEntries
         items += ComparisonOptions.entries
         items += ExportSetup.entries
         return items

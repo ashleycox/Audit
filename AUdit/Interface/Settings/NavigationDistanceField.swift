@@ -29,7 +29,7 @@ struct NavigationDistanceField: View {
             }
             .labelsHidden()
             .fixedSize()
-            .accessibilityIdentifier(distance.unitKey)
+            .settingIdentifier(distance.unitKey)
         }
     }
 }
@@ -49,7 +49,7 @@ private struct NudgeIntervalField: View {
         }
         .labelsHidden()
         .fixedSize()
-        .accessibilityIdentifier(preference)
+        .settingIdentifier(preference)
     }
 }
 
@@ -69,7 +69,7 @@ private struct NavigationAmount: View {
     var body: some View {
         TextField(title + " distance", value: $value, format: .number.grouping(.never))
             .labelsHidden().frame(width: 75).multilineTextAlignment(.trailing)
-            .accessibilityIdentifier(preference)
+            .settingIdentifier(preference)
             .onSubmit {
                 let amount = unit == .frames ? value.rounded() : value
                 value = amount.isFinite ? max(unit.limits.lowerBound, min(unit.limits.upperBound, amount)) : unit.limits.lowerBound

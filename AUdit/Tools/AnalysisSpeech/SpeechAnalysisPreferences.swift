@@ -50,7 +50,7 @@ struct SpeechAnalysisSettingsView: View {
     @State private var translationAssets = ""
 
     var body: some View {
-        Section("Speech and captions") {
+        SettingsSection(.recognition) {
             Picker("Transcription language", selection: $language) {
                 ForEach(languages.contains(language) ? languages : [language] + languages, id: \.self) { code in
                     Text(Self.name(code)).tag(code)

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct AuditionContextSettings: View {
     var body: some View {
-        Section("Audition context") {
+        SettingsSection(.auditions) {
             Text("Use the tool’s own duration, follow bracket or cut previews, or set the time on each side separately. Pauses apply only when looping.")
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(AuditionContext.Tool.allCases, id: \.self) { ContextRow($0) }
@@ -31,18 +31,39 @@ private struct ContextRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Picker(tool.rawValue, selection: $source) {
                 ForEach(AuditionContext.Source.allCases, id: \.self) { Text($0.rawValue) }
-            }.accessibilityIdentifier(tool.key("source"))
-            HStack {
-                if source == .custom {
-                    number("Before", $leadIn, "in")
-                    number("After", $leadOut, "out")
+            }.settingIdentifier(tool.key("source"))
+            // Separate the two pairs if all four fields and their pins
+            // cannot fit at the minimum window width.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    durations
+                    Spacer()
+                    repetition
                 }
-                Spacer()
-                Toggle("Loop", isOn: $loop).toggleStyle(.checkbox)
-                    .accessibilityIdentifier(tool.key("loop"))
-                    .accessibilityLabel(tool.rawValue + " loop")
-                number("Pause", $pause, "pause")
+                VStack(alignment: .trailing, spacing: 8) {
+                    HStack {
+                        Spacer()
+                        durations
+                    }
+                    repetition
+                }
             }
+        }
+    }
+
+    @ViewBuilder private var durations: some View {
+        if source == .custom {
+            number("Before", $leadIn, "in")
+            number("After", $leadOut, "out")
+        }
+    }
+
+    private var repetition: some View {
+        HStack {
+            Toggle("Loop", isOn: $loop).toggleStyle(.checkbox)
+                .accessibilityLabel(tool.rawValue + " loop")
+                .settingIdentifier(tool.key("loop"))
+            number("Pause", $pause, "pause")
         }
     }
 
@@ -55,6 +76,6 @@ private struct ContextRow: View {
                 .accessibilityIdentifier(tool.key(key))
                 .onSubmit { value.wrappedValue = min(key == "pause" ? 60 : 3_600, max(0, value.wrappedValue)) }
             Text("s").foregroundStyle(.secondary)
-        }
+        }.projectSetting(tool.key(key))
     }
 }
