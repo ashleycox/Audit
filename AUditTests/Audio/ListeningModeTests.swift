@@ -1,3 +1,4 @@
+import AppKit
 import AVFAudio
 import Testing
 @testable import AUdit
@@ -23,5 +24,56 @@ import Testing
         let original = try #require(AudioTransport.buffer(clip: clip, range: 0..<3, reverse: false, format: format))
         let originalPlanes = try #require(original.floatChannelData)
         #expect((0..<2).map { Array(UnsafeBufferPointer(start: originalPlanes[$0], count: 3)) } == samples)
+    }
+}
+
+extension ListeningModeTests {
+    @Test func inspectorFollowsTheSelectedProjectAndItsLiveAudioProducer() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = ProjectPreferences(application: defaults, suite: suite)
+        let b = ProjectPreferences(application: defaults, suite: suite)
+        let first = ListeningModePreferences(defaults: a.defaults)
+        let second = ListeningModePreferences(defaults: b.defaults)
+        let panel = PlaybackInspector(application: defaults, watchesDevices: false)
+        panel.select(a, name: "Interview")
+        panel.mode = .mono
+        #expect(panel.overridden && first.routing.mode == .mono)
+        panel.select(b, name: "Music")
+        #expect(!panel.overridden && panel.mode == .stereo)
+        panel.mode = .leftToBoth
+        #expect(second.routing.mode == .leftToBoth && first.routing.mode == .mono)
+        panel.select(a, name: "Interview")
+        #expect(panel.mode == .mono && panel.name == "Interview")
+        let mac = OutputDevice(id: "mac", device: 1, name: "Speakers", channels: 2, rate: 48000, buffer: 128, latency: nil)
+        let usb = OutputDevice(id: "usb", device: 2, name: "Studio", channels: 4, rate: 48000, buffer: 128, latency: nil)
+        a.defaults.set("usb", forKey: "playbackDevice")
+        a.defaults.set(3, forKey: "playbackPair")
+        a.defaults.set(true, forKey: "fallbackToSystemOutput")
+        panel.update([mac], system: 1)
+        #expect(panel.requested == "Mac fallback · Speakers · Device layout")
+        let player = AVAudioPlayerNode()
+        PlaybackOutput.shared.attach(player, defaults: a.defaults, route: .init(device: 1))
+        defer { PlaybackOutput.shared.detach(player) }
+        panel.update([mac, usb], system: 1)
+        #expect(panel.requested == "Studio · Channels 3 and 4")
+        #expect(panel.connected(PlaybackOutput.shared.activeRoutes(for: a.defaults)) == "Speakers · Device layout")
+        #expect(PlaybackOutput.shared.activeRoutes(for: b.defaults).isEmpty)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(PlaybackOutputControls(inspector: panel)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 480, height: 398))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "playback-output", appearance: .aqua)
+        let controls = InterfaceShortcuts().controls(in: window)
+        let reset = try #require(controls.first { $0.target == ShortcutTarget(kind: "control", context: "Playback Output", name: "playbackOutput.inherit", action: "Activate") })
+        #expect(EditingSheetShortcuts.targets.contains(reset.target))
+        #expect(reset.perform())
+        await Task.yield()
+        #expect(!panel.overridden && panel.mode == .stereo && first.routing.mode == .stereo)
+        #expect(second.routing.mode == .leftToBoth && defaults.object(forKey: PlaybackChannelMode.key) == nil)
+        window.setContentSize(.init(width: 590, height: 430))
+        try captureQualityWindow(window, name: "playback-output-dark", appearance: .darkAqua)
     }
 }

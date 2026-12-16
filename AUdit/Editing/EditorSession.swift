@@ -354,7 +354,7 @@ final class EditorSession {
         }
         if command == .sampleEditor {
             halt(at: frame)
-            AudioEditSheet.show("Sample Editor", size: .init(width: 800, height: 470), defaults: defaults) {
+            AudioEditSheet.show("Sample Editor", size: .init(width: 860, height: 500), defaults: defaults) {
                 SampleEditor(editor: self, dismiss: $0)
             }
             return

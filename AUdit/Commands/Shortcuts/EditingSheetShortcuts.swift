@@ -39,6 +39,15 @@ enum EditingSheetShortcuts {
     // effect parameters and channel menus are discovered in their live scope.
     static let targets: Set<ShortcutTarget> = {
         var all = Set(actions.map(\.target))
+        for (id, label) in [("playbackOutput.volume", "Playback volume"), ("playbackOutput.balance", "Left/right balance")] {
+            for action in ["Increase", "Decrease"] {
+                all.insert(.init(kind: "control", context: "Playback Output", name: id, action: action, label: label))
+            }
+        }
+        for (id, label) in [(PlaybackChannelMode.key, "Playback channel mode"), ("playbackOutput.inherit", "Use AUdit Setting"),
+                            ("playbackOutput.resetLevels", "Restore Full Volume and Centre Balance")] {
+            all.insert(.init(kind: "control", context: "Playback Output", name: id, action: "Activate", label: label))
+        }
         func controls(_ scope: String, _ buttons: [String], fields: [String] = []) {
             for name in buttons {
                 all.insert(.init(kind: "control", context: scope, name: name, action: "Activate"))
@@ -48,17 +57,17 @@ enum EditingSheetShortcuts {
             }
         }
         controls("Sample Editor", ["Previous", "Next", "Set Value", "Interpolate", "Find Next Jump", "Play Original",
-                                   "Play Repair", "Stop", "Revert All", "Cancel", "Apply", "Channel", "View", "Context"],
-                 fields: ["Frame", "Sample", "Minimum jump"])
+                                   "Play Repair", "Stop", "Revert All", "Cancel", "Apply", "Channel", "View", "Scale", "Context", "Undo", "Redo", "Previous Jump", "Difference", "Repair length"],
+                 fields: ["Frame", "Sample", "Minimum jump", "Repair frames"])
         controls("Effects Rack", ["Bypass rack", "Freeze", "Add Effect", "Add Plug-ins…", "Channels", "Move Up",
                                   "Move Down", "Remove", "Bypass step", "Use Selection", "Use Entire Clip", "Edit Plug-in…",
                                   "Play Original", "Play Rack", "Stop", "Match loudness", "Cancel", "Apply"])
-        let timing = ["Add", "Update", "Remove", "Clear", "Play Original", "Play Corrected", "Stop", "Cancel", "Apply", "Channel"]
-        controls("Align Recording", timing + ["Reference", "Choose File…", "Reference channel", "Match Audio", "Play Reference", "Invert polarity"],
-                 fields: ["Source frame", "Reference frame", "Interval (s)", "Search ± (s)"])
-        controls("Restore Speed", timing + ["Measure Tone", "Previous Page", "Next Page", "Find Nearest Point"], fields: ["Source frame", "Reference (Hz)", "Speed (%)"])
+        let timing = ["Add", "Update", "Remove", "Clear", "Play Original", "Play Corrected", "Stop", "Cancel", "Apply", "Channel", "Undo", "Redo", "Review", "Previous Suspect", "Next Suspect", "Find Nearest Point", "Previous Page", "Next Page", "Loop at point", "Keep Manual Changes and Merge", "Replace All Points"]
+        controls("Align Recording", timing + ["Reference", "Choose File…", "Reference channel", "Match Audio", "Play Reference", "Invert polarity", "Lead-in", "Use"],
+                 fields: ["Source frame", "Reference frame", "Interval (s)", "Search ± (s)", "Minimum confidence"])
+        controls("Restore Speed", timing + ["Measure Tone"], fields: ["Source frame", "Reference (Hz)", "Speed (%)"])
         controls("Import Timeline", ["Choose Timeline…", "Project rate", "Cancel", "Open Project"])
-        controls("Export Timeline", ["Audio", "Include complete sources", "Cancel", "Export…", "Show in Finder", "Done"],
+        controls("Export Timeline", ["Format", "Audio", "Output rate", "Restore Last Value", "Use Mix", "Trim to Clips", "Include complete sources", "Include source metadata", "Cancel", "Export…", "Show in Finder", "Done"],
                  fields: ["Handles (seconds)"])
         return all
     }()

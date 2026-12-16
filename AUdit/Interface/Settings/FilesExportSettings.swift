@@ -31,6 +31,7 @@ struct FilesExportSettings: View {
                 Text("Finder can play up to eight seconds from the start of the saved mix. The excerpt travels with the project.")
                     .foregroundStyle(.secondary)
             }
+            InterchangeSettings()
             Section("Multiple-format exports") {
                 WorkingFolderField("Default output folder", key: "exportOutputFolder", defaults: defaults)
                 TextField("Default file and folder pattern", text: $pattern)
@@ -110,6 +111,33 @@ private struct DefaultEncoderFields: View {
                     }
                 }
             }.accessibilityIdentifier("encoder.defaults.resetOption")
+        }
+    }
+}
+
+private struct InterchangeSettings: View {
+    @AppStorage("exchange.format") private var format = ProjectInterchange.Format.finalCut
+    @AppStorage("exchange.render") private var render = ProjectInterchange.Render.clips
+    @AppStorage("exchange.handles") private var handles = 2.0
+    @AppStorage("exchange.rate") private var rate = 0
+
+    var body: some View {
+        Section("Timeline interchange") {
+            Picker("Timeline format", selection: $format) {
+                ForEach(ProjectInterchange.Format.allCases) { Text($0.title) }
+            }.accessibilityIdentifier("exchange.format")
+            Picker("Timeline audio", selection: $render) {
+                ForEach(ProjectInterchange.Render.allCases) { Text($0.rawValue) }
+            }.accessibilityIdentifier("exchange.render")
+            TextField("Clip handles (seconds)", value: Binding(get: { handles }, set: { seconds in
+                if seconds.isFinite, seconds >= 0, seconds * 768000 <= 1e14 { handles = seconds }
+            }), format: .number).accessibilityIdentifier("exchange.handles")
+            Picker("Timeline sample rate", selection: $rate) {
+                Text("Project rate on export, 48000 Hz on import").tag(0)
+                ForEach(ProjectInterchange.rates, id: \.self) { Text("\($0) Hz") }
+            }.accessibilityIdentifier("exchange.rate")
+            Text("Handles apply to editable clips. Choose complete sources separately for each export.")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 }

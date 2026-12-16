@@ -105,21 +105,6 @@ enum ProjectInterchange {
         }
     }
 
-    static func report(_ project: TimelineProject) -> [String] {
-        var items = [String]()
-        if !project.masterInserts.isEmpty || project.masterGainDB != 0 { items.append("Master gain or plug-ins require a rendered mix.") }
-        for track in project.tracks {
-            if !track.inserts.isEmpty || track.automation != nil || track.pan != 0 || track.gainDB != 0 || track.muted || track.solo {
-                items.append(track.name + " has mixer settings, automation or plug-ins.")
-            }
-            if track.takeLane != nil || track.combinedSources != nil { items.append(track.name + " contains takes or combined sources. Only the arrangement transfers.") }
-        }
-        if project.assets.values.contains(where: { $0.rack != nil }) { items.append("Rack settings stay in AUdit. The audio includes the rendered effects.") }
-        if !project.folders.isEmpty { items.append("Track folders become separate tracks.") }
-        if !project.namedRanges.isEmpty { items.append("Named ranges stay in the AUdit project.") }
-        return items
-    }
-
     enum Render: String, CaseIterable, Identifiable, Sendable {
         case clips = "Editable clips", tracks = "Rendered tracks", mix = "Rendered mix"
         var id: Self { self }
@@ -138,42 +123,71 @@ enum ProjectInterchange {
     /// Stage the document and all its media in a sibling directory. Publish
     /// by moving the complete directory, never replacing an existing export.
     @concurrent static func export(_ project: TimelineProject, to destination: URL, format: Format, render: Render,
-                                   handles: Int?) async throws -> URL {
+                                   handles: Int?, outputRate: Int = 0, includeMetadata: Bool = false) async throws -> URL {
         try project.validate()
-        guard let rate = Int(exactly: project.sampleRate), project.duration > 0, (handles ?? 0) >= 0 else {
+        let clock = try Clock(source: project.sampleRate, requested: outputRate)
+        let handles = render == .clips ? handles : nil
+        guard project.duration > 0, (handles ?? 0) >= 0 else {
             throw AudioEditError.invalidParameter
         }
         let files = FileManager.default
         let staging = destination.deletingLastPathComponent().appending(path: ".AUdit-" + UUID().uuidString, directoryHint: .isDirectory)
         try files.createDirectory(at: staging.appending(path: "Media"), withIntermediateDirectories: true)
         defer { try? files.removeItem(at: staging) }
-        var list = ExchangeTimeline(rate: rate, markers: project.projectCues)
-        var media = [UUID: URL]()
+        var list = ExchangeTimeline(rate: clock.rate, markers: try project.projectCues.map { $0.moved(to: try clock.frame($0.frame)) })
+        var media = [UUID: (url: URL, count: Int, timestamp: UInt64)]()
         func store(_ source: AudioClip, id: UUID, title: String, start: Int, range: Range<Int>, region: TimelineRegion?) throws -> ExchangeTimeline.Clip {
-            let padding = min(handles ?? source.frameCount, source.frameCount)
-            let lower = max(0, range.lowerBound - padding)
-            let upper = min(source.frameCount, range.upperBound + padding)
-            let clip = source.sliced(lower..<upper)
+            let window = sourceRange(range, frames: source.frameCount, handles: handles)
+            let initial = source.sliced(window)
+            let offset = try clock.frame(range.lowerBound - window.lowerBound)
+            let startFrame = try clock.frame(start)
+            let duration = try clock.length(start..<(start + range.count))
+            guard duration > 0 else { throw TimelineFailure.invalid("“" + title + "” is shorter than one frame at this rate.") }
+            let expectedFrames = max(try clock.frame(window.count), offset + duration)
+            let fadeIn = min(duration, try clock.frame(region?.fadeIn ?? 0))
+            let fadeOut = min(duration - fadeIn, try clock.frame(region?.fadeOut ?? 0))
             let key = handles == nil ? id : UUID()
-            let url: URL
-            if let existing = media[key] { url = existing }
-            else {
+            if media[key] == nil {
                 let path = "Media/Audio-\(media.count + 1).wav"
-                url = destination.appending(path: path)
+                let url = destination.appending(path: path)
+                var clip = try initial.converted(toSampleRate: Double(clock.rate), channels: initial.channelCount)
+                // The converter and a timeline endpoint can round in
+                // opposite directions. Keep the exact intended file length.
+                if clip.frameCount > expectedFrames { clip = clip.sliced(0..<expectedFrames) }
+                if clip.frameCount < expectedFrames {
+                    guard expectedFrames - clip.frameCount <= 2 else { throw AudioEditError.unreadableAudio }
+                    let tail = try AudioClip.silence(frames: expectedFrames - clip.frameCount, sampleRate: clip.sampleRate, channels: clip.channelCount)
+                    clip = try clip.replacing(clip.frameCount..<clip.frameCount, with: tail)
+                }
                 var options = EncoderSettings(encoding: .wave)
                 options.sampleType = format == .aaf ? .int24 : .float32
+                if !includeMetadata {
+                    // Preserve the clock and speaker layout without copying
+                    // free text, donor labels, comments or proprietary tags.
+                    let reference = clip.sourceFormat?.broadcastReference ?? clip.sourceFormat?.xmlReference
+                    clip.sourceFormat?.fileInformation = nil
+                    clip.sourceFormat?.metadata = [:]
+                    clip.sourceFormat?.containerTags = [:]
+                    clip.cuePoints = []
+                    clip.namedRanges = []
+                    if let reference {
+                        options.broadcastMode = .custom
+                        options.broadcastStart = reference
+                    }
+                }
                 try AudioFiles.write(clip, to: staging.appending(path: path), encoding: .wave, settings: options)
-                media[key] = url
+                media[key] = (url, clip.frameCount, clip.sourceFormat?.broadcastReference ?? options.broadcastStart ?? 0)
             }
-            return .init(title: title, url: url, start: start, source: range.lowerBound - lower, duration: range.count,
-                         available: clip.frameCount, channels: clip.channelCount, fadeIn: region?.fadeIn ?? 0,
-                         fadeOut: region?.fadeOut ?? 0, gain: region?.gainDB ?? 0, timestamp: clip.sourceFormat?.broadcastReference ?? 0)
+            guard let stored = media[key], duration <= stored.count else { throw AudioEditError.invalidRange }
+            return .init(title: title, url: stored.url, start: startFrame, source: min(offset, stored.count - duration),
+                         duration: duration, available: stored.count, channels: initial.channelCount,
+                         fadeIn: fadeIn, fadeOut: fadeOut, gain: region?.gainDB ?? 0, timestamp: stored.timestamp)
         }
         switch render {
         case .mix:
             let mix = try await TimelineMixer.render(project)
             let item = try store(mix, id: UUID(), title: "Mix", start: 0, range: 0..<mix.frameCount, region: nil)
-            list.lanes = [.init(name: "Mix", clips: [item], length: mix.frameCount)]
+            list.lanes = [.init(name: "Mix", clips: [item], length: item.duration)]
         case .tracks:
             for track in project.tracks where track.duration > 0 {
                 try Task.checkCancellation()
@@ -186,19 +200,19 @@ enum ProjectInterchange {
                 stem.masterInserts = []
                 let audio = try await TimelineMixer.renderStem(stem)
                 let item = try store(audio, id: UUID(), title: track.name, start: 0, range: 0..<audio.frameCount, region: nil)
-                list.lanes.append(.init(name: track.name, clips: [item], length: audio.frameCount))
+                list.lanes.append(.init(name: track.name, clips: [item], length: item.duration))
             }
         case .clips:
             for track in project.tracks {
                 // Sequential interchange tracks cannot overlap. Put concurrent
                 // regions in additional lanes instead of shifting their starts.
-                var lanes = [ExchangeTimeline.Lane(name: track.name, length: track.duration)]
+                var lanes = [ExchangeTimeline.Lane(name: track.name, length: try clock.frame(track.duration))]
                 for region in track.regions.sorted(by: { $0.start < $1.start }) {
                     try Task.checkCancellation()
                     guard let audio = project.assets[region.asset] else { throw AudioEditError.unreadableAudio }
                     let item = try store(audio, id: region.asset, title: region.name, start: region.start, range: region.source, region: region)
                     let index = lanes.firstIndex { ($0.clips.last.map { $0.start + $0.duration } ?? 0) <= item.start } ?? lanes.count
-                    if index == lanes.count { lanes.append(.init(name: track.name + " \(index + 1)", length: track.duration)) }
+                    if index == lanes.count { lanes.append(.init(name: track.name + " \(index + 1)", length: try clock.frame(track.duration))) }
                     lanes[index].clips.append(item)
                 }
                 list.lanes += lanes

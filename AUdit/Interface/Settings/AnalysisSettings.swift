@@ -22,6 +22,20 @@ struct AnalysisSettings: View {
     @AppStorage("analysis.loudnessWindow") private var loudnessWindow = 0.4
     @AppStorage("analysis.resultLimit") private var limit = 24
 
+    @AppStorage("timing.channel") private var channel = 1
+    @AppStorage("timing.frequency") private var frequency = 3150.0
+    @AppStorage("timing.interval") private var interval = 5.0
+    @AppStorage("timing.search") private var search = 1.0
+    @AppStorage("timing.confidence") private var confidence = 0.55
+
+    private func timingValue(_ label: String, _ key: String, _ number: Binding<Double>, _ limits: ClosedRange<Double>) -> some View {
+        TextField(label, value: Binding(get: { number.wrappedValue }, set: { value in
+            guard value.isFinite else { return }
+            number.wrappedValue = min(limits.upperBound, max(limits.lowerBound, value))
+        }), format: .number.grouping(.never).precision(.fractionLength(0...6)))
+            .accessibilityIdentifier(key)
+    }
+
     var body: some View {
         Form {
             Section("Editor pane") {
@@ -61,6 +75,17 @@ struct AnalysisSettings: View {
                     .accessibilityIdentifier("analysis.overloadMinimumFrames")
                 value("Significant level change (dB)", "analysis.transitionDecibels", $transition, 1...60)
                 value("Channel imbalance (dB)", "analysis.imbalanceDecibels", $imbalance, 1...60)
+            }
+            Section("Align Recording and Restore Speed") {
+                Picker("Analysis channel", selection: $channel) {
+                    ForEach(1...32, id: \.self) { Text("Channel \($0)").tag($0) }
+                }.accessibilityIdentifier("timing.channel")
+                timingValue("Reference tone (Hz)", "timing.frequency", $frequency, SpeedMeasurement.referenceRange)
+                timingValue("Match interval (seconds)", "timing.interval", $interval, 0.1...600)
+                timingValue("Search either side (seconds)", "timing.search", $search, 0.001...30)
+                percent("Minimum match confidence", "timing.confidence", $confidence)
+                Text("Inspect weaker matches before including them. Changing these defaults leaves open corrections alone.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             SpeechAnalysisSettingsView()
         }.formStyle(.grouped)

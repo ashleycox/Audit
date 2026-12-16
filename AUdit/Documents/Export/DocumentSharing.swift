@@ -7,10 +7,28 @@ struct ProjectSharingOptions: Equatable, Sendable {
     var includeReview = true
     var includeAnalysis = false
     var includePreview = false
+    var includeSettings = false
+    var redacted = false
+
+    /// Construct the redacted copy from a new mix. Starting from the old
+    /// manifest could carry a donor, hidden lane or private version with it.
+    @concurrent func portableCopy(of original: TimelineProject) async throws -> TimelineProject {
+        guard redacted else { return copy(of: original) }
+        var audio = try await TimelineMixer.render(original)
+        audio.sourceFormat = nil
+        audio.cuePoints = []
+        audio.rack = nil
+        audio.namedRanges = []
+        let id = UUID()
+        let region = TimelineRegion(asset: id, name: "Mix", start: 0, source: 0..<audio.frameCount)
+        let track = TimelineTrack(name: "Mix", regions: [region])
+        return TimelineProject(sampleRate: audio.sampleRate, tracks: [track], assets: [id: audio])
+    }
 
     func copy(of original: TimelineProject) -> TimelineProject {
         var project = original
         if !includeAnalysis { project.attachedAnalysis = nil }
+        if !includeSettings { project.preferences = nil }
         if !includeReview {
             project.keepsEditHistory = false
             project.review = nil
@@ -21,6 +39,9 @@ struct ProjectSharingOptions: Equatable, Sendable {
     }
 
     func summary(_ original: TimelineProject) -> String {
+        if redacted {
+            return "Mix.auditproject contains one rendered track. No original recordings, names, markers, history, analysis or project settings."
+        }
         let draft = copy(of: original)
         let active = Set(draft.tracks.flatMap { $0.regions.map(\.asset) })
         let hidden = draft.referencedMedia.subtracting(active).count
@@ -65,12 +86,12 @@ enum DocumentShareSource: Sendable {
                 output = folder.appending(path: file.relativePath)
                 try await ExportWriter.writeSingle(plan, to: output)
             case .project(let original):
-                let project = sharing.copy(of: original)
+                let project = try await sharing.portableCopy(of: original)
                 let preview = sharing.includePreview ? await ProjectListeningPreview.render(project) : nil
                 if sharing.includePreview && preview == nil {
                     throw ToolFailure.problem("The listening preview could not be rendered. Check missing media and effects or turn the preview off.")
                 }
-                let base = ExportPlan.clean(name)
+                let base = sharing.redacted ? "Mix" : ExportPlan.clean(name)
                 var prefix = base[...]
                 while prefix.utf8.count > 230 { prefix = prefix.dropLast() }
                 let package = folder.appending(path: prefix + ".auditproject", directoryHint: .isDirectory)
@@ -153,8 +174,11 @@ enum DocumentShareSource: Sendable {
             if let panel { panel.sheetParent?.endSheet(panel) }
         })
         if case .project = source {
-            panel.contentMinSize = .init(width: 440, height: 336)
-            panel.setContentSize(.init(width: 510, height: 350))
+            panel.contentMinSize = .init(width: 640, height: 516)
+            panel.setContentSize(.init(width: 720, height: 590))
+        } else if case .audio(.timeline, .project, _) = source {
+            panel.contentMinSize = .init(width: 530, height: 315)
+            panel.setContentSize(.init(width: 640, height: 400))
         } else {
             panel.contentMinSize = .init(width: 400, height: 140)
             panel.setContentSize(.init(width: 460, height: 164))

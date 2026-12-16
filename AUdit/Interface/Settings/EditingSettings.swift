@@ -50,6 +50,7 @@ struct EditingSettings: View {
                 Toggle("Show preview range on waveform", isOn: $showPreviewRange).accessibilityIdentifier("showPreviewRange")
                     .helpTag("Draw a dashed outline around the independent preview range.")
             }
+            SampleRepairSettings()
             Section("Run Command") {
                 Toggle("Show unavailable commands", isOn: $paletteUnavailable).accessibilityIdentifier(CommandPalette.showUnavailableKey)
                     .helpTag("Include commands that the current document and editor state cannot run.")
@@ -99,6 +100,35 @@ private struct ProjectSelectionSwitch: NSViewRepresentable {
 
         @objc func changed(_ sender: NSSwitch) {
             isOn.wrappedValue = sender.state == .on
+        }
+    }
+}
+
+/// These are starting values, never a command to edit the current selection.
+private struct SampleRepairSettings: View {
+    @AppStorage("sample.jump") private var jump = 0.4
+    @AppStorage("sample.context") private var context = 0.25
+    @AppStorage("sample.span") private var span = 33
+    @AppStorage("sample.fit") private var fit = false
+    @AppStorage("sample.length") private var length = 1
+
+    var body: some View {
+        Section("Sample Editor") {
+            Picker("Graph width", selection: $span) {
+                ForEach(SampleRepairDefaults.spans, id: \.self) { Text("\($0) frames") }
+            }.accessibilityIdentifier("sample.span")
+            Toggle("Fit scale to visible samples", isOn: $fit).accessibilityIdentifier("sample.fit")
+            Picker("Repair context", selection: $context) {
+                ForEach(SampleRepairDefaults.durations, id: \.self) { Text("\($0.formatted()) s") }
+            }.accessibilityIdentifier("sample.context")
+            TextField("Minimum sample jump", value: Binding(get: { jump }, set: {
+                if $0.isFinite, $0 > 0 { jump = $0 }
+            }), format: .number).accessibilityIdentifier("sample.jump")
+            TextField("Interpolation length (frames)", value: Binding(get: { length }, set: {
+                length = max(1, min(8192, $0))
+            }), format: .number.grouping(.never)).accessibilityIdentifier("sample.length")
+            Text("Interpolation needs a sample on either side. Choose a length from 1 to 8192 frames.")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 }

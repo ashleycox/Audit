@@ -8,7 +8,14 @@ enum ApplicationActions {
     private static var shortcuts: NSWindowController?
     private static var control: FloatingTransport?
     static let closeReview = DocumentCloseReview()
-    static weak var lastEditorWindow: NSWindow?
+    private static var listening: PlaybackInspector?
+    static weak var lastEditorWindow: NSWindow? {
+        didSet { refreshListeningTarget() }
+    }
+
+    static func refreshListeningTarget() {
+        listening?.follow(lastEditorWindow?.windowController?.document as? NSDocument)
+    }
     static weak var auxiliaryMenus: ApplicationMenus?
     // Start at the keyboard's window, then try the document behind a floating panel and
     // AppKit's current document.
@@ -65,13 +72,18 @@ enum ApplicationActions {
             FloatingTransport.focusWaveform(in: sounds[(index + 1) % sounds.count])
         case .playbackOutput:
             if output == nil {
-                let panel = NSPanel(contentViewController: ShortcutSurface.hosting(PlaybackOutputControls()))
+                let inspector = PlaybackInspector()
+                listening = inspector
+                let panel = NSPanel(contentViewController: ShortcutSurface.hosting(PlaybackOutputControls(inspector: inspector)))
                 panel.title = "Playback Output"
                 panel.isReleasedWhenClosed = false
-                panel.styleMask = [.titled, .closable, .utilityWindow]
+                panel.styleMask = [.titled, .closable, .utilityWindow, .resizable]
+                panel.contentMinSize = .init(width: 480, height: 398)
+                panel.setContentSize(.init(width: 520, height: 420))
                 panel.center()
                 output = NSWindowController(window: panel)
             }
+            refreshListeningTarget()
             output?.window?.makeKeyAndOrderFront(nil)
         case .customizeToolbar: NSApp.keyWindow?.toolbar?.runCustomizationPalette(nil)
         case .showShortcuts:

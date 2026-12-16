@@ -6,11 +6,11 @@ import Foundation
 /// time map until the editor accepts or replaces it.
 enum RecordingMatch {
     @concurrent static func measure(_ recording: AudioClip, against reference: AudioClip, channel: Int,
-                                    referenceChannel: Int, search: Double, interval: Double) async throws -> [TimingAnchor] {
+                                    referenceChannel: Int, search: Double, interval: Double, minimumConfidence: Double = 0.55) async throws -> [TimingAnchor] {
         let rate = recording.sampleRate
         guard rate == reference.sampleRate, (0..<recording.channelCount).contains(channel),
               (0..<reference.channelCount).contains(referenceChannel), (0.001...30).contains(search),
-              (0.1...600).contains(interval) else { throw AudioEditError.invalidParameter }
+              (0.1...600).contains(interval), (0...1).contains(minimumConfidence) else { throw AudioEditError.invalidParameter }
         let total = min(recording.frameCount, reference.frameCount)
         guard total >= 128 else { throw TimelineFailure.invalid("Choose recordings with at least 128 overlapping frames.") }
         let length = min(max(128, Int(rate * 0.08)), total / 2)
@@ -27,7 +27,7 @@ enum RecordingMatch {
             let estimate = try correlate(window, region)
             let centre = Double(length) / 2
             points.append(TimingAnchor(source: Double(start) + centre + estimate.lag, target: Double(origin) + centre,
-                                       confidence: estimate.score, inverted: estimate.inverted, enabled: estimate.score >= 0.55))
+                                       confidence: estimate.score, inverted: estimate.inverted, enabled: estimate.score >= minimumConfidence))
         }
         // Reject isolated confident matches to the wrong repetition. A slow
         // clock difference produces a slope, not a jump to another phrase.

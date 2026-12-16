@@ -61,16 +61,28 @@ struct TimingMap: Sendable {
         return map(Double(frame), inverse: false, cursor: &low)
     }
 
+    /// Source position at a proposed edit boundary. Avoid using the output
+    /// offset as a count of lost input frames when the speed is changing.
+    func source(at output: Int) -> Double {
+        var index = 0
+        return map(Double(output), inverse: true, cursor: &index)
+    }
+
+    func outputCount(_ frames: Int, rate: Double, origin: Int) throws -> Int {
+        let (count, overflow) = Int(target(frames).rounded()).subtractingReportingOverflow(origin)
+        guard !overflow, count > 0, count <= 4 * frames + Int(rate * 3600) else {
+            throw TimelineFailure.invalid("The correction would place the recording outside the available time range.")
+        }
+        return count
+    }
+
     /// One phase calculation and one kernel per output frame for all channels.
     /// Keep the filter local to the current rate. Using the steepest correction
     /// everywhere would lose high frequencies in unrelated parts of the file.
     /// Blend neighbouring filters as the rate changes, avoiding abrupt switches.
     /// Read only the input pages touched by this block, with a halo on each side.
     @concurrent func render(_ clip: AudioClip, inverted: Bool = false, origin: Int = 0) async throws -> AudioClip {
-        let count = Int(target(clip.frameCount).rounded()) - origin
-        guard count > 0, count <= 4 * clip.frameCount + Int(clip.sampleRate * 3600) else {
-            throw TimelineFailure.invalid("The correction would place the recording outside the available time range.")
-        }
+        let count = try outputCount(clip.frameCount, rate: clip.sampleRate, origin: origin)
         let channels = clip.channelCount
         let spool = try AudioSpool(sampleRate: clip.sampleRate, channels: channels)
         let radius = 32, phases = 2048, width = radius * 2
@@ -220,5 +232,52 @@ struct SpeedPoint: Identifiable, Sendable, Equatable {
         }
         guard !points.isEmpty else { throw SpeedMeasurement.Failure.noTone }
         return points
+    }
+}
+
+/// Shared by the review and renderer. Output frames are half-open, so use
+/// precisely the same endpoint rounding for both. A negative output origin
+/// can preserve pre-roll even when there is no space before the selection.
+struct TimingBoundary: Equatable {
+    enum Policy: String, CaseIterable {
+        case undecided = "Choose how to handle the start"
+        case preserve = "Keep lead-in and shift later"
+        case trim = "Discard lead-in to align"
+    }
+    let original: Range<Int>
+    let result: Range<Int>
+    let origin: Int
+    let discarded: Int
+    let atRisk: Int
+    let shift: Int
+    let offset: Double
+    let allowed: Bool
+
+    init(map: TimingMap, frames: Int, rate: Double, location: Int, reference: Int?, clip: Bool, policy: Policy) throws {
+        let first = map.target(0)
+        let base = reference ?? location
+        let requested = Int(first.rounded(.down))
+        let safe = clip ? max(-base, requested) : 0
+        let lost = first < Double(safe) ? min(frames, max(0, Int(map.source(at: safe).rounded(.up)))) : 0
+        let keep = lost > 0 && policy == .preserve
+        origin = keep ? requested : safe
+        let count = try map.outputCount(frames, rate: rate, origin: origin)
+        let start = clip ? base + safe : location
+        guard start >= 0, count <= Int.max - start else { throw AudioEditError.invalidRange }
+        original = location..<(location + frames)
+        result = start..<(start + count)
+        shift = safe - origin
+        offset = Double(start - location) + first - Double(origin)
+        atRisk = lost
+        discarded = keep ? 0 : lost
+        allowed = lost == 0 || policy != .undecided
+    }
+
+    func describe(rate: Double) -> String {
+        func time(_ frame: Int) -> String {
+            "\(frame) f (\(String(format: "%.6f", Double(frame) / rate)) s)"
+        }
+        return "Start \(time(original.lowerBound)) → \(time(result.lowerBound))    End \(time(original.upperBound)) → \(time(result.upperBound))\n"
+            + "Length \(time(original.count)) → \(time(result.count))    Offset \(String(format: "%+.3f f (%+.6f s)", offset, offset / rate))"
     }
 }

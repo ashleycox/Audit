@@ -32,24 +32,57 @@ enum OutputRouting {
     }
 
     /// A nil device leaves AVAudioEngine attached to the Mac's current default.
-    struct Route: Equatable {
+    struct Route: Equatable, Sendable {
+        var channels: String {
+            pair > 0 && pair < Int.max ? "Channels \(pair) and \(pair + 1)" : "Device layout"
+        }
         var device: AudioDeviceID?
         var pair = 0
         var buffer: UInt32 = 0
     }
 
+    /// Read the entire requested route at one boundary. The panel and the
+    /// transport use the same rule when a saved device is absent. Never carry
+    /// channel numbers across to unrelated hardware on a fallback.
+    struct Request: Equatable, Sendable {
+        let uid: String
+        let pair: Int
+        let buffer: UInt32
+        let fallback: Bool
+
+        init(monitoring: Bool = false, defaults: UserDefaults) {
+            let prefix = monitoring ? "monitor" : "playback"
+            uid = defaults.string(forKey: prefix + "Device") ?? ""
+            pair = max(0, defaults.integer(forKey: prefix + "Pair"))
+            buffer = UInt32(exactly: defaults.integer(forKey: "outputBufferFrames")) ?? 0
+            fallback = defaults.bool(forKey: "fallbackToSystemOutput")
+        }
+
+        func resolve(_ lookup: (String) throws -> AudioDeviceID?) throws -> Route {
+            guard !uid.isEmpty else { return Route(pair: pair, buffer: buffer) }
+            if let device = try lookup(uid) { return Route(device: device, pair: pair, buffer: buffer) }
+            guard fallback else {
+                throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio Devices & Monitoring in Settings.")
+            }
+            return Route(buffer: buffer)
+        }
+
+        func description(devices: [OutputDevice], system: AudioDeviceID) -> String {
+            do {
+                let route = try resolve { uid in devices.first { $0.id == uid }?.device }
+                let device = try OutputRouting.choose(uid, from: devices, system: system, fallback: fallback)
+                guard route.pair == 0 || route.pair < device.channels else {
+                    return device.name + " · Saved channel pair unavailable"
+                }
+                let status = uid.isEmpty ? "Mac output · " : route.device == nil ? "Mac fallback · " : ""
+                return status + device.name + " · " + route.channels
+            } catch { return error.localizedDescription }
+        }
+    }
+
     static func route(monitoring: Bool, defaults: UserDefaults = .standard,
                       resolve: (String) throws -> AudioDeviceID? = deviceID(for:)) throws -> Route {
-        let prefix = monitoring ? "monitor" : "playback"
-        let uid = defaults.string(forKey: prefix + "Device") ?? ""
-        let pair = max(0, defaults.integer(forKey: prefix + "Pair"))
-        let buffer = UInt32(exactly: defaults.integer(forKey: "outputBufferFrames")) ?? 0
-        guard !uid.isEmpty else { return Route(pair: pair, buffer: buffer) }
-        if let device = try resolve(uid) { return Route(device: device, pair: pair, buffer: buffer) }
-        guard defaults.bool(forKey: "fallbackToSystemOutput") else {
-            throw TimelineFailure.invalid("The chosen audio output is disconnected. Check Audio Devices & Monitoring in Settings.")
-        }
-        return Route(buffer: buffer)
+        try Request(monitoring: monitoring, defaults: defaults).resolve(resolve)
     }
 
     private static func deviceID(for uid: String) throws -> AudioDeviceID? {

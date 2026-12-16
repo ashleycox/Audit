@@ -667,6 +667,7 @@ final class DocumentWindow: NSWindow {
 
     override func close() {
         let screen = automaticTiling.affectedScreen(of: self)
+        if ApplicationActions.lastEditorWindow === self { ApplicationActions.lastEditorWindow = nil }
         super.close()
         automaticTiling.schedule(on: screen)
     }
@@ -675,6 +676,7 @@ final class DocumentWindow: NSWindow {
         self.speech = speech
         contentViewController = ShortcutSurface.hosting(content)
         documentToolbar = DocumentToolbar(window: self, waveform: waveform)
+        if ApplicationActions.lastEditorWindow === self { ApplicationActions.refreshListeningTarget() }
         setFrame(frame, display: false)
     }
 

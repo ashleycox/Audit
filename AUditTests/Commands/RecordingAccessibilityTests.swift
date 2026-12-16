@@ -76,7 +76,7 @@ import Testing
         }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: .windowBackgroundColor))))
         for window in [controls, sheet, cues] { window.isReleasedWhenClosed = false }
         defer { controls.close(); sheet.close(); cues.close() }
-        controls.setContentSize(.init(width: 420, height: 200))
+        controls.setContentSize(.init(width: 480, height: 398))
         sheet.setContentSize(.init(width: 440, height: 300))
         cues.setContentSize(.init(width: 320, height: 176))
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {

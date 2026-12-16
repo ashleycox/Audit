@@ -199,7 +199,9 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
             throw error
         }
         let output = PlaybackOutput.shared
-        output.attach(player)
+        var actual = route
+        actual.device = engine.outputNode.auAudioUnit.deviceID
+        output.attach(player, defaults: defaults, route: monitoring || !usesListeningMode ? nil : actual)
         output.refreshChannelMode()
         // Volume and balance are shared. A project can audition a different
         // channel pair or fold-down without changing another window's output.

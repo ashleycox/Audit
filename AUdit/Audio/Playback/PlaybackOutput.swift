@@ -95,8 +95,30 @@ final class PlaybackChannelRouting: Sendable {
         channelRouting = PlaybackChannelRouting(mode)
     }
 
-    func attach(_ player: AVAudioPlayerNode) { players.add(player); apply(to: player) }
-    func detach(_ player: AVAudioPlayerNode) { players.remove(player) }
+    /// Active output can differ from the next requested output. Track the
+    /// actual engine device without extending the lifetime of its transport.
+    private struct Connection {
+        weak var player: AVAudioPlayerNode?
+        weak var defaults: UserDefaults?
+        let route: OutputRouting.Route
+    }
+    private var connections: [Connection] = []
+
+    func activeRoutes(for defaults: UserDefaults) -> [OutputRouting.Route] {
+        connections.compactMap { $0.defaults === defaults && $0.player != nil ? $0.route : nil }
+    }
+
+    func attach(_ player: AVAudioPlayerNode, defaults: UserDefaults, route: OutputRouting.Route?) {
+        players.add(player)
+        apply(to: player)
+        connections.removeAll { $0.player == nil || $0.player === player }
+        if let route { connections.append(Connection(player: player, defaults: defaults, route: route)) }
+    }
+
+    func detach(_ player: AVAudioPlayerNode) {
+        players.remove(player)
+        connections.removeAll { $0.player == nil || $0.player === player }
+    }
 
     func setChannelMode(_ mode: PlaybackChannelMode) {
         defaults.set(mode.rawValue, forKey: PlaybackChannelMode.key)

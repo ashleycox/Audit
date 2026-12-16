@@ -7,7 +7,35 @@ import UniformTypeIdentifiers
     var format = ProjectInterchange.Format.finalCut
     var render = ProjectInterchange.Render.clips
     var fullSources = false
-    var handles = 2.0
+    var includeMetadata = false
+    var outputRate = 0
+    var handleText = "2"
+    private(set) var lastValidHandles = 2.0
+
+    var trimsClips: Bool { project != nil && render == .clips && !fullSources }
+    var handleFrames: Int? {
+        guard trimsClips, let project, let duration = parsedHandles else { return nil }
+        return try? ExchangeTimeline.frames(duration * project.sampleRate)
+    }
+    private var parsedHandles: Double? {
+        var text = handleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Locale.current.decimalSeparator == "," { text = text.replacingOccurrences(of: ",", with: ".") }
+        guard let duration = Double(text), duration.isFinite, duration >= 0 else { return nil }
+        return duration
+    }
+    var handleError: String? {
+        trimsClips && handleFrames == nil ? "Enter a finite, non-negative handle length within the project’s frame limit." : nil
+    }
+    func editHandles(_ text: String) {
+        handleText = text
+        if handleFrames != nil, let seconds = parsedHandles { lastValidHandles = seconds }
+    }
+    var review: ProjectInterchange.Review? {
+        guard let project, handleError == nil else { return nil }
+        return ProjectInterchange.review(project, render: render, handles: handleFrames, rate: outputRate)
+    }
+    var canExport: Bool { project != nil && task == nil && handleError == nil && review?.issue == nil }
+
     var rate = 48000
     var file: URL?
     var timeline: ExchangeTimeline?
@@ -22,16 +50,25 @@ import UniformTypeIdentifiers
     init(_ project: TimelineProject? = nil, defaults: UserDefaults = .standard) {
         self.project = project
         self.defaults = defaults
+        format = ProjectInterchange.Format(rawValue: defaults.string(forKey: "exchange.format") ?? "") ?? .finalCut
+        render = ProjectInterchange.Render(rawValue: defaults.string(forKey: "exchange.render") ?? "") ?? .clips
+        let preferred = defaults.integer(forKey: "exchange.rate")
+        if ProjectInterchange.rates.contains(preferred) { rate = preferred; outputRate = preferred }
+        let seconds = defaults.object(forKey: "exchange.handles") as? Double ?? 2
+        if seconds.isFinite, seconds >= 0, seconds * (project?.sampleRate ?? 48000) <= 1e14 {
+            lastValidHandles = seconds
+            handleText = String(seconds)
+        }
     }
 
     func show(in parent: NSWindow?) {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 458),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 548),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         self.panel = panel
         panel.title = title
         panel.isReleasedWhenClosed = false
         panel.contentViewController = ShortcutSurface.hosting(InterchangeView(model: self).shortcutScope(title), sizing: [])
-        panel.contentMinSize = .init(width: 640, height: 458)
+        panel.contentMinSize = .init(width: 760, height: 548)
         panel.setContentSize(panel.contentMinSize)
         if let parent { parent.beginSheet(panel) }
         else {
@@ -101,7 +138,8 @@ import UniformTypeIdentifiers
     }
 
     func export() {
-        guard let project else { return }
+        guard let project, canExport else { return }
+        let frames = handleFrames
         let picker = NSOpenPanel()
         picker.canChooseDirectories = true
         picker.canChooseFiles = false
@@ -110,7 +148,6 @@ import UniformTypeIdentifiers
         picker.message = "AUdit creates a new folder here with the timeline and its Media folder."
         guard picker.runModal() == .OK, let folder = picker.url else { return }
         run { [self] in
-            let frames = try ExchangeTimeline.frames(handles * project.sampleRate)
             let base = "Timeline " + format.title
             var destination = folder.appending(path: base, directoryHint: .isDirectory)
             var number = 1
@@ -118,44 +155,21 @@ import UniformTypeIdentifiers
                 number += 1
                 destination = folder.appending(path: base + " " + String(number), directoryHint: .isDirectory)
             }
-            output = try await ProjectInterchange.export(project, to: destination, format: format, render: render, handles: fullSources ? nil : frames)
+            output = try await ProjectInterchange.export(project, to: destination, format: format, render: render, handles: frames, outputRate: outputRate, includeMetadata: render == .clips && includeMetadata)
         }
     }
 }
 
 struct InterchangeView: View {
     @Bindable var model: InterchangeWindow
+    @FocusState private var editingHandles: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(model.title).font(.title2.bold())
             VStack(alignment: .leading, spacing: 12) {
                 if let project = model.project {
-                    Picker("Format", selection: $model.format) {
-                        ForEach(ProjectInterchange.Format.allCases) { Text($0.title) }
-                    }.pickerStyle(.segmented)
-                    Picker("Audio", selection: $model.render) {
-                        ForEach(ProjectInterchange.Render.allCases) { Text($0.rawValue) }
-                    }
-                    if model.render == .clips {
-                        HStack {
-                            Toggle("Include complete sources", isOn: $model.fullSources)
-                            Spacer()
-                            Text("Handles (seconds)")
-                            TextField("Handles (seconds)", value: $model.handles, format: .number)
-                                .disabled(model.fullSources).frame(width: 100)
-                        }
-                        Text("Handles keep extra audio before and after each clip so you can trim it in the other editor.")
-                    } else if model.render == .tracks {
-                        Text("Each track becomes one file with its inserts and automation. The master chain is omitted.")
-                    } else {
-                        Text("One file includes the audible tracks, mixer settings and master effects.")
-                    }
-                    report(ProjectInterchange.report(project) + [
-                        model.format == .aaf ? "AAF uses linked 24-bit WAV files. Render to keep clip gain." :
-                        model.format == .otio ? "OTIO stores fades and clip gain in AUdit metadata." :
-                        "Final Cut Pro uses audio roles for track names."
-                    ])
+                    exportOptions(project)
                 } else {
                     HStack {
                         Button("Choose Timeline…") { model.choose() }
@@ -192,12 +206,68 @@ struct InterchangeView: View {
                     if model.project == nil {
                         Button("Open Project") { model.open() }.disabled(model.timeline == nil || model.task != nil)
                     } else {
-                        Button("Export…") { model.export() }
-                            .disabled(model.task != nil || !model.handles.isFinite || model.handles < 0)
+                        Button("Export…") { model.export() }.disabled(!model.canExport)
                     }
                 }
             }
         }.padding(20)
+    }
+
+    @ViewBuilder private func exportOptions(_ project: TimelineProject) -> some View {
+        Picker("Format", selection: $model.format) {
+            ForEach(ProjectInterchange.Format.allCases) { Text($0.title) }
+        }.pickerStyle(.segmented)
+        HStack {
+            Picker("Audio", selection: $model.render) {
+                ForEach(ProjectInterchange.Render.allCases) { Text($0.rawValue) }
+            }
+            Picker("Output rate", selection: $model.outputRate) {
+                Text("Project (\(Int(project.sampleRate)) Hz)").tag(0)
+                ForEach(ProjectInterchange.rates, id: \.self) { Text("\($0) Hz") }
+            }
+        }
+        if model.render == .clips {
+            HStack {
+                Toggle("Include complete sources", isOn: $model.fullSources)
+                Toggle("Include source metadata", isOn: $model.includeMetadata)
+                Spacer()
+                if model.trimsClips {
+                    Text("Handles (seconds)")
+                    TextField("Handles (seconds)", text: Binding(get: { model.handleText }, set: model.editHandles))
+                        .frame(width: 100).focused($editingHandles).shortcutField("Handles (seconds)")
+                        .onSubmit { if model.handleError != nil { editingHandles = true } }
+                }
+            }
+            if let error = model.handleError {
+                HStack {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                    Spacer()
+                    Button("Restore Last Value") { model.editHandles(String(model.lastValidHandles)); editingHandles = true }
+                }.onAppear { editingHandles = true }
+            } else {
+                Text(model.fullSources ? "Whole recordings can include speech cut from the project." :
+                     "Handles keep audio before and after each clip where available. Use zero for just the clip.")
+            }
+        }
+        if let review = model.review {
+            HStack {
+                Text(review.summary).font(.headline)
+                if review.containsPrivateAudio {
+                    Label("Includes audio outside the mix", systemImage: "exclamationmark.triangle")
+                    Spacer()
+                    Button("Use Mix") { model.render = .mix }
+                    if model.render == .clips {
+                        Button("Trim to Clips") { model.fullSources = false; model.editHandles("0") }
+                    }
+                }
+            }
+            if let issue = review.issue { Text(issue) }
+            let formatInfo = model.format == .aaf ? "AAF uses linked 24-bit WAV files. Render to keep clip gain." :
+                model.format == .otio ? "OTIO stores fades and clip gain in AUdit metadata." :
+                "Final Cut Pro uses audio roles for track names."
+            let tags = model.render == .clips && model.includeMetadata ? "Source tags and markers included." : "Source tags and markers omitted."
+            report(review.lines + [tags + " Timeline names, project markers and media timing can travel with the export.", formatInfo])
+        } else { Spacer() }
     }
 
     private func quantity(_ n: Int, _ noun: String) -> String {
@@ -207,7 +277,7 @@ struct InterchangeView: View {
     private func report(_ lines: [String]) -> some View {
         GroupBox("Transfer details") {
             ScrollView {
-                VStack(alignment: .leading, spacing: 7) {
+                LazyVStack(alignment: .leading, spacing: 7) {
                     ForEach(lines.indices, id: \.self) { i in
                         Text(lines[i]).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }

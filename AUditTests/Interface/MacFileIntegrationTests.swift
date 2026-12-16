@@ -152,7 +152,7 @@ import Testing
 
         for (index, appearance) in [NSAppearance.Name.aqua, .darkAqua].enumerated() {
             preview.setContentSize(.init(width: index == 0 ? 340 : 540, height: index == 0 ? 260 : 440))
-            sharing.setContentSize(.init(width: index == 0 ? 400 : 620, height: index == 0 ? 140 : 260))
+            sharing.setContentSize(.init(width: index == 0 ? 530 : 640, height: index == 0 ? 315 : 400))
             settings.setContentSize(.init(width: index == 0 ? 760 : 980, height: index == 0 ? 400 : 700))
             finderReview.setContentSize(.init(width: index == 0 ? 480 : 660, height: index == 0 ? 500 : 620))
             await Task.yield()
@@ -254,14 +254,45 @@ extension MacFileIntegrationTests {
             PrepareShareView(source: .project(reopened), name: "Interview", job: job, close: {})))
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.setContentSize(.init(width: 440, height: 336))
+        window.setContentSize(.init(width: 640, height: 516))
         window.contentView?.layoutSubtreeIfNeeded()
         await Task.yield()
         try captureQualityWindow(window, name: "project-sharing", appearance: .aqua)
         let controls = InterfaceShortcuts().controls(in: window)
         let toggle = try #require(controls.first { $0.target.title.contains("Include saved analysis") })
         try #require(toggle.perform())
-        window.setContentSize(.init(width: 510, height: 350))
+        window.setContentSize(.init(width: 720, height: 590))
         try captureQualityWindow(window, name: "project-sharing-dark", appearance: .darkAqua)
+    }
+}
+
+extension MacFileIntegrationTests {
+    @Test func redactedArchiveStartsFromTheMixAndCarriesNoPrivateSourceOrLabels() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var original = try project()
+        original.projectCues = [.init(frame: 100, name: "Unpublished")]
+        original.reviewVersions = [.init("Private revision", project: original)]
+        original.preferences = Data("Private setup".utf8)
+        let hidden = UUID()
+        original.assets[hidden] = try AudioClip(samples: [[0.75, 0.75]], sampleRate: original.sampleRate)
+        original.tracks.append(.init(name: "Muted remark", regions: [.init(asset: hidden, name: "Hidden", start: 0, source: 0..<2)], muted: true))
+        let sharing = ProjectSharingOptions(includeReview: true, includeAnalysis: true, includeSettings: true, redacted: true)
+        let output = try await DocumentShareSource.project(original).prepare(name: "Interview", settings: .init(encoding: .wave), sharing: sharing, in: root)
+        #expect(output.lastPathComponent == "Mix.zip")
+        let extract = root.appending(path: "Extract")
+        let unzip = Process()
+        unzip.executableURL = URL(filePath: "/usr/bin/ditto")
+        unzip.arguments = ["-x", "-k", output.path, extract.path]
+        try unzip.run()
+        unzip.waitUntilExit()
+        try #require(unzip.terminationStatus == 0)
+        let result = try TimelineArchive.read(from: extract.appending(path: "Mix.auditproject"))
+        #expect(result.tracks.map(\.name) == ["Mix"] && result.assets.count == 1)
+        let rendered = try #require(result.assets.values.first)
+        #expect(rendered.interleaved(0..<2).allSatisfy { $0 == 0 })
+        #expect(result.preferences == nil && result.reviewVersions.isEmpty && result.projectCues.isEmpty)
+        #expect(result.attachedAnalysis == nil && rendered.cuePoints.isEmpty)
+        #expect(original.tracks.count == 2 && original.preferences != nil)
     }
 }

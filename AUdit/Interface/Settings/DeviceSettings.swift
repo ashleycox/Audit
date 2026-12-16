@@ -56,7 +56,7 @@ struct DeviceSettings: View {
         }.onDisappear { stopTest() }
     }
 
-    @concurrent private static func loadInventory() async throws -> ([OutputDevice], AudioDeviceID) {
+    @concurrent static func loadInventory() async throws -> ([OutputDevice], AudioDeviceID) {
         (try OutputRouting.devices(), try CaptureHardware.uint32(CaptureHardware.system, kAudioHardwarePropertyDefaultOutputDevice))
     }
     @ViewBuilder private func route(_ title: String, id: Binding<String>, pair: Binding<Int>, monitoring: Bool) -> some View {
