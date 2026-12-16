@@ -155,6 +155,7 @@ import Foundation
         add(.recording, "takeName", "Take name prefix", "Take")
         add(.recording, "recordingOffsets", "Offset (frames)", nil, "interface calibration latency")
         // Storage
+        add(.storage, WaveformSession.preference, "Remember waveform sessions", false, "undo redo review zoom selection")
         add(.storage, "scratchFolder", "Scratch folder", nil)
         add(.storage, "takesFolder", "Recording folder", nil)
         add(.storage, "minimumRecordingSpaceMB", "Minimum free space before recording (MB)", 0)

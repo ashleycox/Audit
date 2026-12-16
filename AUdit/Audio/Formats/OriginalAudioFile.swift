@@ -34,6 +34,12 @@ final class OriginalAudioFile: Sendable {
             opened.st_dev == current.st_dev && opened.st_ino == current.st_ino
     }
 
+    /// Save may have moved the staged file to its final path.
+    func verifyCurrentFile(_ destination: URL) throws {
+        try checkSource()
+        guard matchesFile(at: destination) else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
     func verifyOpenedPath() throws {
         try checkSource()
         guard matchesFile(at: url) else {

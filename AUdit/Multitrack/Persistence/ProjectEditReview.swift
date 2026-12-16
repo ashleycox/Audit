@@ -21,8 +21,10 @@ struct ProjectEditReview: Codable, Sendable {
         var treatment: Treatment
         var crossfade: Int?
 
-        init(_ edit: StagedEdit) throws {
-            guard let trackID = edit.track else { throw AudioEditError.invalidRange }
+        init(_ edit: StagedEdit, waveform: Bool = false) throws {
+            // A local waveform has one source. Keep its identity in the
+            // existing track field without introducing a dummy project.
+            guard let trackID = edit.track ?? (waveform ? edit.revision : nil) else { throw AudioEditError.invalidRange }
             id = edit.id
             finding = edit.findingID
             title = edit.title
@@ -42,6 +44,37 @@ struct ProjectEditReview: Codable, Sendable {
                 treatment = .roomTone(donor)
             case .repair(let target): treatment = target.impulse ? .click : .repair
             }
+        }
+
+        func resolve(in audio: AudioClip) throws -> StagedEdit {
+            let extent = 0..<audio.frameCount
+            func valid(_ span: Range<Int>) -> Bool {
+                !span.isEmpty && span.lowerBound >= 0 && span.upperBound <= audio.frameCount
+            }
+            guard valid(range), original.map(valid) ?? true, linked.isEmpty,
+                  !channels.isEmpty, Set(channels).count == channels.count,
+                  channels.allSatisfy({ (0..<audio.channelCount).contains($0) }),
+                  crossfade.map({ (0...audio.frameCount).contains($0) }) ?? true else { throw AudioEditError.invalidRange }
+            let action: StagedEdit.Action
+            var donor: Range<Int>?
+            switch treatment {
+            case .cut: action = .cut
+            case .gain(let gain):
+                guard TimelineRegion.gainRange.contains(gain) else { throw AudioEditError.invalidParameter }
+                action = .gain(gain)
+            case .roomTone(let frames):
+                guard valid(frames) else { throw AudioEditError.invalidRange }
+                donor = frames
+                action = .roomTone(try audio.sliced(frames).selectingChannels(channels))
+            case .repair, .click:
+                let impulse: Bool
+                if case .click = treatment { impulse = true } else { impulse = false }
+                action = .repair(.init(clip: audio, region: nil, range: range, extent: extent, channel: channels[0],
+                                       projectOffset: 0, label: target, impulse: impulse))
+            }
+            return StagedEdit(id: id, findingID: finding, title: title, revision: audio.sampleIdentity, range: range,
+                              track: nil, target: target, channels: channels, clip: nil, action: action,
+                              originalRange: original, donor: donor, crossfade: crossfade, included: included)
         }
 
         func resolve(in source: TimelineProject, revision: UUID) throws -> StagedEdit {
@@ -95,7 +128,7 @@ struct ProjectEditReview: Codable, Sendable {
     var selected: UUID?
 
     init(_ entries: [StagedEdit], selected: UUID?) throws {
-        decisions = try entries.map(Decision.init)
+        decisions = try entries.map { try Decision($0) }
         self.selected = selected
     }
 

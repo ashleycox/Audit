@@ -19,6 +19,10 @@ import SwiftUI
         return document
     }
 
+    static func existingReview(_ document: NSDocument) -> StagedEdits? {
+        shared.editors[ObjectIdentifier(document)]?.stagedEdits
+    }
+
     static func model(_ document: NSDocument) -> AnalysisWorkspace {
         let key = ObjectIdentifier(document)
         if let existing = shared.editors[key] { existing.synchronize(); return existing }

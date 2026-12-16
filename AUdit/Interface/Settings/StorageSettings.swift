@@ -54,39 +54,62 @@ struct StorageSettings: View {
     @AppStorage("recoveryDelay") private var delay = 60
     @AppStorage("minimumRecordingSpaceMB") private var minimum = 0
     @AppStorage("archivedTakeRetention") private var days = 0
+    @AppStorage(WaveformSession.preference) private var rememberSessions = false
+    @State private var confirmClear = false
+    @State private var clearing = false
+    @State private var issue: String?
     @State private var reviewing = false
     @State private var scratchSpace = ""
     @State private var recordingSpace = ""
     @AppStorage("scratchFolder") private var scratchBookmark: Data?
     @AppStorage("takesFolder") private var recordingBookmark: Data?
     var body: some View {
-        Form {
-            Section("Working storage") {
-                WorkingFolderField("Scratch folder", key: "scratchFolder", defaults: defaults)
-                Text("AUdit uses the system temporary folder for larger edits and audio processing. Choose a folder on another drive to put temporary writes there. If it’s unavailable, new work uses the system folder. Reset restores the default.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if !scratchSpace.isEmpty { LabeledContent("Scratch disk", value: scratchSpace) }
-                WorkingFolderField("Recording folder", key: "takesFolder", defaults: defaults)
-                if !recordingSpace.isEmpty { LabeledContent("Recording disk", value: recordingSpace) }
-                TextField("Minimum free space before recording (MB)", value: $minimum, format: .number)
-                    .onSubmit { minimum = min(1_000_000, max(0, minimum)) }
-            }
-            Section("Recovery") {
-                TextField("Document recovery interval (seconds)", value: $delay, format: .number)
-                    .onSubmit { delay = min(3600, max(5, delay)) }
-                    // Update the live NSDocumentController as well as the persisted value.
-                    // Autosave scheduling already in use should see the same supported
-                    // interval.
-                    .onChange(of: delay) { NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay))) }
-                Picker("Keep archived take backups", selection: $days) {
-                    Text("Indefinitely").tag(0)
-                    ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
+        VStack(spacing: 0) {
+            GroupBox("Waveform sessions") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Remember waveform sessions", isOn: $rememberSessions)
+                        .accessibilityLabel("Remember waveform sessions")
+                        .accessibilityIdentifier(WaveformSession.preference)
+                    Text("Reopen saved sounds with their playhead, selection, zoom, pending edits and undo history. History can include deleted audio and takes up space on this Mac.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Clear Saved Sessions…") { confirmClear = true }
+                        .disabled(clearing).accessibilityLabel("Clear Saved Sessions").accessibilityIdentifier("clearWaveformSessions")
+                        .confirmationDialog("Delete all saved waveform sessions?", isPresented: $confirmClear) {
+                            Button("Delete Saved Sessions", role: .destructive, action: clearSessions)
+                        } message: {
+                            Text("Open windows and audio files won’t change. If enabled, new sessions will be saved when you close their windows.")
+                        }
+                    if let issue { Text(issue).foregroundStyle(.red) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+            }.padding([.horizontal, .top], 16)
+            Form {
+                Section("Working storage") {
+                    WorkingFolderField("Scratch folder", key: "scratchFolder", defaults: defaults)
+                    Text("AUdit uses the system temporary folder for larger edits and audio processing. Choose a folder on another drive to put temporary writes there. If it’s unavailable, new work uses the system folder. Reset restores the default.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if !scratchSpace.isEmpty { LabeledContent("Scratch disk", value: scratchSpace) }
+                    WorkingFolderField("Recording folder", key: "takesFolder", defaults: defaults)
+                    if !recordingSpace.isEmpty { LabeledContent("Recording disk", value: recordingSpace) }
+                    TextField("Minimum free space before recording (MB)", value: $minimum, format: .number)
+                        .onSubmit { minimum = min(1_000_000, max(0, minimum)) }
                 }
-                Text("Only takes with a verified archive copy are eligible for automatic removal to the Trash.")
-                    .foregroundStyle(.secondary)
-                Button("Review Recoverable Takes…") { reviewing = true }
-            }
-        }.formStyle(.grouped)
+                Section("Recovery") {
+                    TextField("Document recovery interval (seconds)", value: $delay, format: .number)
+                        .onSubmit { delay = min(3600, max(5, delay)) }
+                        // Update the live NSDocumentController as well as the persisted value.
+                        // Autosave scheduling already in use should see the same supported
+                        // interval.
+                        .onChange(of: delay) { NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay))) }
+                    Picker("Keep archived take backups", selection: $days) {
+                        Text("Indefinitely").tag(0)
+                        ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
+                    }
+                    Text("Only takes with a verified archive copy are eligible for automatic removal to the Trash.")
+                        .foregroundStyle(.secondary)
+                    Button("Review Recoverable Takes…") { reviewing = true }
+                }
+            }.formStyle(.grouped)
+        }
         .task(id: scratchBookmark) {
             do { scratchSpace = try await WorkingFolders.space(bookmark: scratchBookmark, recording: false) }
             catch { scratchSpace = error.localizedDescription }
@@ -96,6 +119,16 @@ struct StorageSettings: View {
             catch { recordingSpace = error.localizedDescription }
         }
         .sheet(isPresented: $reviewing) { RecoveryBrowser(defaults: defaults) }
+    }
+
+    private func clearSessions() {
+        clearing = true
+        issue = nil
+        Task {
+            defer { clearing = false }
+            do { try await WaveformSession.clear() }
+            catch { issue = error.localizedDescription }
+        }
     }
 }
 

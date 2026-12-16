@@ -81,6 +81,18 @@ final class DocumentUndoHistory: NSObject {
         return SavePoint(id: entry.id, revision: entry.revision)
     }
 
+    /// Keep the UUIDs attached to the real undo groups. Their original dates
+    /// and audio come from the archive, not from replaying the editing tools.
+    func restoreSessionEntries(_ states: [WaveformSession.State]) {
+        guard states.count == entries.count else { resetToLiveState(); savedID = currentID; return }
+        entries = zip(entries, states).map { entry, state in
+            Entry(id: entry.id, name: state.name, date: state.date,
+                  snapshot: .waveform(state.audio, position: state.position, selection: state.selection), revision: entry.revision)
+        }
+        savedID = currentID
+        lastEditDescription = nil
+    }
+
     func markSaved(_ point: SavePoint?) {
         savedID = point.flatMap { point in
             point == pending || entries.contains(where: { $0.id == point.id && $0.revision == point.revision })

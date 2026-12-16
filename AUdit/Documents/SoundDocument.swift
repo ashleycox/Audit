@@ -7,10 +7,25 @@ final class SoundDocument: ConcurrentDocument {
     private nonisolated let previewSave = ProjectPreviewSave()
     let analysisPresentationState = DocumentAnalysisPresentation()
     private(set) lazy var undoHistory = DocumentUndoHistory()
-    nonisolated override init() { super.init() }
+    // AppKit may read a document off the main actor. Resolve the preference
+    // at open and close, including changes made while a window was open.
+    private nonisolated let sessionLocation: @Sendable () -> URL?
+
+    nonisolated override init() {
+        sessionLocation = { UserDefaults.standard.bool(forKey: WaveformSession.preference) ? WaveformSession.folder : nil }
+        super.init()
+    }
+
+    nonisolated init(sessionLocation: @escaping @Sendable () -> URL?) {
+        self.sessionLocation = sessionLocation
+        super.init()
+    }
+
     // AppKit can read or write on a worker. Pass the clip through a mutex-protected snapshot so
     // that code never reaches into the editor session.
     private nonisolated let snapshot = Mutex<AudioClip>(DocumentDefaults.emptySound())
+    private nonisolated let remembered = Mutex<WaveformSession?>(nil)
+    private var savingSession = false
     private nonisolated let recovery = WaveformRecovery()
     private nonisolated let needsNewerWaveformRecovery = Mutex(false)
     private nonisolated let activeRecovery = Mutex<(@Sendable (URL) throws -> Void)?>(nil)
@@ -100,6 +115,7 @@ final class SoundDocument: ConcurrentDocument {
     override func canAsynchronouslyWrite(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
 
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
+        remembered.withLock { $0 = nil }
         let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         if typeName == WaveformRecovery.type || (directory && FileManager.default.fileExists(atPath: url.appending(path: WaveformRecovery.manifestName).path)) {
             // Identify recovery packages before regular projects. Both are directories, but only
@@ -134,6 +150,12 @@ final class SoundDocument: ConcurrentDocument {
         documentEncoder.withLock { $0 = options }
         projectSnapshot.withLock { $0 = nil }
         snapshot.withLock { $0 = loaded }
+        // A damaged or stale session cannot prevent an otherwise good file
+        // from opening. The concurrent document reader does the media I/O.
+        if let folder = sessionLocation() {
+            let local = try? WaveformSession.read(for: url, audio: loaded, folder: folder)
+            remembered.withLock { $0 = local }
+        }
     }
 
     nonisolated func restoreLayeredEncoder(saved: LayeredSoundRecovery?, original: URL?) throws {
@@ -436,7 +458,7 @@ final class SoundDocument: ConcurrentDocument {
         }
         editor.documentAllowsEdits = { [weak self, weak editor] in
             guard let self, let editor, session === editor else { return false }
-            return !savingAudio || activeRecovery.withLock { $0 != nil }
+            return !savingSession && (!savingAudio || activeRecovery.withLock { $0 != nil })
         }
         if let location = reopenedWaveform.withLock({ $0?.location }) {
             editor.restoreRecoveryLocation(location)
@@ -455,6 +477,12 @@ final class SoundDocument: ConcurrentDocument {
             guard let self else { return false }
             if let timelineSession { return timelineSession.editingAvailable && !timelineSession.captureStarting }
             return session?.isBusy == false
+        }
+        if initiallySaved, session === editor, let local = remembered.withLock({ value in
+            defer { value = nil }
+            return value
+        }) {
+            local.install(in: self, editor: editor)
         }
     }
 
@@ -493,7 +521,7 @@ final class SoundDocument: ConcurrentDocument {
             return
         }
         let finish = finishCaptureForClose()
-        guard finish != nil || needsProjectDestination else {
+        guard finish != nil || needsProjectDestination || (session != nil && sessionLocation() != nil) else {
             super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
             return
         }
@@ -526,7 +554,32 @@ final class SoundDocument: ConcurrentDocument {
     }
 
     @objc private func audioCloseDidFinish(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        completeCloseReview(shouldClose)
+        guard shouldClose, let editor = session, let url = fileURL,
+              let folder = sessionLocation(),
+              let local = WaveformSession(document: self, editor: editor) else {
+            completeCloseReview(shouldClose)
+            return
+        }
+        let source = encodedSources.withLock { ($0.saved ?? $0.opened)?.file }
+        savingSession = true
+        Task {
+            var allow = true
+            do { try await local.write(for: url, source: source, folder: folder) }
+            catch {
+                allow = closeAfterSessionFailure(error)
+            }
+            savingSession = false
+            completeCloseReview(allow)
+        }
+    }
+
+    var closeAfterSessionFailure: @MainActor (Error) -> Bool = { error in
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t save the waveform session"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "Keep Open")
+        alert.addButton(withTitle: "Close Without Session")
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func completeCloseReview(_ allowed: Bool) {

@@ -86,6 +86,16 @@ final class EditorSession {
     }
 
     func setCues(_ frames: [Int]) { updateCues(frames) }
+    /// During session restoration only, seed the redo target without posting
+    /// a document edit or registering an extra undo step.
+    func loadSessionState(_ state: WaveformSession.State) {
+        clip = state.audio
+        cues = clip.cueFrames
+        position = state.position
+        select(state.selection)
+        visibleRange = 0..<clip.frameCount
+    }
+
     func restoreRecoveryLocation(_ location: WaveformRecovery.Location) {
         position = location.position
         select(location.selection)
