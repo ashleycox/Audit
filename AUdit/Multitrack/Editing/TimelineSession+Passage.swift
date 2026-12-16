@@ -116,7 +116,7 @@ extension TimelineSession {
         let target = ProjectEffectTarget(session: self), passage = target.passage
         guard let first = passage.tracks.first else { return }
         let audioWrite = command == .copyNoiseProfile ? AudioClipboard.shared.beginWrite() : nil
-        halt()
+        if command == .applySelectionPlugins || command == .editEffectChain { halt() }
         busy = true
         operation = Task { [weak self, weak parent] in
             defer { self?.busy = false }

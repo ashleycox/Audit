@@ -21,6 +21,11 @@ extension TimelineSession {
         if command == .readLevels { return recording || checkingInputs ? selectedTracks.contains { trackLevels[$0] != nil } : editingAvailable && duration > 0 }
         if captureStarting { return command == .stop || command == .stopRecording }
         if recording || checkingInputs { return [.record, .stop, .stopRecording, .readPosition].contains(command) }
+        // Conversion and offline effects can now run during ordinary play.
+        // Stopping the transport must leave the edit in progress.
+        if busy, command == .stop || command == .pause {
+            return playing || status == "Preparing playback"
+        }
         if command == .exportTracks { return canExportSelectedTracks }
         if command == .exportSound {
             guard !busy, duration > 0, documentAllowsEdits() else { return false }

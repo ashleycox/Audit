@@ -65,6 +65,12 @@ final class EffectAudition {
     /// changes. Only the most recent render may replace it or report an error.
     func play(_ mode: Mode, editor: EditorSession, needsFullSelection: Bool, refreshing: Bool = false, measureGain: Bool = false,
               render: @escaping @Sendable (AudioClip) async throws -> AudioClip) {
+        // The effect sheet can be opened during playback. Do not let a
+        // preview overlap the document or its originating project.
+        if self.mode == nil {
+            editor.halt()
+            editor.projectTarget?.session?.halt()
+        }
         let continuing = self.mode != nil
         let switchTime = playback.position
         if continuing { task?.cancel() } else { stop() }

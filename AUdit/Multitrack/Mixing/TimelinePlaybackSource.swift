@@ -226,6 +226,17 @@ final class TimelinePlaybackSource: Sendable {
     }
 
     func matches(_ other: TimelineProject) -> Bool {
+        Self.sameMix(project, other, tracks: tracks, soloIDs: soloIDs)
+    }
+
+    /// Changes to marker names, views and undo history need no new mix.
+    /// Use the same decision for a running stream and the playback cache.
+    static func sameMix(_ project: TimelineProject, _ other: TimelineProject) -> Bool {
+        sameMix(project, other, tracks: project.audibleTracks, soloIDs: Set(project.tracks.filter(\.solo).map(\.id)))
+    }
+
+    private static func sameMix(_ project: TimelineProject, _ other: TimelineProject,
+                                tracks: [TimelineTrack], soloIDs: Set<UUID>) -> Bool {
         guard soloIDs == Set(other.tracks.filter(\.solo).map(\.id)),
               project.sampleRate == other.sampleRate, project.duration == other.duration, project.masterGainDB == other.masterGainDB,
               project.masterInserts.filter({ !$0.bypassed }) == other.masterInserts.filter({ !$0.bypassed }) else { return false }

@@ -421,7 +421,7 @@ final class EditorSession {
         case .paste: paste()
         case .trim:
             guard !selection.isEmpty else { return }
-            change(to: clip.sliced(selection), playhead: 0, selected: 0..<selection.count, name: "Trim")
+            change(to: clip.sliced(selection), playhead: 0, selected: 0..<selection.count, name: "Trim", playbackEdit: .init(before: selection, after: 0..<selection.count))
         case .mute: replaceWithSilence()
         case .undo: undoManager?.undo()
         case .redo: undoManager?.redo()
@@ -584,7 +584,8 @@ final class EditorSession {
             if !ripple { next.cuePoints = clip.cuePoints }
             let join = range.lowerBound
             let nextPosition = moving || range.contains(position) ? join : ((ripple && position >= range.upperBound) ? position - range.count : position)
-            change(to: next, playhead: nextPosition, selected: join..<join, name: copy ? "Cut" : "Delete")
+            change(to: next, playhead: nextPosition, selected: join..<join, name: copy ? "Cut" : "Delete",
+                   playbackEdit: .init(before: range, after: join..<(join + replacement.frameCount)))
             if copy { Self.clipboard = removed }
             speech.didDelete(state: state)
         } catch { present(error) }
@@ -696,25 +697,50 @@ final class EditorSession {
         }
     }
 
-    func change(to updated: AudioClip, playhead: Int, selected: Range<Int>, name: String, selectAllChannels: Bool = false) {
+    func change(to updated: AudioClip, playhead: Int, selected: Range<Int>, name: String,
+                selectAllChannels: Bool = false, playbackEdit: PlaybackEdit? = nil, restoringChannels: IndexSet? = nil) {
         guard !dictation.active else { return }
         // Capture the edit location and view state together with the audio. Undo must restore the
         // working context as well as the samples.
-        let previous = clip, oldPosition = position, oldSelection = selection, oldView = visibleRange
+        let previous = clip, oldPosition = audiblePosition, oldSelection = selection, oldView = visibleRange
         let oldChannels = navigation.channelScope
         let oldLastMarker = navigation.lastAddedMarker
+        // Most edits select their result. Recover the replaced interval from
+        // the length difference, including inserts with an empty old range.
+        let oldCount = previous.frameCount - updated.frameCount + selected.count
+        let splice = playbackEdit ?? (oldCount >= 0 && selected.lowerBound + oldCount <= previous.frameCount
+            ? PlaybackEdit(before: selected.lowerBound..<(selected.lowerBound + oldCount), after: selected)
+            : PlaybackEdit(before: 0..<previous.frameCount, after: 0..<updated.frameCount))
         undoManager?.registerUndo(withTarget: self) { target in
-            target.change(to: previous, playhead: oldPosition, selected: oldSelection, name: name)
+            // Restore the scope before scheduling any new audio. Otherwise
+            // Undo can leave playback on the channels of the later edit.
+            target.change(to: previous, playhead: oldPosition, selected: oldSelection, name: name,
+                          selectAllChannels: oldChannels == nil, playbackEdit: splice.inverse, restoringChannels: oldChannels)
             target.visibleRange = oldView
-            target.navigation.channelScope = oldChannels
             target.navigation.lastAddedMarker = oldLastMarker
         }
         undoManager?.setActionName(name)
         undoHistory?.recordEdit(in: undoManager)
-        halt(state: transportLabel == "Stopped" ? "Stopped" : "Paused")
+        let frame = splice.map(oldPosition, limit: updated.frameCount)
+        let finish = auditionSpan.map { splice.map($0.finish, limit: updated.frameCount) }
+        let origin = playbackOrigin.map { splice.map($0, limit: updated.frameCount) }
+        let continuing = moving && audio.isRunning && playbackMotion == .normal && direction > 0 &&
+            playingSequence == nil && auditionSource == nil && frame < (finish ?? updated.frameCount)
+        if !continuing { halt(state: transportLabel == "Stopped" ? "Stopped" : "Paused") }
         clip = updated
         if selectAllChannels { navigation.channelScope = nil }
-        position = max(0, min(updated.frameCount, playhead))
+        else if let restoringChannels { navigation.channelScope = restoringChannels }
+        position = continuing ? frame : max(0, min(updated.frameCount, playhead))
+        if continuing {
+            boundary = finish ?? updated.frameCount
+            let span = auditionSpan.map { PlaybackSpan(start: splice.map($0.start, limit: updated.frameCount), finish: boundary) }
+            if (audio as? AudioTransport)?.updateWaveform(updated, shift: frame - oldPosition, until: boundary,
+                                                         channels: playbackChannelScope) != true {
+                // A drained queue or a format change requires a fresh player.
+                startPlayback(rate: direction, at: frame, until: finish, sequence: nil, motion: .normal, source: nil)
+            }
+            if moving { playbackOrigin = origin; auditionSpan = span }
+        }
         select(selected)
         cues = updated.cueFrames
         navigation.lastAddedMarker = nil

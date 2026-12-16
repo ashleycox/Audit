@@ -53,6 +53,17 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
     private var direction = 1
     private var sequence: PlaybackSequence?
     private var queue: PlaybackQueue?
+    private var live: LiveWaveform?
+
+    /// Translate the sample origin without resetting the player's render time.
+    /// The first unscheduled block picks up the new audio.
+    func updateWaveform(_ clip: AudioClip, shift: Int, until end: Int, channels: IndexSet?) -> Bool {
+        let next = anchor + shift
+        guard isRunning, let live, live.replace(.init(audio: clip, anchor: next, end: end, channels: channels)) else { return false }
+        anchor = next
+        boundary = end
+        return true
+    }
 
     var elapsedFrames: Int { elapsedFrame(at: AudioGetCurrentHostTime()) }
     var currentFrame: Int { frame(atHostTime: AudioGetCurrentHostTime()) }
@@ -71,7 +82,9 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
     /// downstream presentation latency. The bound is the audio actually queued.
     func frame(atHostTime time: UInt64) -> Int {
         let offset = elapsedFrame(at: time)
-        return sequence?.segment(at: offset).lowerBound ?? (anchor + direction * offset)
+        // A cut before the audible frame can move the new anchor before
+        // zero. An older input event must still resolve to a valid frame.
+        return sequence?.segment(at: offset).lowerBound ?? max(0, anchor + direction * offset)
     }
 
     private func elapsedFrame(at time: UInt64) -> Int {
@@ -100,6 +113,20 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
                 throw AudioEditError.invalidRange
             }
         }
+        if sequence == nil, rate > 0, frame < boundary {
+            let stream = LiveWaveform(.init(audio: clip, anchor: frame, end: boundary, channels: selectedChannels))
+            try startProducer(sampleRate: clip.sampleRate, channels: clip.channelCount, at: frame, rate: rate,
+                              until: boundary, sequence: nil, editable: true) { buffer, _, offset in
+                guard let block = stream.read(offset: offset, count: Int(buffer.frameLength)) else {
+                    buffer.frameLength = 0
+                    return true
+                }
+                buffer.frameLength = UInt32(block.range.count)
+                return Self.fill(buffer, clip: block.audio, range: block.range, selectedChannels: block.channels)
+            }
+            live = stream
+            return
+        }
         try start(sampleRate: clip.sampleRate, channels: clip.channelCount, at: frame, rate: rate,
                   until: boundary, sequence: sequence) { buffer, range, offset in
             if let sequence {
@@ -114,6 +141,13 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
     func start(sampleRate: Double, channels: Int, at frame: Int, rate: Double, until boundary: Int,
                sequence: PlaybackSequence? = nil,
                fill: @escaping @Sendable (AVAudioPCMBuffer, Range<Int>, Int) throws -> Bool) throws {
+        try startProducer(sampleRate: sampleRate, channels: channels, at: frame, rate: rate, until: boundary,
+                          sequence: sequence, editable: false, fill: fill)
+    }
+
+    private func startProducer(sampleRate: Double, channels: Int, at frame: Int, rate: Double, until boundary: Int,
+                               sequence: PlaybackSequence?, editable: Bool,
+                               fill: @escaping @Sendable (AVAudioPCMBuffer, Range<Int>, Int) throws -> Bool) throws {
         guard sampleRate.isFinite, sampleRate > 0, rate.isFinite, rate != 0,
               let channelCount = UInt32(exactly: channels), channelCount > 0, frame >= 0, boundary >= 0,
               sequence != nil || (rate > 0 ? boundary >= frame : boundary <= frame) else { throw AudioEditError.invalidFormat }
@@ -170,11 +204,14 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         self.player = player
         let queue = PlaybackQueue(player: player)
         self.queue = queue
-        let blockSize = min(16_384, max(512, Int(min(clockRate * 0.08, 16_384))))
-        let total = sequence?.streamLength ?? abs(boundary - frame)
+        // Keep interactive edits within four short buffers. The live source
+        // determines EOF, since pastes and cuts can change it while playing.
+        let period = editable ? 0.012 : 0.08
+        let blockSize = min(16_384, max(512, Int(min(clockRate * period, 16_384))))
+        let total = editable ? Int.max : sequence?.streamLength ?? abs(boundary - frame)
         let direction = self.direction
         queue.feed(format: format, blockSize: blockSize, total: total, frame: frame, direction: direction,
-                   sequence: sequence != nil, startAutomatically: true) { buffer, range, offset in
+                   sequence: editable || sequence != nil, startAutomatically: true) { buffer, range, offset in
             guard try fill(buffer, range, offset) else { return false }
             listening?.mode.apply(to: buffer)
             return true
@@ -238,6 +275,7 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         let last = currentFrame
         queue?.stop()
         queue = nil
+        live = nil
         if let player {
             PlaybackOutput.shared.detach(player)
             engine.stop()

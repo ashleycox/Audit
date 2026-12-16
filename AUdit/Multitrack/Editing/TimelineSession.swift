@@ -128,6 +128,8 @@ final class TimelineSession {
     @ObservationIgnored let recorder = RecordingSession()
     @ObservationIgnored var auditionSpan: PlaybackSpan?
     @ObservationIgnored var playbackOrigin: Int?
+    @ObservationIgnored var playsSequence = false
+    @ObservationIgnored var pendingContinuation: Task<Void, Never>?
     @ObservationIgnored var playbackPurpose = TimelinePlaybackPurpose.play
     @ObservationIgnored var activeMeterRead: (@Sendable (Int) -> TimelinePlaybackSource.Levels)?
     @ObservationIgnored var playing = false
@@ -379,7 +381,19 @@ final class TimelineSession {
         undoManager?.setActionName(action)
         undoHistory?.recordEdit(in: undoManager)
         let previousEnd = duration
-        halt()
+        // The project clock describes the mix, even if individual regions
+        // move. Only ordinary playback should follow a new arrangement.
+        let resume = (playing || status == "Preparing playback") && !playsSequence && !slowPlaybackHeld &&
+            speed > 0 && !recording && !captureStarting
+        let velocity = speed
+        let origin = playbackOrigin
+        let stop = auditionSpan?.finish
+        let purpose = playbackPurpose
+        let keepStream: Bool
+        if resume, case .play = purpose {
+            keepStream = TimelinePlaybackSource.sameMix(old, prepared)
+        } else { keepStream = false }
+        if !keepStream { halt() }
         project = prepared
         checkPlugins()
         revision = cursor?.revision ?? UUID()
@@ -428,7 +442,24 @@ final class TimelineSession {
         }
         if let id = keyboardFocusTrack, !next.tracks.contains(where: { $0.id == id }) { requestTrackFocus(selectedTrack?.id) }
         if selectedTracks.isEmpty || next.tracks.contains(where: { selectedTracks.contains($0.id) && next.format(of: $0) != .stereo }) { passageChannel = .both }
+        if keepStream { position = previous.frame }
         onChange?()
+        if resume, !keepStream, case .play = purpose, previous.frame < min(end, stop ?? end) {
+            let limit = stop.map { min($0, end) }
+            let start = previous.frame
+            // Some edits release their busy guard in a defer immediately
+            // after committing. Pause, Close or another play request cancels
+            // this continuation before it can steal the transport.
+            if busy {
+                pendingContinuation = Task { [weak self] in
+                    guard !Task.isCancelled, let self, !busy, !recording, !captureStarting else { return }
+                    pendingContinuation = nil
+                    play(velocity, from: start, until: limit, returningTo: origin)
+                }
+            } else {
+                play(velocity, from: start, until: limit, returningTo: origin)
+            }
+        }
         return true
     }
 

@@ -46,6 +46,9 @@ extension TimelineSession {
 
     func halt(at capturedFrame: Int? = nil) {
         EditAuditions.shared.stop(for: self)
+        pendingContinuation?.cancel()
+        pendingContinuation = nil
+        playsSequence = false
         auditionSpan = nil
         auditionPosition = nil
         playbackOrigin = nil
@@ -88,6 +91,7 @@ extension TimelineSession {
         let start = velocity > 0 && old >= limit && boundary == nil ? 0 : old
         guard velocity > 0 ? start < limit : start > limit else { return }
         playbackPurpose = purpose
+        playsSequence = sequence != nil
         holdsTimelineViewport = false
         playbackOrigin = previous
         if keepsPlayhead { meterRead?.cancel() }

@@ -76,8 +76,9 @@ extension TimelineSession {
             let state = speechState
             try next.delete(selection, in: ids, closeGap: ripple)
             guard commit(next, action: action) else { return false }
-            position = min(start, duration)
-            selection = position..<position
+            let join = min(start, duration)
+            if !playing && status != "Preparing playback" { position = join }
+            selection = join..<join
             if !silence { speech.didDelete(state: state) }
             return true
         } catch { errorMessage = error.localizedDescription; return false }
@@ -87,24 +88,23 @@ extension TimelineSession {
         guard passageChannel == .both, !selectedTracks.isEmpty || project.tracks.isEmpty,
               !project.tracks.contains(where: { selectedTracks.contains($0.id) && $0.locked }) else { return false }
         let reference = AudioClipboard.shared.reference
-        if let contents = reference.timeline { return contents.rate == rate }
+        if reference.timeline?.rate == rate { return true }
         return (reference.audio?.frameCount ?? 0) > 0
     }
 
     func pasteRange(at start: Int) {
         guard editingAvailable, canPaste, (0...duration).contains(start) else { return }
         let reference = AudioClipboard.shared.reference, ids = selectedTracks
-        if let contents = reference.timeline {
+        if let contents = reference.timeline, contents.rate == rate {
             paste(contents, at: start, on: ids)
         } else if let audio = reference.audio {
             if audio.sampleRate == rate {
                 paste(TimelineClipboard(audio: audio), at: start, on: ids)
                 return
             }
-            // Convert standalone clipboard audio off the main actor and check the originating
-            // revision before inserting it at the captured frame.
+            // Keep listening during conversion. Place the audio at the frame
+            // captured by the command even if the playhead has moved on.
             let targetRate = rate, revision = self.revision
-            halt(at: start)
             busy = true
             operation = Task { [weak self] in
                 defer { self?.busy = false; self?.operation = nil }

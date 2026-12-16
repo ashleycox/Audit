@@ -47,7 +47,7 @@ enum EffectWindows {
             editor.navigation.channelScope = nil
             editor.select(0..<editor.clip.frameCount)
         }
-        editor.halt()
+        // Keep listening while choosing an effect. Preview takes over the transport.
         let panel = NSPanel()
         let view = EffectEditor(effect: effect, editor: editor, named: presetName) { [weak panel] in
             guard let panel else { return }
