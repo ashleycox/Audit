@@ -197,3 +197,45 @@ extension WaveformSessionTests {
         #expect(FileManager.default.fileExists(atPath: a.path))
     }
 }
+
+extension WaveformSessionTests {
+    @Test func staleDecisionsRemainIdentifiableAfterReopeningWithAndWithoutTheirSourceVersion() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "audit-demo.wav")
+        let clip = try AudioClip(samples: [[0, 0.25, 0.5, 0.25, 0, -0.25, -0.5, -0.25]], sampleRate: 48_000)
+        try AudioFiles.write(clip, to: file, encoding: .wave)
+        let document = try SoundDocument(contentsOf: file, ofType: "com.microsoft.waveform-audio")
+        document.makeWindowControllers()
+        defer { document.close() }
+        let editor = try #require(document.session)
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        editor.select(1..<4)
+        manager.beginUndoGrouping()
+        editor.perform(.mute)
+        manager.endUndoGrouping()
+        let model = AnalysisWindows.model(document)
+        editor.select(1..<4)
+        model.collectMarkedAudio(.stageMarkedCut)
+        editor.select(3..<6)
+        model.collectMarkedAudio(.stageMarkedGain)
+        try #require(model.stagedEdits.entries.count == 2)
+        // Simulate a decision whose source has already left the undo stack.
+        model.stagedEdits.entries[1].revision = UUID()
+        manager.undo()
+        let archive = try #require(WaveformSession(document: document, editor: editor))
+        try await archive.write(for: file, source: OriginalAudioFile(file), folder: folder)
+        let restored = try #require(try WaveformSession.read(for: file, audio: editor.clip, folder: folder))
+        #expect(restored.decisions.map(\.id) == model.stagedEdits.entries.map(\.id))
+        #expect(restored.decisions.allSatisfy { $0.revision != editor.clip.sampleIdentity })
+        #expect(restored.decisions.first?.revision == restored.states.last?.audio.sampleIdentity)
+        var checked = try restored.decisions.map { try $0.rechecked(in: editor.clip) }
+        #expect(checked.allSatisfy { !$0.included && $0.revision == editor.clip.sampleIdentity })
+        #expect(StagedEdit.conflict(in: checked) != nil)
+        checked[0].included = true
+        let result = try await StagedEditRender.build(.waveform(editor.clip), applying: checked)
+        #expect(result.duration == 5)
+    }
+}

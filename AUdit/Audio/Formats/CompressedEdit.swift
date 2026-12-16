@@ -40,6 +40,16 @@ struct CompressedEdit: Sendable {
         let source: Source
         let audio: Range<Int>
         let packets: Range<Int>
+        let outputStart: Int
+
+        /// Report both signed differences, including a shared packet edge at
+        /// which a later passage can start earlier than requested.
+        var boundaries: String {
+            func difference(_ n: Int) -> String { n > 0 ? "+\(n)" : String(n) }
+            let start = difference(audio.lowerBound - source.start)
+            let end = difference(audio.upperBound - source.end)
+            return "Start \(source.start) → \(audio.lowerBound) (\(start)), end \(source.end) → \(audio.upperBound) (\(end))"
+        }
     }
 
     let method: Method
@@ -88,7 +98,7 @@ struct CompressedEdit: Sendable {
             }
             let range = start..<end
             guard total <= Int.max - range.count else { throw AudioEditError.invalidRange }
-            plan.append(Piece(source: item, audio: range, packets: span))
+            plan.append(Piece(source: item, audio: range, packets: span, outputStart: total))
             if mark { markers.append(.init(frame: total, name: item.title)) }
             for cue in item.cues where range.contains(cue.frame) && (!mark || cue.frame != start) {
                 markers.append(.init(frame: total + (cue.frame - start), name: cue.name))
@@ -177,15 +187,7 @@ extension CompressedEdit {
         }
         for item in pieces { try item.source.checkRevision() }
         try Task.checkCancellation()
-        let status = stage.withUnsafeFileSystemRepresentation { source in
-            destination.withUnsafeFileSystemRepresentation { target in
-                renameatx_np(AT_FDCWD, source!, AT_FDCWD, target!, UInt32(RENAME_EXCL))
-            }
-        }
-        guard status == 0 else {
-            if errno == EEXIST { throw ToolFailure.problem("Choose a new filename. This destination already exists.") }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try publishNewAudioFile(stage, to: destination)
     }
 
     /// The decoder configuration must match, including the AudioSpecificConfig

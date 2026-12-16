@@ -120,7 +120,7 @@ extension RecordingSession: QuickRecordingCapture {
                 case .manual: .armed
                 case .immediate: .recording
                 }
-                speech.resetMeterAnnouncements()
+                speech.beginRecording()
                 speech.report(.transport, state: .recording, text: waiting ? phase.rawValue : "Quick recording started")
                 pollInput()
                 return true
@@ -149,6 +149,7 @@ extension RecordingSession: QuickRecordingCapture {
                 seconds = progress.seconds
                 peak = progress.peak
                 liveWarnings = warnings
+                speech.inputWarnings(warnings)
                 if let readings { meters.update(readings) }
                 if phase == .recording { meters.announce(to: speech) }
                 if progress.failed {
@@ -206,6 +207,7 @@ extension RecordingSession: QuickRecordingCapture {
         if phase == .finishing { return transition }
         let wasWaiting = waiting
         guard canPause || wasWaiting else { return nil }
+        if let warning { speech.recordingFault(warning) }
         phase = .finishing
         poll?.cancel()
         poll = nil

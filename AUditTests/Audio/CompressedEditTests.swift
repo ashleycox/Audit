@@ -51,6 +51,9 @@ extension CompressedEditTests {
         items[1].start = 55587
         let edit = try CompressedEdit(items, method: .copy, mark: false)
         let left = edit.pieces[0].audio, right = edit.pieces[1].audio
+        #expect(edit.pieces[1].outputStart == left.count)
+        #expect(edit.pieces[0].boundaries.contains("end 24155 → \(left.upperBound) (\(left.upperBound - 24155))"))
+        #expect(edit.pieces[1].boundaries.contains("Start 55587 → \(right.lowerBound) (+\(right.lowerBound - 55587))"))
         #expect(left.upperBound <= items[0].end)
         #expect(right.lowerBound >= items[1].start)
         try await edit.save(to: output)

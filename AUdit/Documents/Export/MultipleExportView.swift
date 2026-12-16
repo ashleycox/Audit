@@ -6,51 +6,116 @@ struct MultipleExportView: View {
     let dismiss: () -> Void
 
     private enum Page: Equatable {
-        case options, review, specification(AudioEncoding), verification
+        case options, setups, metadata, review, specification(AudioEncoding), verification, replace([ExportReview.Replacement])
     }
     @State private var page: Page = .options
+    @State private var correction: ExportCorrection?
+
+    private func edit(_ format: AudioEncoding, target: ExportCorrection) {
+        guard !options.job.running else { return }
+        // Keep the scope narrow when following a verification failure.
+        if options.canRetry && !options.retrying { options.reviewFailedOutputs() }
+        options.highlighted = format
+        correction = target
+        switch target {
+        case .metadata: page = .metadata
+        case .peak, .loudness: page = .specification(format)
+        case .rate where format == .opus: correction = .format; page = .options
+        default: page = .options
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch page {
             // Keep navigation within the export window. The same options model supplies the draft,
             // review and verification screens.
-            case .options: editor
-            case .review: ExportReviewView(options: options)
+            case .options:
+                ScrollViewReader { proxy in
+                    editor
+                        .environment(\.exportCorrection, correction)
+                        .onAppear { if let correction { proxy.scrollTo(correction.field, anchor: .center) } }
+                        .onDisappear { correction = nil }
+                }
+            case .metadata: ExportMetadataView(options: options)
+            case .setups:
+                Form {
+                    Section("Saved choices") {
+                        ExportSetupView(options: options) { page = .options }
+                    }
+                }.formStyle(.grouped).defaultAppStorage(options.defaults)
+            case .replace(let replacements):
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Replace existing files?").font(.headline)
+                    Text("These files in the output directory will be replaced. This cannot be undone.")
+                    Text(options.folder?.path(percentEncoded: false) ?? "").textSelection(.enabled)
+                    List(replacements, id: \.path) { Text($0.path).textSelection(.enabled) }
+                        .accessibilityLabel("Files to replace")
+                }.padding(16)
+            case .review: ExportReviewView(options: options, correct: edit)
             case .specification(let format):
-                DeliverySpecificationView(format: format, specification: options.deliverySpecifications[format] ?? .init()) {
+                DeliverySpecificationView(format: format, specification: options.deliverySpecifications[format] ?? .init(),
+                                          correction: correction) {
                     options.saveDeliverySpecification($0, for: format)
+                    correction = nil
                     page = .options
                 }.id(format)
             case .verification:
-                DeliveryVerificationView(options: options) { report in
+                DeliveryVerificationView(options: options, correct: edit) { report in
                     if options.sourceNavigation?.go(to: report) == true { dismiss() }
                 }
             }
             Divider()
-            if options.verificationAvailable, page == .options || page == .review {
-                Button("Verification Results") { page = .verification }
-                    .accessibilityIdentifier("export.delivery.results").padding(.horizontal, 16)
+            if page == .options || page == .review || page == .verification {
+                HStack {
+                    if options.verificationAvailable && page != .verification {
+                        Button("Verification Results") { page = .verification }
+                            .accessibilityIdentifier("export.delivery.results")
+                    } else if page == .verification && options.review?.completed == true {
+                        Button("Review Outputs") { page = .review }.accessibilityIdentifier("export.reviewOutputs")
+                    }
+                    if options.retrying {
+                        Text("Failed outputs only").font(.callout)
+                        Button("All Outputs") { options.allOutputs() }.accessibilityIdentifier("export.delivery.all")
+                    } else if options.canRetry {
+                        Button("Review Failed Only") { options.reviewFailedOutputs(); page = .review }
+                            .accessibilityIdentifier("export.delivery.failed")
+                    }
+                }.controlSize(.small).padding(.horizontal, 16).disabled(options.job.running)
             }
-            if page == .options || page == .review || options.job.running {
+            if page == .options || options.job.running {
                 ToolResults(job: options.job, offersSharing: true).padding(.horizontal, 16)
             }
             HStack {
                 if page == .options || page == .review {
                     Button(page == .review ? "Edit Options" : "Review Outputs") { page = page == .review ? .options : .review }
                         .accessibilityIdentifier("export.reviewOutputs")
-                    if (try? options.plan.get().files.count) == 1 {
+                    if !options.retrying, (try? options.plan.get().files.count) == 1 {
                         Button("Export One File As…") { options.chooseSingleFile() }
                             .accessibilityIdentifier("export.singleFile").disabled(options.job.running || options.singleFileEncoderIssue != nil)
                     }
+                } else if case .replace(let replacements) = page {
+                    Button("Cancel") { page = .review }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("export.delivery.cancelReplace")
+                    Spacer()
+                    Button("Replace Files", role: .destructive) {
+                        page = .review
+                        options.start(approved: replacements)
+                    }.accessibilityIdentifier("export.delivery.confirmReplace")
+                        .disabled(options.review?.replacements != replacements || options.job.running)
                 } else {
                     Button("Back to Options") { page = .options }
                         .accessibilityIdentifier("export.delivery.back")
                 }
                 Spacer()
-                Button("Close", action: dismiss).keyboardShortcut(.cancelAction)
+                if case .replace = page { EmptyView() }
+                else { Button("Close", action: dismiss).keyboardShortcut(.cancelAction) }
                 if page == .options || page == .review {
-                    Button("Export") { options.start() }
+                    Button(options.retrying ? "Retry Failed" : "Export") {
+                        if let review = options.review, !review.replacements.isEmpty { page = .replace(review.replacements) }
+                        else { options.start() }
+                    }
                         .accessibilityIdentifier("export.start")
                         .keyboardShortcut(.defaultAction)
                         .disabled(options.job.running || options.review?.canWrite != true)
@@ -67,17 +132,26 @@ struct MultipleExportView: View {
     private var editor: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Button("Export Setups…") { page = .setups }
+                        .accessibilityIdentifier("export.delivery.setups")
+                    Button("Metadata Rules…") { page = .metadata }
+                        .accessibilityIdentifier("export.delivery.metadata")
+                    Spacer()
+                    Text(options.outputCount)
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if case .timeline = options.source {
                     Picker("Export", selection: $options.scope) {
                         ForEach(options.source.scopes, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.accessibilityIdentifier("export.scope")
+                    }.accessibilityIdentifier("export.scope").disabled(options.retrying)
                     if options.scope == .stems {
                         Text("Each selected track includes its gain, positioning and effects, before master processing.").foregroundStyle(.secondary)
                     } else if options.scope == .selectedMix {
                         Text("Mix the audible selected tracks through the master gain and effects.").foregroundStyle(.secondary)
                     }
                 }
-                ExportRangeFields(options: options)
+                ExportRangeFields(options: options).id("export.timeRange").disabled(options.retrying)
                 HStack(spacing: 12) {
                     Toggle("Verify Exported Files", isOn: $options.verifyExportedFiles)
                         .accessibilityLabel("Verify Exported Files")
@@ -92,12 +166,12 @@ struct MultipleExportView: View {
                 }
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Output formats").font(.headline)
+                        Text("Output formats").font(.headline).id("export.formats")
                         List(AudioEncoding.allCases, id: \.self, selection: $options.highlighted) { codec in
                             HStack(spacing: 8) {
                                 Toggle("Export " + codec.exportName, isOn: inclusion(codec))
                                     .labelsHidden().accessibilityLabel("Export " + codec.exportName)
-                                    .accessibilityIdentifier("export.include." + codec.rawValue)
+                                    .accessibilityIdentifier("export.include." + codec.rawValue).disabled(options.retrying)
                                 Button(codec.exportName) { options.highlighted = codec }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel("Edit " + codec.exportName + " settings")
@@ -109,7 +183,8 @@ struct MultipleExportView: View {
                     }
                     if let codec = options.highlighted, let current = options.settings[codec] {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(codec.exportName + " encoder settings").font(.headline)
+                            Text("Editing " + codec.exportName + (options.included(codec) ? " · checked" : " · not included"))
+                                .font(.headline).fixedSize(horizontal: false, vertical: true)
                             Form {
                                 EncoderSettingsFields(settings: Binding(get: { options.settings[codec] ?? current },
                                                                        set: { options.settings[codec] = $0 }))
@@ -127,7 +202,7 @@ struct MultipleExportView: View {
                     Text(options.folder?.path(percentEncoded: false) ?? "Choose a folder")
                         .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                     Button("Choose…") { ToolPanels.folder { options.folder = $0 } }
-                        .accessibilityLabel("Choose output directory").accessibilityIdentifier("export.chooseFolder")
+                        .accessibilityLabel("Choose output directory").accessibilityIdentifier("export.chooseFolder").id("export.chooseFolder")
                 }
                 LabeledContent("Name template") {
                     TextField("Name template", text: $options.pattern)
@@ -138,7 +213,7 @@ struct MultipleExportView: View {
                     .font(.callout).foregroundStyle(.secondary)
                 Picker("Conflicting names", selection: $options.collision) {
                     ForEach(ExportCollision.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.accessibilityIdentifier("export.conflicts")
+                }.accessibilityIdentifier("export.conflicts").id("export.conflicts")
                 if let review = options.review, review.canWrite {
                     Text("\(review.readyCount) of \(review.rows.count) files to export").foregroundStyle(.secondary)
                 } else {
@@ -149,7 +224,7 @@ struct MultipleExportView: View {
     }
 
     private func inclusion(_ codec: AudioEncoding) -> Binding<Bool> {
-        Binding(get: { options.selected.contains(codec) }, set: { enabled in
+        Binding(get: { options.included(codec) }, set: { enabled in
             if enabled { options.selected.insert(codec) } else { options.selected.remove(codec) }
         })
     }

@@ -7,7 +7,7 @@ import Foundation
     }
 
     static func recordingEntries(in defaults: UserDefaults) -> [Self] {
-        var entries: [Self] = []
+        var entries = captionEntries
         func add(_ pane: SettingsPane, _ key: String, _ title: String, _ factory: Any?, _ aliases: String = "") {
             entries.append(Self(pane: pane, key: key, label: title, factory: factory, keywords: aliases))
         }

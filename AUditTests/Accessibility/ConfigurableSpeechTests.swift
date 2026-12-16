@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import AUdit
 
@@ -74,5 +75,49 @@ import Testing
         meter.update(0.25, at: 3, seconds: 3)
         #expect(meter.peak == 0.25)
         #expect(abs(MeterHold.fraction(0.001, floor: -120) - 0.5) < 0.00001)
+    }
+}
+
+extension ConfigurableSpeechTests {
+    @Test func priorityWarningDoesNotCancelSeekOrBlockRequestedReadings() {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var messages: [String] = []
+        var priorities: [NSAccessibilityPriorityLevel] = []
+        defaults.set(true, forKey: SpeechEvent.meter.key(.recording))
+        defaults.set(true, forKey: EditorSpeech.Policy.quiet)
+        defaults.set(true, forKey: EditorSpeech.Policy.detailed)
+        defaults.set(true, forKey: EditorSpeech.Policy.coalesce)
+        let speech = EditorSpeech(defaults: defaults, now: { 5 }, voiceOverEnabled: { true }) { text, priority in
+            messages.append(text)
+            priorities.append(priority)
+        }
+        speech.beginRecording()
+        speech.didMark(start: true, frame: 10, rate: 48000, state: .playing)
+        #expect(messages.isEmpty)
+        speech.didMark(start: false, frame: 42, rate: 48000)
+        speech.didMark(start: false, frame: 42, rate: 48000)
+        speech.didSeek(frame: 48000, rate: 48000, input: .dragging)
+        speech.inputWarnings(["No input"])
+        speech.inputWarnings(["No input"])
+        speech.reportMeter(peak: 0.5, name: "Microphone", state: .recording)
+        speech.finishSeek(.dragging)
+        speech.read("Selection length", frames: 96000, rate: 48000)
+        #expect(messages == ["Selection finish set, frame 42", "No input", "Playhead, 1 second", "Selection length, 2 seconds"])
+        #expect(priorities[1] == .high && speech.lastRecordingFault == "No input")
+        speech.beginRecording()
+        #expect(speech.lastRecordingFault == nil)
+        defaults.set(false, forKey: EditorSpeech.Policy.priority)
+        speech.recordingFault("No input")
+        #expect(priorities.last == .medium)
+    }
+
+    @Test func announcementControlsUseIsolatedPreferencesWithoutPlayingASample() throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: EditorSpeech.Policy.detailed)
+        defaults.set(true, forKey: EditorSpeech.Policy.quiet)
+        defaults.set(true, forKey: SpokenField.cue.preference)
+        defaults.set(true, forKey: SpokenField.channel.preference)
+        try inspectEditSheet(AccessibilitySettings(defaults: defaults).defaultAppStorage(defaults),
+                             "announcement-settings", 610, 1640)
     }
 }

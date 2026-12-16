@@ -23,6 +23,16 @@ struct RecordingHistory: Codable, Sendable {
     var take: RecoverableTake?
     private enum CodingKeys: CodingKey { case sampleRate, entries, track, language }
 
+    /// Filter the disk representation without mutating the live session.
+    /// Warning and cue positions remain in the original take's clock.
+    func retained(analysis: Bool) -> Self {
+        guard !analysis else { return self }
+        var result = self
+        result.entries.removeAll { $0.kind == .caption || $0.kind == .sound }
+        result.language = nil
+        return result
+    }
+
     func landmarks(at origin: Int, advance: Int, in destination: Range<Int>, rate: Double, sourceTrack: UUID? = nil) -> [AudioLandmark] {
         guard rate.isFinite, rate > 0, sampleRate.isFinite, sampleRate > 0 else { return [] }
         // Apply the same input timing correction used to place the take. The saved rows use take

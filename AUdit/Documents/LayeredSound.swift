@@ -61,15 +61,21 @@ enum LayeredSound {
                                originalSound: Source(channels: audio.channelCount, format: audio.sourceFormat), namedRanges: audio.namedRanges)
     }
 
+    /// Only a centred mono signal with no live stereo processing can
+    /// safely be collapsed back to its original single channel.
+    static func mixChannels(_ project: TimelineProject, source: AudioClip) -> Int {
+        (project.originalSound?.channels ?? source.channelCount) == 1 &&
+            project.masterInserts.allSatisfy(\.bypassed) && project.tracks.allSatisfy {
+                project.format(of: $0) == .mono && $0.pan == 0 && $0.depth == 0 && $0.inserts.allSatisfy(\.bypassed)
+            } ? 1 : 2
+    }
+
     @concurrent static func mix(_ project: TimelineProject, source: AudioClip) async throws -> AudioClip {
         try project.validate()
         if !project.pluginDescriptors.isEmpty {
             try project.requireExportPlugins(try await PluginCatalog.unavailable(in: project.pluginDescriptors))
         }
-        let mono = (project.originalSound?.channels ?? source.channelCount) == 1 &&
-            project.masterInserts.allSatisfy(\.bypassed) && project.tracks.allSatisfy {
-                project.format(of: $0) == .mono && $0.pan == 0 && $0.depth == 0 && $0.inserts.allSatisfy(\.bypassed)
-            }
+        let mono = mixChannels(project, source: source) == 1
         var mix: AudioClip
         if project.duration == 0 {
             mix = try AudioClip.silence(frames: 0, sampleRate: project.sampleRate,

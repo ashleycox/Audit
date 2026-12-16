@@ -46,13 +46,16 @@ struct UndoHistoryPreviewControls: View {
         if let error = model.preview.error { return error }
         if let side = model.preview.side {
             let version = side == .selected ? "selected version" : "current version"
-            return model.preview.isPreparing ? "Preparing \(version)…" : "Playing \(version)."
+            let position = model.preview.playbackTime.map { " · " + time($0) } ?? ""
+            let text = model.preview.isPreparing ? "Preparing \(version)…" : "Playing \(version)" + position
+            return [text, model.difference?.missingTail].compactMap { $0 }.joined(separator: ". ")
         }
         if model.passage.isEmpty { return "There’s no audio to preview." }
         if model.isComparing && model.documentReady {
             if !model.canPlay(.selected) { return "The selected version has no audio at this time." }
             if !model.canPlay(.current) { return "The current version has no audio at this time." }
         }
+        if let warning = model.difference?.missingTail { return warning }
         if model.latestPreviewStart == 0 { return "Preview \(interval)" }
         return ""
     }

@@ -37,6 +37,9 @@ struct ProjectEditReview: Codable, Sendable {
             channels = edit.channels
             included = edit.included
             switch edit.action {
+            case .unavailable(let value):
+                guard waveform else { throw AudioEditError.invalidRange }
+                treatment = value
             case .cut: treatment = .cut
             case .gain(let level): treatment = .gain(level)
             case .roomTone:
@@ -44,6 +47,18 @@ struct ProjectEditReview: Codable, Sendable {
                 treatment = .roomTone(donor)
             case .repair(let target): treatment = target.impulse ? .click : .repair
             }
+        }
+
+        /// Do not attach donor samples, restoration handles or timeline
+        /// offsets from the open file to an edit made on lost audio.
+        func unavailable() throws -> StagedEdit {
+            guard !range.isEmpty, range.lowerBound >= 0, linked.isEmpty,
+                  original.map({ !$0.isEmpty && $0.lowerBound >= 0 }) ?? true,
+                  !channels.isEmpty, channels.allSatisfy({ (0..<Int.max).contains($0) }),
+                  Set(channels).count == channels.count else { throw AudioEditError.invalidRange }
+            return StagedEdit(id: id, findingID: finding, title: title, revision: UUID(), range: range,
+                              track: nil, target: target, channels: channels, clip: nil, action: .unavailable(treatment),
+                              originalRange: original, crossfade: crossfade, included: included)
         }
 
         func resolve(in audio: AudioClip) throws -> StagedEdit {

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct DeliverySpecificationView: View {
     let format: AudioEncoding
+    private let correction: ExportCorrection?
+    @FocusState private var field: ExportCorrection?
     let save: (DeliverySpecification) -> Void
     @State private var rate: String
     @State private var channels: String
@@ -9,8 +11,9 @@ struct DeliverySpecificationView: View {
     @State private var tolerance: String
     @State private var peak: String
 
-    init(format: AudioEncoding, specification: DeliverySpecification, save: @escaping (DeliverySpecification) -> Void) {
+    init(format: AudioEncoding, specification: DeliverySpecification, correction: ExportCorrection? = nil, save: @escaping (DeliverySpecification) -> Void) {
         self.format = format
+        self.correction = correction
         self.save = save
         _rate = State(initialValue: specification.sampleRate.map(String.init) ?? "")
         _channels = State(initialValue: specification.channels.map(String.init) ?? "")
@@ -34,14 +37,14 @@ struct DeliverySpecificationView: View {
                         .accessibilityIdentifier("export.delivery.channels")
                     TextField("Target integrated loudness (LUFS)", text: $loudness)
                         .accessibilityLabel("Target integrated loudness (LUFS)")
-                        .accessibilityIdentifier("export.delivery.loudness")
+                        .accessibilityIdentifier("export.delivery.loudness").focused($field, equals: .loudness)
                     TextField("Loudness tolerance (LU)", text: $tolerance)
                         .accessibilityLabel("Loudness tolerance (LU)")
                         .accessibilityIdentifier("export.delivery.tolerance")
                         .disabled(Self.empty(loudness))
                     TextField("Maximum true peak (dBTP)", text: $peak)
                         .accessibilityLabel("Maximum true peak (dBTP)")
-                        .accessibilityIdentifier("export.delivery.peak")
+                        .accessibilityIdentifier("export.delivery.peak").focused($field, equals: .peak)
                 }.formStyle(.columns)
                 if specification == nil {
                     Text("Enter a sample rate up to 768,000 Hz, a channel count from 1 to 65,535, loudness from −70 to 0 LUFS, tolerance from 0 to 20 LU, and true peak from −70 to 12 dBTP.")
@@ -60,7 +63,7 @@ struct DeliverySpecificationView: View {
                         .disabled(specification == nil)
                 }
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        }
+        }.onAppear { if let correction { field = correction } }
     }
 
     private var specification: DeliverySpecification? {

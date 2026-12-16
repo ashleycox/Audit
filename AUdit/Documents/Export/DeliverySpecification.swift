@@ -7,6 +7,10 @@ struct DeliverySpecification: Codable, Equatable, Sendable {
     var loudnessTolerance = 1.0
     var maximumTruePeak: Double?
 
+    var hasTarget: Bool {
+        sampleRate != nil || channels != nil || loudnessTarget != nil || maximumTruePeak != nil
+    }
+
     var isValid: Bool {
         (sampleRate.map { (1...768_000).contains($0) } ?? true)
             && (channels.map { (1...Int(UInt16.max)).contains($0) } ?? true)

@@ -184,3 +184,63 @@ extension LayeredSaveWarningTests {
         #expect(!store.warnAboutVoiceOverShortcuts)
     }
 }
+
+extension LayeredSaveWarningTests {
+    @Test func reviewFollowsTheActualEncoderAndLeavesOrdinaryPCMSavesQuiet() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let input = try AudioFiles.read(fixture.wave)
+        let options = EncoderSettings(encoding: .wave)
+        let same = AudioSaveReview(audio: input, options: options)
+        #expect(!same.changesFormat)
+        #expect(same.summary.contains("24-bit integer"))
+        #expect(same.summary.contains("mono"))
+
+        var project = LayeredSound.project(from: input, name: "Voice", defaults: fixture.defaults)
+        project.tracks[0].pan = 1
+        let mix = AudioSaveReview(audio: input, options: options, project: project)
+        #expect(mix.changesFormat)
+        #expect(mix.summary.contains("stereo"))
+        let url = fixture.directory.appending(path: "audit-demo.wav")
+        let alert = LayeredSaveWarning.alert(for: url, summary: mix.summary)
+        #expect(alert.informativeText.contains(mix.summary))
+        alert.layout()
+        try captureQualityWindow(alert.window, name: "save-mix", appearance: .aqua)
+        try captureQualityWindow(alert.window, name: "save-mix-dark", appearance: .darkAqua)
+    }
+
+    @Test func lossySaveExplainsUnsupportedMarkersAndTheSeparateCopy() throws {
+        var audio = try AudioClip(samples: [[0.1, -0.2]], sampleRate: 44100)
+        audio.cuePoints = [.init(frame: 0, name: "First")]
+        let review = AudioSaveReview(audio: audio, options: EncoderSettings(encoding: .opus, sampleRate: 48000))
+        #expect(review.changesFormat)
+        #expect(review.summary.contains("lossy re-encoding"))
+        #expect(review.summary.contains("1 marker omitted"))
+        #expect(review.summary.contains(48000.formatted()))
+        let alert = AudioSaveReview.replacementAlert(for: URL(fileURLWithPath: "/audit-demo.opus"), messages: [review.summary])
+        #expect(alert.buttons.map(\.title) == ["Save", "Save a Separate Copy…", "Cancel"])
+        alert.layout()
+        try captureQualityWindow(alert.window, name: "save-copy", appearance: .aqua)
+        try captureQualityWindow(alert.window, name: "save-copy-dark", appearance: .darkAqua)
+    }
+
+    @Test func separateCopyCannotOverwriteAnOriginalOrItsHardLink() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let link = f.directory.appending(path: "link.wav")
+        try FileManager.default.linkItem(at: f.wave, to: link)
+        let previous = try Data(contentsOf: f.wave)
+        let input = try AudioClip(samples: [[0.25, -0.5, 0]], sampleRate: 48000)
+        let options = EncoderSettings(encoding: .wave)
+        for target in [f.wave, link] {
+            await #expect(throws: ToolFailure.self) {
+                try await AudioSaveReview.saveCopy(input, settings: options, encoded: nil, to: target)
+            }
+            #expect(try Data(contentsOf: target) == previous)
+        }
+        let destination = f.directory.appending(path: "copy.wav")
+        try await AudioSaveReview.saveCopy(input, settings: options, encoded: nil, to: destination)
+        #expect(try AudioFiles.read(destination).samples(channel: 0, in: 0..<3) == [0.25, -0.5, 0])
+        #expect(try Data(contentsOf: f.wave) == previous)
+    }
+}

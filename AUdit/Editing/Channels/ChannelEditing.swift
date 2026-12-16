@@ -223,7 +223,7 @@ extension EditorSession {
                 change(to: result.output, playhead: cursor, selected: result.selected, name: command.title,
                        family: .clipboardCommand(command), changedRange: deleting && !ripple ? range : result.selected)
                 if let write, let copy = result.copied { AudioClipboard.shared.finish(copy, for: write) }
-                if deleting { announceDeletion(state: state) }
+                if deleting { speech.didDelete(state: state, frames: range.count, ripple: ripple) }
             }
         default: return false
         }

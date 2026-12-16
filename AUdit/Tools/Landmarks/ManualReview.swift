@@ -34,7 +34,7 @@ extension AnalysisSource {
                 (omitted.isEmpty ? "" : " · Unchanged " + omitted.map(\.name).joined(separator: ", "))
         } else {
             guard !channels.isEmpty else { return [] }
-            target = "Channels " + channels.map { String($0 + 1) }.joined(separator: ", ")
+            target = (channels.count == 1 ? "Channel " : "Channels ") + channels.map { String($0 + 1) }.joined(separator: ", ")
         }
         guard ranges.allSatisfy({ $0.frames.upperBound <= duration && (!cut || $0.frames.count < duration) }) else { return [] }
         return ranges.map { range in
@@ -102,17 +102,6 @@ extension StagedEdit {
 }
 
 extension StagedEditRender {
-    /// Translate a source join through preceding ripples on its own microphone.
-    /// A cut on an independent bed must not move a dialogue audition.
-    static func joinFrame(_ edit: StagedEdit, among entries: [StagedEdit]) -> Int {
-        let removed = entries.lazy.filter { earlier in
-            guard earlier.shiftsAudio, earlier.range.upperBound <= edit.range.lowerBound else { return false }
-            if let track = edit.track { return earlier.tracks.contains(track) }
-            return !Set(earlier.channels).isDisjoint(with: edit.channels)
-        }.reduce(0) { $0 + $1.range.count }
-        return max(0, edit.range.lowerBound - removed)
-    }
-
     /// Listen to the edited inputs through their complete output routes.
     /// The bus itself may have its own clips or receive unrelated tracks.
     /// Use the same isolated returns as a stem, keeping silent handles when
@@ -147,10 +136,10 @@ extension StagedEditRender {
                                      edits: [StagedEdit], removed: Bool, padding: Int,
                                      unavailable: Set<PluginDescriptor>) async throws -> AudioClip {
         let edits = edits.filter(\.included)
+        let projection = StagedEditProjection(edits)
         var clips = [AudioClip]()
         for edit in edits.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
             try Task.checkCancellation()
-            let join = min(proposed.duration, joinFrame(edit, among: edits))
             if removed {
                 let before = try await isolatedPassage(original, edit: edit, unavailable: unavailable)
                 if edit.shiftsAudio {
@@ -165,11 +154,16 @@ extension StagedEditRender {
                     clips.append(try SpatialAudioMix.difference(original: before, mixed: after))
                 }
             } else {
-                let lower = join - min(padding, join)
-                let end = join + (edit.shiftsAudio ? 0 : min(edit.range.count, proposed.duration - join))
-                let upper = end + min(padding, proposed.duration - end)
-                guard lower < upper else { continue }
-                clips.append(try await audition(proposed, range: lower..<upper, unavailable: unavailable))
+                // Linked targets can have different earlier ripples.
+                // Play each distinct result time once, in order.
+                for position in projection.positions(for: edit).keys.sorted() {
+                    let join = min(proposed.duration, position)
+                    let lower = join - min(padding, join)
+                    let end = join + (edit.shiftsAudio ? 0 : min(edit.range.count, proposed.duration - join))
+                    let upper = end + min(padding, proposed.duration - end)
+                    guard lower < upper else { continue }
+                    clips.append(try await audition(proposed, range: lower..<upper, unavailable: unavailable))
+                }
             }
         }
         guard let first = clips.first else { throw AudioEditError.invalidRange }

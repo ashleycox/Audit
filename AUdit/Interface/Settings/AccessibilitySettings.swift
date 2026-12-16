@@ -15,6 +15,10 @@ struct AccessibilitySettings: View {
     @AppStorage(EditStatusWindow.refreshKey) private var liveStatus = false
     @AppStorage(EditStatusWindow.unitsKey) private var statusUnits = "time"
     @AppStorage(HelpTags.preference) private var helpTags = true
+    @AppStorage(EditorSpeech.Policy.detailed) private var detailed = false
+    @AppStorage(EditorSpeech.Policy.coalesce) private var coalesce = false
+    @AppStorage(EditorSpeech.Policy.quiet) private var quiet = false
+    @AppStorage(EditorSpeech.Policy.priority) private var priority = true
     @State private var exampleVoice: AVSpeechSynthesizer?
 
     var body: some View {
@@ -34,6 +38,12 @@ struct AccessibilitySettings: View {
                     .helpTag("Choose the units used for the playhead and selection in Edit Status.")
             }
             Section("VoiceOver announcements") {
+                Toggle("Detailed edit confirmations", isOn: $detailed).accessibilityIdentifier(EditorSpeech.Policy.detailed)
+                Toggle("Combine repeated announcements", isOn: $coalesce).accessibilityIdentifier(EditorSpeech.Policy.coalesce)
+                Toggle("Pause routine announcements during playback", isOn: $quiet).accessibilityIdentifier(EditorSpeech.Policy.quiet)
+                Toggle("Give recording warnings priority", isOn: $priority).accessibilityIdentifier(EditorSpeech.Policy.priority)
+                Text("Requested readings, input warnings and clipping alerts remain available during playback.")
+                    .font(.callout).foregroundStyle(.secondary)
                 AnnouncementPreferences(defaults: defaults, preview: previewAnnouncements)
                 Toggle("Include times when setting brackets or markers", isOn: $announceTimes)
                     .accessibilityIdentifier("Include times when setting markers")
@@ -81,7 +91,12 @@ struct AccessibilitySettings: View {
                         }
                     } label: { Text(field.title) }
                 }
-                Button("Hear Example") { hearExample() }
+                // Resolve from the visible bindings, including order changes
+                // and context switches, without using the active document.
+                LabeledContent("Example") {
+                    Text(positionExample).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                Button("Hear Example") { speakExample(positionExample) }
                     .accessibilityIdentifier("speech.hearExample")
             }
             Section("Waveform description") {
@@ -98,17 +113,22 @@ struct AccessibilitySettings: View {
         .onDisappear { exampleVoice?.stopSpeaking(at: .immediate) }
     }
 
-    private func hearExample() {
-        let speech = EditorSpeech(defaults: defaults)
-        let text = speech.positionText("Playhead", frame: 60_012, rate: 48_000) { _, field in
+    // Each of these preferences can change while this form stays open.
+    // Reading the bindings also keeps the silent example up to date.
+    @AppStorage(SpokenField.cue.preference) private var exampleCue = false
+    @AppStorage(SpokenField.track.preference) private var exampleTrack = false
+    @AppStorage(SpokenField.channel.preference) private var exampleChannel = false
+
+    private var positionExample: String {
+        let parts = SpokenField.ordered(order).compactMap { field -> String? in
             switch field {
-            case .cue: "Marker Introduction"
-            case .track: "Narration"
-            case .channel: "Left channel"
-            case .time: nil
+            case .cue: exampleCue ? "Marker Introduction" : nil
+            case .track: exampleTrack ? "Narration" : nil
+            case .channel: exampleChannel ? "Left channel" : nil
+            case .time: EditorTime.spoken(60_012, rate: 48_000, units: spokenTimeUnits, precision: precision)
             }
         }
-        speakExample(text)
+        return (["Playhead"] + parts).joined(separator: ", ")
     }
 
     private func previewAnnouncements(_ state: SpeechTransport) {
@@ -117,10 +137,13 @@ struct AccessibilitySettings: View {
             // Sample only the events enabled for the chosen transport state. This makes the
             // preview exercise the same preference matrix as the live editor.
             guard event.enabled(in: state, defaults: defaults) else { return nil }
+            if quiet && (state == .playing || state == .winding) && event != .clipping { return nil }
             switch event {
-            case .start, .finish: return speech.positionText(event.rawValue + " set", frame: 60_012, rate: 48_000, includeTime: announceTimes)
+            case .start, .finish:
+                return speech.positionText(event.rawValue + (announceTimes ? "" : " set"), frame: 60_012, rate: 48_000, includeTime: announceTimes)
+                    + (detailed ? ", frame " + 60_012.formatted() : "")
             case .markerAdded: return speech.markerAddedText(frame: 60_012, rate: 48_000)
-            case .deletion: return "Selection deleted"
+            case .deletion: return detailed ? "Selection deleted, 100 frames, gap closed" : "Selection deleted"
             case .position: return speech.positionText("Playhead", frame: 60_012, rate: 48_000)
             case .transport: return state.rawValue.capitalized
             case .clipping: return "Left channel clipped"

@@ -1,6 +1,6 @@
 import Foundation
 
-enum ExportScope: String, CaseIterable, Sendable {
+enum ExportScope: String, Codable, CaseIterable, Sendable {
     case sound = "Entire sound"
     case marked = "Waveform selection"
     case project = "Entire project"
@@ -42,11 +42,29 @@ struct ExportPlan: Sendable {
     let scope: ExportScope
     let interval: ExportInterval
     let items: [ExportSource.Item]
-    let files: [File]
+    private(set) var files: [File]
+    private(set) var protectedFiles: Set<PublishedFile> = []
 
-    init(source: ExportSource, scope: ExportScope, documentName: String, pattern: String, settings: [EncoderSettings], interval: ExportInterval = .init()) throws {
+    /// Keep the source item indices and the full set of inputs. Reopening
+    /// the encoder must never silently broaden a retry to successful files.
+    func retrying(_ failures: Set<OutputID>, protecting successes: Set<PublishedFile>) throws -> Self {
+        var result = self
+        result.files = files.filter { failures.contains($0.outputID) }
+        guard result.files.count == failures.count, !result.files.isEmpty else {
+            throw ToolFailure.problem("Restore the failed formats or choose All Outputs to start a new export.")
+        }
+        result.protectedFiles = successes
+        return result
+    }
+    let metadata: [AudioEncoding: ExportMetadataPolicy.Resolution]
+
+    init(source: ExportSource, scope: ExportScope, documentName: String, pattern: String, settings: [EncoderSettings],
+         interval: ExportInterval = .init(), metadata: ExportMetadataPolicy = .init(),
+         answers: [ExportMetadataPolicy.Field: Bool] = [:]) throws {
         guard !settings.isEmpty else { throw ToolFailure.problem("Check at least one format to export.") }
         for options in settings { try options.validate() }
+        let resolved = settings.map { metadata.resolve($0, source: source, answers: answers) }
+        self.metadata = Dictionary(resolved.map { ($0.settings.encoding, $0) }, uniquingKeysWith: { first, _ in first })
         let parts = pattern.components(separatedBy: "/")
         guard parts.count <= 32, !parts.contains(where: { $0.isEmpty }) else {
             throw ToolFailure.problem("Enter a relative file name. Use one slash between folder names.")
@@ -68,7 +86,8 @@ struct ExportPlan: Sendable {
         var claimed = Set<String>()
         var lastNumber: [String: Int] = [:]
         for (index, item) in items.enumerated() {
-            for options in settings {
+            for decision in resolved {
+                let options = decision.settings
                 let codec = options.encoding
                 let sectionName = item.cueName.isEmpty ? "Whole" : Self.clean(item.cueName)
                 let sectionNumber = String(item.cueNumber)
@@ -109,6 +128,17 @@ struct ExportPlan: Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         if clean.hasPrefix("~") { return "_" + clean }
         return clean.isEmpty ? "Untitled" : clean
+    }
+
+    /// Validate a portable pattern without depending on a particular project
+    /// name or preparing any audio. Actual paths are expanded and checked again.
+    static func validatePattern(_ pattern: String) throws {
+        let keys = ["project_name", "track_name", "track_number", "format", "marker_name", "marker_number",
+                    "cue_name", "cue_number", "range_name", "range_number"]
+        let values = Dictionary(uniqueKeysWithValues: keys.map { ($0, "1") })
+        let parts = pattern.components(separatedBy: "/")
+        guard parts.count <= 32 else { throw ToolFailure.problem("Use at most 32 name components.") }
+        for part in parts { _ = try expand(part, values: values) }
     }
 
     private static func expand(_ part: String, values: [String: String]) throws -> String {

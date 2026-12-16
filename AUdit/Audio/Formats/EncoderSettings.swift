@@ -25,6 +25,13 @@ struct EncoderSettings: Equatable, Codable, Sendable {
         }
     }
 
+    enum ConversionQuality: String, Codable, CaseIterable, Sendable {
+        case maximum = "Maximum"
+        case high = "High"
+        case medium = "Medium"
+        case low = "Low"
+    }
+
     enum MP3Mode: String, Codable, CaseIterable, Sendable {
         case variable = "Variable quality"
         case constant = "Constant bitrate"
@@ -39,6 +46,10 @@ struct EncoderSettings: Equatable, Codable, Sendable {
 
     var encoding: AudioEncoding
     var sampleRate = 0
+    // Nil is the original highest-quality conversion and source-tag policy.
+    // Older encoder profiles and saved batch jobs keep both behaviours.
+    var conversionQuality: ConversionQuality?
+    var includePrivateTags: Bool?
     var channels = 0
     var stereoRouting: [StereoRoute]?
     var sampleType = SampleType.source
@@ -110,14 +121,14 @@ struct EncoderSettings: Equatable, Codable, Sendable {
     func prepare(_ clip: AudioClip) throws -> AudioClip {
         try validate()
         var routed = clip
-        let routeStereo = channels == 2 && (stereoRouting != nil || StereoDownmix.needsStereoRemap(clip))
+        let routeStereo = channels == 2 && ((stereoRouting != nil && stereoRouting != [.left, .right]) || StereoDownmix.needsStereoRemap(clip))
         if channels > 0 && (channels != clip.channelCount || routeStereo) {
             let input: TrackFormat = channels == 1 || clip.channelCount == 1 ? .mono : .stereo
             routed = try clip.convertedTrackAudio(from: input, to: channels == 1 ? .mono : .stereo, routing: channels == 2 ? stereoRouting : nil)
         }
         routed = try StereoDownmix.orderedForExport(routed, encoding: encoding)
         var result = try routed.converted(toSampleRate: sampleRate == 0 ? clip.sampleRate : Double(sampleRate),
-                                          channels: routed.channelCount)
+                                          channels: routed.channelCount, quality: conversionQuality ?? .maximum)
         if !includeCues { result.cuePoints = [] }
         if encoding == .wave, includeTags, broadcastMode == .custom, result.sourceFormat == nil {
             result.sourceFormat = .init(fileExtension: "wav", formatID: kAudioFormatLinearPCM,
@@ -128,11 +139,30 @@ struct EncoderSettings: Equatable, Codable, Sendable {
         // FLAC disc layouts and AUdit markers share the tag dictionary. Keep their inclusion tied
         // to the cue setting even when ordinary tags are disabled.
         let cueKeys = [FLACDiscLayout.nativeKey, FLACDiscLayout.textKey, FLACDiscLayout.markerKey, EncodedFileMetadata.flacCueSheetPresent]
+        let privateTags = includePrivateTags ?? includeTags
+        if !privateTags {
+            source.containerTags = source.containerTags.filter {
+                cueKeys.contains($0.key) || (broadcastMode == .custom && $0.key == "bext")
+            }
+            // A raw dictionary can contain unrecognised fields alongside
+            // the supported text. Transfer only known public fields.
+            if includePrivateTags == false { source.metadata = [:] }
+        }
         if !includeTags {
             source.metadata = [:]
-            source.containerTags = source.containerTags.filter { cueKeys.contains($0.key) }
-            source.fileInformation?.values.text = [:]
-            source.fileInformation?.changedFields = []
+            if privateTags {
+                // Legacy title and artist chunks are independent of richer
+                // tag blocks. Patch standard fields inside the latter too.
+                for key in ["LIST", "NAME", "AUTH", "(c) ", "ANNO", "ID3v1"] { source.containerTags[key] = nil }
+                if var info = source.fileInformation {
+                    info.changedFields.formUnion(info.values.text.keys)
+                    info.values.text = [:]
+                    source.fileInformation = info
+                }
+            } else {
+                source.fileInformation?.values.text = [:]
+                source.fileInformation?.changedFields = []
+            }
         }
         if !includeCues {
             for key in cueKeys { source.containerTags.removeValue(forKey: key) }
@@ -166,10 +196,17 @@ struct EncoderSettings: Equatable, Codable, Sendable {
     }
 
     func shouldDither(_ clip: AudioClip, bits: Int) -> Bool {
-        guard dither else { return false }
+        guard dither, !sampleTypes.isEmpty else { return false }
+        if [.wave, .aiff].contains(encoding), floatDepth(for: clip) != nil { return false }
         guard let source = clip.sourceFormat, !source.floatingPoint, source.bits > 0 else { return true }
-        return bits < source.bits || (sampleRate != 0 && Double(sampleRate) != clip.sampleRate)
-            || (channels != 0 && channels != clip.channelCount) || (channels == 2 && stereoRouting != nil)
+        if bits < source.bits || (sampleRate != 0 && Double(sampleRate) != clip.sampleRate) { return true }
+        if channels == 1 { return clip.channelCount > 1 }
+        // A permutation, a copied channel or mono duplication needs no
+        // extra precision. Only a matrix with non-integral weights does.
+        guard channels == 2, clip.channelCount > 1,
+              let matrix = try? StereoDownmix(channels: clip.channelCount, labels: StereoDownmix.labels(clip), manual: stereoRouting)
+        else { return false }
+        return matrix.weights.contains { ($0.0 > 0 && $0.0 < 1) || ($0.1 > 0 && $0.1 < 1) }
     }
 }
 

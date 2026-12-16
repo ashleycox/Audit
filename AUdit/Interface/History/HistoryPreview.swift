@@ -99,6 +99,12 @@ final class HistoryPreview {
         guard !range.isEmpty else { return }
         let offset = playingPassage == passage && self.side != side ? playback.position : nil
         stop()
+        // Switching versions uses the same absolute sample time. Never
+        // restart at zero if the shorter recording has already ended.
+        if let offset, offset >= Double(range.count) / snapshot.historySampleRate {
+            error = "This version ends before the listening position. Choose an earlier Preview Start."
+            return
+        }
         UndoHistoryWindows.stopAuditions(except: self)
         stopDocumentPlayback()
         AnalysisWindows.stopAuditions()

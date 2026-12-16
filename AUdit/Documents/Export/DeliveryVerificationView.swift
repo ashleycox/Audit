@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DeliveryVerificationView: View {
     let options: MultipleExportOptions
+    let correct: (AudioEncoding, ExportCorrection) -> Void
     let returnToSource: (DeliveryVerification.Report) -> Void
     @State private var selection: URL?
     @FocusState private var listFocused: Bool
@@ -55,6 +56,11 @@ struct DeliveryVerificationView: View {
                 Text(report.displayPath).fontWeight(.medium).textSelection(.enabled)
                 ForEach(report.findings.indices, id: \.self) { index in
                     Text(report.findings[index].message).textSelection(.enabled)
+                }
+                let corrections = Set(report.findings.map(\.correction))
+                ForEach(ExportCorrection.allCases.filter(corrections.contains), id: \.self) { target in
+                    Button("Edit " + target.rawValue) { correct(report.expectation.encoding, target) }
+                        .accessibilityIdentifier("export.fix." + target.field).disabled(options.job.running)
                 }
                 if let reading = report.reading {
                     Text(measurements(reading)).monospacedDigit().textSelection(.enabled)

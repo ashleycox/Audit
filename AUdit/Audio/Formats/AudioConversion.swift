@@ -2,12 +2,13 @@ import AVFAudio
 import Synchronization
 
 extension AudioClip {
-    func converted(toSampleRate rate: Double, channels: Int) throws -> AudioClip {
+    func converted(toSampleRate rate: Double, channels: Int,
+                   quality: EncoderSettings.ConversionQuality = .maximum) throws -> AudioClip {
         if rate == sampleRate, channels == channelCount { return self }
         guard rate.isFinite, rate > 0, rate <= Double(UInt32.max), channels > 0, channels <= Int(UInt16.max),
               channelCount <= Int(UInt16.max) else { throw AudioEditError.invalidFormat }
         guard let output = AVAudioFormat.interleavedPCM(rate: rate, channels: channels) else { throw AudioEditError.invalidFormat }
-        let reader = try ConvertedPCMReader(clip: self, format: output)
+        let reader = try ConvertedPCMReader(clip: self, format: output, quality: quality)
         let buffer = try reader.makeBuffer()
         let spool = try AudioSpool(sampleRate: rate, channels: channels)
         while try reader.read(into: buffer) {
@@ -52,7 +53,7 @@ final class ConvertedPCMReader {
     private let block: Int
     private var finished = false
 
-    init(clip: AudioClip, format: AVAudioFormat) throws {
+    init(clip: AudioClip, format: AVAudioFormat, quality: EncoderSettings.ConversionQuality = .maximum) throws {
         guard let input = AVAudioFormat.interleavedPCM(rate: clip.sampleRate, channels: clip.channelCount),
               let converter = AVAudioConverter(from: input, to: format) else { throw AudioEditError.invalidFormat }
         self.clip = clip
@@ -61,7 +62,12 @@ final class ConvertedPCMReader {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: UInt32(block)),
               buffer.mutableAudioBufferList.pointee.mBuffers.mData != nil else { throw AudioEditError.invalidFormat }
         cursor = ConversionCursor(buffer: buffer)
-        converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        converter.sampleRateConverterQuality = switch quality {
+        case .maximum: AVAudioQuality.max.rawValue
+        case .high: AVAudioQuality.high.rawValue
+        case .medium: AVAudioQuality.medium.rawValue
+        case .low: AVAudioQuality.low.rawValue
+        }
         converter.downmix = true
     }
 

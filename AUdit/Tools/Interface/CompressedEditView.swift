@@ -51,6 +51,8 @@ struct CompressedEditView: View {
     }
 
     var body: some View {
+        let plan = self.plan
+        let preview = try? plan.get()
         VStack(alignment: .leading, spacing: 12) {
             Text("Trim and Join").font(.headline).accessibilityAddTraits(.isHeader)
             Picker("Output method", selection: $method) {
@@ -61,7 +63,14 @@ struct CompressedEditView: View {
             List(Array(entries.enumerated()), id: \.element.id, selection: Binding<Int?>(get: { index }, set: {
                 if let value = $0, entries.indices.contains(value) { index = value }
             })) { i, item in
-                Text("\(i + 1). \(item.source.url.lastPathComponent) · \(item.start) to \(item.end)").tag(i)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(i + 1). \(item.source.url.lastPathComponent)")
+                    if let piece = preview?.pieces[i] {
+                        Text(piece.boundaries).monospacedDigit().font(.callout)
+                    } else {
+                        Text("\(item.start) to \(item.end)").font(.callout)
+                    }
+                }.accessibilityElement(children: .combine).tag(i)
             }.frame(minHeight: 68).accessibilityLabel("Passages in output order")
             if entries.indices.contains(index) {
                 let entry = entries[index]
@@ -96,7 +105,7 @@ struct CompressedEditView: View {
             case .failure(let error): Text(error.localizedDescription).foregroundStyle(.red).textSelection(.enabled)
             case .success(let edit):
                 let piece = edit.pieces[index]
-                Text("Actual range \(piece.audio.lowerBound) to \(piece.audio.upperBound). Total \(edit.frames) frames. \(edit.output.fileExtension.uppercased()), \(edit.cues.count) markers.")
+                Text("Output starts at frame \(piece.outputStart). Total \(edit.frames) frames. \(edit.output.fileExtension.uppercased()), \(edit.cues.count) markers.")
                     .textSelection(.enabled)
                 if method == .copy {
                     Text("Separate ranges round inwards. Outer packets may hold sound beyond the audible trim. For private material, use Exact PCM.")
@@ -110,7 +119,7 @@ struct CompressedEditView: View {
                 Spacer()
                 Button("Save New File…") {
                     if case .success(let edit) = plan { save(edit) }
-                }.keyboardShortcut(.defaultAction).disabled(job.running || (try? plan.get()) == nil)
+                }.keyboardShortcut(.defaultAction).disabled(job.running || preview == nil)
             }
         }
         .padding(16).frame(minWidth: 520, minHeight: 468)

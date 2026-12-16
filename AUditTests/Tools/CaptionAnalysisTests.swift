@@ -410,3 +410,119 @@ extension CaptionAnalysisTests {
         #expect(offset.movieTime(sample: 96000, clock: 48000) == 1)
     }
 }
+
+extension CaptionAnalysisTests {
+    @Test func deliveryChecksMatchTheFileAndLeaveCaptionDataUntouched() async throws {
+        let host = AudioLandmark(kind: .transcript, range: 0..<1_200, text: "On air", sourceLabel: "Presenter", translation: "En direct")
+        let child = AudioLandmark(kind: .transcript, range: 100..<900, text: "Live", translation: "Direct")
+        let next = AudioLandmark(kind: .sound, range: 1_220..<4_000, text: "applause")
+        let rows = [host, child, next]
+        let original = try CaptionFile.contents(rows, rate: 1_000, format: .srt, language: .bilingual)
+        var rules = CaptionDelivery()
+        rules.lines = 1
+        rules.characters = 12
+        rules.maximum = 2
+        rules.clock = .pal
+        let issues = try await rules.check(rows, rate: 1_000, language: .bilingual)
+        #expect(Set(issues.filter { $0.row == host.id }.map(\.rule)) == [.length, .lines, .speed])
+        #expect(Set(issues.filter { $0.row == child.id }.map(\.rule)) == [.brief, .lines, .overlap, .grid])
+        #expect(Set(issues.filter { $0.row == next.id }.map(\.rule)) == [.long, .gap, .grid])
+        #expect(Set(issues.map(\.id)).count == issues.count)
+        #expect(try CaptionFile.contents(rows, rate: 1_000, format: .srt, language: .bilingual) == original)
+        rules.speakers = false
+        let noSpeakers = try await rules.check(rows, rate: 1_000, language: .bilingual)
+        #expect(noSpeakers.filter { $0.row == host.id }.map(\.rule) == [.lines])
+        let file = try CaptionFile.contents(rows, rate: 1_000, format: .vtt, language: .bilingual, speakers: false)
+        #expect(file.contains("On air\nEn direct") && !file.contains("Presenter"))
+    }
+
+    @Test func deliveryFlagsMissingTranslationAndOutOfRangeTimes() async throws {
+        let rows = [AudioLandmark(kind: .transcript, range: 80..<1_200, text: "Hello"),
+                    AudioLandmark(kind: .transcript, range: 2_000..<8_000, text: "Goodbye")]
+        let issues = try await CaptionDelivery().check(rows, rate: 1_000, language: .translated, ends: [rows[1].id: 6_000])
+        #expect(issues.map(\.rule) == [.empty, .bounds])
+        #expect(throws: (any Error).self) { try CaptionFile.contents(rows, rate: 1_000, format: .srt, language: .translated) }
+    }
+
+    @MainActor @Test func captionReportProvidesIndependentNavigationAndAdvisoryExport() async throws {
+        let rows = [AudioLandmark(kind: .transcript, range: 300..<910, text: "Welcome to the studio.", sourceLabel: "Host"),
+                    AudioLandmark(kind: .transcript, range: 860..<2_400, text: "Good morning.", sourceLabel: "Guest")]
+        let delivery = CaptionDelivery()
+        let issues = try await delivery.check(rows, rate: 1_000, language: .original)
+        let check = CaptionCheck(rows: rows, rate: 1_000, language: .original, format: .srt, delivery: delivery, issues: issues)
+        var located: UUID?
+        var exported = false
+        let view = CaptionCheckView(check: check, current: true, play: { _ in }, locate: { located = $0 }, export: { exported = true })
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        window.title = "Caption Delivery"
+        defer { window.close() }
+        for (appearance, width, suffix) in [(NSAppearance.Name.aqua, 550, ""), (.darkAqua, 720, "-dark")] {
+            window.setContentSize(.init(width: width, height: 480))
+            try captureQualityWindow(window, name: "caption-delivery" + suffix, appearance: appearance)
+        }
+        func press(_ name: String) throws {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let action = try #require(InterfaceShortcuts().controls(in: window).first {
+                CaptionCheckView.targets.contains($0.target) && ShortcutTarget(id: $0.target.id)?.title.hasSuffix(" › captionCheck." + name + " — Activate") == true
+            })
+            #expect(action.enabled)
+            #expect(action.perform())
+        }
+        try press("next")
+        try press("next")
+        try press("show")
+        #expect(located == rows[1].id)
+        try press("export")
+        #expect(exported)
+    }
+
+    @MainActor @Test func captionDefaultsAreSearchableAndCanBeChangedIndependently() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        #expect(CaptionDelivery(defaults: defaults) == CaptionDelivery())
+        defaults.set("vtt", forKey: "caption.format")
+        defaults.set(false, forKey: "caption.speakers")
+        let actual = CaptionDelivery(defaults: defaults)
+        #expect(actual.format == .vtt && !actual.speakers)
+        let entries = SettingEntry.catalogue(in: defaults)
+        #expect(SettingEntry.captionEntries.allSatisfy { entry in entries.contains { $0.key == entry.key } })
+        let view = Form { CaptionDeliverySettings() }.formStyle(.grouped).defaultAppStorage(defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 520, height: 540))
+        try captureQualityWindow(window, name: "caption-delivery-settings", appearance: .aqua)
+        window.setContentSize(.init(width: 680, height: 540))
+        try captureQualityWindow(window, name: "caption-delivery-settings-dark", appearance: .darkAqua)
+    }
+}
+
+extension CaptionAnalysisTests {
+    @MainActor @Test func textAndTimingCanBeUndoneWithoutChangingSamples() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let clip = try AudioClip.silence(frames: 8_000, sampleRate: 8_000, channels: 1)
+        let document = SoundDocument()
+        defer { document.close(); defaults.removePersistentDomain(forName: domain) }
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        document.waveform = EditorSession(clip: clip, displayName: "Interview", speech: speech, defaults: defaults, audio: SilentPlayback())
+        let model = AnalysisWorkspace(document: document, defaults: defaults, transport: SilentPlayback())
+        let old = AudioLandmark(kind: .transcript, range: 10..<3_500, text: "Eve")
+        model.editCaptions([old])
+        var corrected = old
+        corrected.correct("Eva")
+        model.editCaptions([corrected])
+        #expect(model.undoLabel == "Undo Correct Caption Text")
+        var moved = corrected
+        moved.range = 55..<3_500
+        model.editCaptions([moved])
+        #expect(model.undoLabel == "Undo Change Caption Timing")
+        model.undoAnalysis()
+        #expect(model.results.captions == [corrected])
+        model.undoAnalysis()
+        #expect(model.results.captions == [old])
+        #expect(document.waveform?.clip.sampleIdentity == clip.sampleIdentity)
+    }
+}

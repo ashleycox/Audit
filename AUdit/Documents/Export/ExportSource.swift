@@ -1,6 +1,6 @@
 import Foundation
 
-enum ExportTimeRange: String, CaseIterable, Hashable, Sendable {
+enum ExportTimeRange: String, Codable, CaseIterable, Hashable, Sendable {
     case entire = "Whole duration"
     case brackets = "Between brackets"
     case cues = "Between markers"

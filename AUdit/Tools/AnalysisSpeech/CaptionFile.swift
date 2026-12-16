@@ -4,29 +4,38 @@ enum CaptionFile {
     enum Format: String, CaseIterable { case srt, vtt }
     enum Language: String, CaseIterable { case original, translated, bilingual }
 
+    static func render(_ row: AudioLandmark, language: Language, speakers: Bool) throws -> String {
+        let source = row.kind == .sound ? "[\(row.text)]" : row.text
+        let lines: [String]
+        switch language {
+        case .original: lines = [source]
+        case .translated, .bilingual:
+            if row.kind == .sound { lines = [source] }
+            else {
+                guard let translation = row.translation, !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ToolFailure.problem("Translate or correct all spoken captions before exporting a translated file.")
+                }
+                lines = language == .bilingual ? [source, translation] : [translation]
+            }
+        }
+        // A source label on its own is not a caption. Keep missing wording
+        // visible to delivery checks even when the row has a speaker name.
+        if language != .translated || row.kind == .sound {
+            guard !row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        }
+        let attributed = speakers ? lines.map(row.attributedToSource) : lines
+        return attributed.flatMap { $0.split(whereSeparator: \.isNewline) }.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     static func contents(_ rows: [AudioLandmark], rate: Double, format: Format,
-                         language: Language = .original) throws -> String {
+                         language: Language = .original, speakers: Bool = true) throws -> String {
         guard rate.isFinite, rate > 0 else { throw AudioEditError.invalidFormat }
         var entries: [String] = []
         for row in rows.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where row.kind == .transcript || row.kind == .sound {
             try Task.checkCancellation()
             guard row.range.lowerBound >= 0, !row.range.isEmpty else { throw AudioEditError.invalidRange }
-            let source = row.kind == .sound ? "[\(row.text)]" : row.text
-            let lines: [String]
-            switch language {
-            case .original: lines = [source]
-            case .translated, .bilingual:
-                if row.kind == .sound { lines = [source] }
-                else {
-                    guard let translation = row.translation, !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        throw ToolFailure.problem("Translate or correct all spoken captions before exporting a translated file.")
-                    }
-                    lines = language == .bilingual ? [source, translation] : [translation]
-                }
-            }
-            let attributed = lines.map(row.attributedToSource)
-            let content = attributed.flatMap { $0.split(whereSeparator: \.isNewline) }.map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }.joined(separator: "\n")
+            let content = try render(row, language: language, speakers: speakers)
             guard !content.isEmpty else { continue }
             // Caption formats use millisecond timestamps. Convert the frame boundaries only after
             // checking the source rate and interval.
@@ -53,8 +62,8 @@ enum CaptionFile {
     }
 
     @concurrent static func write(_ rows: [AudioLandmark], rate: Double, format: Format,
-                                  language: Language, to url: URL) async throws {
-        let content = try contents(rows, rate: rate, format: format, language: language)
+                                  language: Language, speakers: Bool = true, to url: URL) async throws {
+        let content = try contents(rows, rate: rate, format: format, language: language, speakers: speakers)
         try Task.checkCancellation()
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }

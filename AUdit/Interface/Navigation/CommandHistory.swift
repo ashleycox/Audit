@@ -23,8 +23,9 @@ import Foundation
         self.project = project
         personal = Self.pins(application.string(forKey: Self.personalKey))
         additions = Self.pins(project?.explicitValues[Self.projectKey] as? String)
-        searches = Array((application.stringArray(forKey: Self.queriesKey) ?? []).prefix(10))
-        recent = Array((application.stringArray(forKey: Self.commandsKey) ?? []).prefix(10))
+        let enabled = WorkPrivacy.enabled(WorkPrivacy.commands, in: project?.defaults ?? application)
+        searches = enabled ? Array((application.stringArray(forKey: Self.queriesKey) ?? []).prefix(10)) : []
+        recent = enabled ? Array((application.stringArray(forKey: Self.commandsKey) ?? []).prefix(10)) : []
     }
 
     private static func pins(_ encoded: String?) -> Set<String> {
@@ -42,6 +43,7 @@ import Foundation
     }
 
     func remember(_ command: EditorCommand, query: String) {
+        guard WorkPrivacy.enabled(WorkPrivacy.commands, in: project?.defaults ?? application) else { return }
         func adding(_ value: String, to values: [String]) -> [String] {
             [value] + values.filter { $0.caseInsensitiveCompare(value) != .orderedSame }.prefix(9)
         }

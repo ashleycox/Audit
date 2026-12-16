@@ -112,15 +112,17 @@ extension RecordingSession: DictationCapture {
                 try Task.checkCancellation()
                 phase = .recording
                 editor.dictationStatus("Recording")
-                editor.speech.resetMeterAnnouncements()
+                editor.speech.beginRecording()
                 ticker = Task { [weak self, weak editor] in
                     while !Task.isCancelled {
                         guard let self, let editor else { return }
                         let progress = await input.dictationProgress()
                         let readings = await input.meterReadings()
                         self.liveCaption = await input.liveCaptionText()
-                        self.liveWarnings = await input.liveInputWarnings()
+                        let warnings = await input.liveInputWarnings()
                         guard !Task.isCancelled else { return }
+                        self.liveWarnings = warnings
+                        editor.speech.inputWarnings(warnings)
                         self.peak = progress.peak
                         if let readings { self.meters.update(readings) }
                         self.recordingSeconds = progress.seconds
@@ -184,6 +186,7 @@ extension RecordingSession: DictationCapture {
     func stop(in editor: EditorSession, audition: EditorCommand? = nil, warning: String? = nil,
               afterTake: (@MainActor (EditorSession) -> Void)? = nil) {
         guard phase == .recording || phase == .paused else { return }
+        if let warning { editor.speech.recordingFault(warning) }
         phase = .finishing
         ticker?.cancel()
         let prior = operation

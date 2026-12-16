@@ -573,3 +573,69 @@ extension ProjectPreferencesTests {
         #expect(dictionary[portable] as? String == "parameters")
     }
 }
+
+extension ProjectPreferencesTests {
+    @Test func privateCommandUseNeitherRevealsNorReplacesPersonalSearches() throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        CommandHistory(application: app).remember(.trim, query: "personal search")
+        let prefs = ProjectPreferences(application: app, suite: domain)
+        prefs.defaults.set(false, forKey: WorkPrivacy.commands)
+        let privateHistory = CommandHistory(application: app, project: prefs)
+        privateHistory.remember(.cut, query: "discarded remark")
+        #expect(privateHistory.searches.isEmpty && privateHistory.recent.isEmpty)
+        let publicHistory = CommandHistory(application: app)
+        #expect(publicHistory.searches == ["personal search"])
+        #expect(publicHistory.recent == [EditorCommand.trim.rawValue])
+        #expect(prefs.explicitValues[WorkPrivacy.commands] as? Bool == false)
+    }
+
+    @Test func recordingOptOutStripsTextWithoutLosingWarningLocations() throws {
+        let rows = RecordingHistory.Entry.Kind.allCases.map {
+            RecordingHistory.Entry(kind: $0, range: 12..<17, text: $0.rawValue, source: "Input", channelRange: 0..<1)
+        }
+        let original = RecordingHistory(sampleRate: 48000, entries: rows, language: "en")
+        let data = try JSONEncoder().encode(original.retained(analysis: false))
+        let result = try JSONDecoder().decode(RecordingHistory.self, from: data)
+        #expect(result.language == nil)
+        #expect(result.entries == rows.filter { ![.caption, .sound].contains($0.kind) })
+        #expect(original.retained(analysis: true).entries == rows)
+    }
+
+    @Test func projectPrivacyDisplaysAndSavesIndependentChoices() throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        let prefs = ProjectPreferences(application: app, suite: domain)
+        let session = TimelineSession(speech: EditorSpeech(post: { _, _ in }), preferences: prefs)
+        let clip = try AudioClip(samples: [[0, 0.1, -0.1]], sampleRate: 48000)
+        session.load(LayeredSound.project(from: clip, name: "audit-demo", defaults: prefs.defaults))
+        prefs.defaults.set(true, forKey: ProjectListeningPreview.preferenceKey)
+        prefs.defaults.set(false, forKey: WorkPrivacy.analysis)
+        let navigation = SettingsNavigation(defaults: prefs.defaults, project: prefs)
+        navigation.attach(session)
+        #expect(PrivacyReview.inventory(session.project).contains("1 source file"))
+        let reopened = ProjectPreferences(application: app, suite: domain)
+        reopened.load(session.project.preferences)
+        #expect(!WorkPrivacy.enabled(WorkPrivacy.analysis, in: reopened.defaults))
+        #expect(WorkPrivacy.enabled(WorkPrivacy.commands, in: reopened.defaults))
+        #expect(reopened.defaults.bool(forKey: ProjectListeningPreview.preferenceKey))
+        #expect(WorkPrivacy.enabled(WorkPrivacy.analysis, in: app))
+        #expect(!app.bool(forKey: ProjectListeningPreview.preferenceKey))
+        try inspectEditSheet(PrivacyReview(navigation: navigation), "privacy", 620, 630)
+        try inspectEditSheet(PrivacyReview(navigation: navigation), "privacy-compact", 530, 420)
+
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(PrivacyReview(navigation: navigation)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = PrivacyReview.scope
+        window.contentView?.layoutSubtreeIfNeeded()
+        let actions = InterfaceShortcuts().controls(in: window)
+        let preview = try #require(actions.first { $0.target.title.contains("Include listening preview") })
+        #expect(preview.perform())
+        #expect(!prefs.defaults.bool(forKey: ProjectListeningPreview.preferenceKey))
+        #expect(reopened.defaults.bool(forKey: ProjectListeningPreview.preferenceKey))
+        #expect(app.object(forKey: ProjectListeningPreview.preferenceKey) == nil)
+    }
+}

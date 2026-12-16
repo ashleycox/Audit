@@ -32,6 +32,9 @@ struct EncoderOption: Identifiable {
             fields.append(.init("encoder.sampleRate", "Sample rate", \.sampleRate, aliases: "Hz frequency") {
                 $0 == 0 ? "Match sound" : $0.formatted() + " Hz"
             })
+            fields.append(.init("encoder.resampling", "Resampling quality", \.conversionQuality, aliases: "conversion") {
+                ($0 ?? .maximum).rawValue
+            })
         }
         fields.append(.init("encoder.channels", "Channels", \.channels, aliases: "mono stereo layout") {
             $0 == 0 ? "Match sound" : $0 == 1 ? "Mono" : "Stereo"
@@ -79,6 +82,8 @@ struct EncoderOption: Identifiable {
     // identifier lets search direct focus to that prerequisite.
     func prerequisite(in settings: EncoderSettings) -> (id: String, message: String)? {
         switch id {
+        case "encoder.resampling" where settings.sampleRate == 0:
+            ("encoder.sampleRate", "Choose a sample rate to set resampling quality.")
         case "encoder.broadcastClock" where !settings.includeTags, "encoder.broadcastStart" where !settings.includeTags:
             ("encoder.includeTags", "Turn on Include text tags to set the Broadcast WAV clock.")
         case "encoder.broadcastStart" where settings.broadcastMode != .custom:

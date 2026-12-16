@@ -7,6 +7,9 @@ struct StagedEdit: Identifiable, Sendable {
         case gain(Double)
         case roomTone(AudioClip)
         case repair(AnalysisClippingRepair.Target)
+        // Metadata only. Reconstructing this on a different revision
+        // requires an explicit request in the review window.
+        case unavailable(ProjectEditReview.Decision.Treatment)
     }
 
     struct ClipTarget: Codable, Sendable {
@@ -32,7 +35,7 @@ struct StagedEdit: Identifiable, Sendable {
     var adjustable: Bool {
         switch action {
         case .cut, .gain: true
-        case .repair, .roomTone: false
+        case .repair, .roomTone, .unavailable: false
         }
     }
     var included = true
@@ -42,6 +45,14 @@ struct StagedEdit: Identifiable, Sendable {
         case .cut: "Cut and close gap"
         case .gain(let level): "Gain " + level.formatted() + " dB"
         case .roomTone: "Replace with room tone"
+        case .unavailable(let treatment):
+            switch treatment {
+            case .cut: "Cut and close gap"
+            case .gain(let gain): "Gain " + gain.formatted() + " dB"
+            case .roomTone: "Replace with room tone"
+            case .click: "Repair click"
+            case .repair: "Repair clipping"
+            }
         case .repair(let repair): repair.impulse ? "Repair click" : "Repair clipping"
         }
     }
@@ -131,6 +142,7 @@ enum StagedEditRender {
                 case .roomTone(let tone):
                     let replacement = try fittedTone(tone, replacing: clip, range: edit.range, channels: edit.channels)
                     clip = try keepTiming(in: clip, range: edit.range, with: replacement)
+                case .unavailable: throw AudioEditError.invalidRange
                 case .repair(let target):
                     let audio = try target.applying(to: clip, in: edit.range)
                     clip = try keepTiming(in: clip, range: edit.range, with: audio)
@@ -176,7 +188,7 @@ enum StagedEditRender {
                 case .roomTone(let tone): audio = try fittedTone(tone, replacing: clip, range: range, channels: edit.channels)
                 case .repair(let repair):
                     audio = try repair.applying(to: clip, in: range)
-                case .cut, .gain: throw AudioEditError.invalidRange
+                case .cut, .gain, .unavailable: throw AudioEditError.invalidRange
                 }
                 // Write updated audio under a new asset ID before redirecting this clip. Other occurrences can still
                 // reference the original asset.

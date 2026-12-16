@@ -440,3 +440,75 @@ struct EncoderSettingsTests {
         }
     }
 }
+
+extension EncoderSettingsTests {
+    private func taggedSource() throws -> AudioClip {
+        let left = (0..<48_000).map { Float(sin(Double($0) * 0.04) * 0.6) }
+        let right = (0..<48_000).map { Float(sin(Double($0) * 0.08) * 0.15) }
+        let silence = [Float](repeating: 0, count: left.count)
+        var clip = try AudioClip(samples: [right, silence, left, silence], sampleRate: 48_000)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="))
+        var info = EmbeddedSoundInfo()
+        info.update(.init(text: ["TITLE": ["Reading"]], artwork: png, mime: "image/png"))
+        clip.sourceFormat = .init(fileExtension: "wav", formatID: kAudioFormatLinearPCM, bits: 24,
+                                  floatingPoint: false, metadata: [:], containerTags: ["cart": Data("demo".utf8)])
+        clip.sourceFormat?.fileInformation = info
+        clip.cuePoints = [.init(frame: 24_000, name: "Verse")]
+        return clip
+    }
+
+    @Test(arguments: [AudioEncoding.wave, .flac, .aac])
+    func exportMapsAndResamplesOnceAndKeepsPortableMetadata(_ codec: AudioEncoding) throws {
+        try withDirectory { folder in
+            let clip = try taggedSource()
+            let original = folder.appending(path: "audit-demo.wav")
+            try AudioFiles.write(clip, to: original, encoding: .wave)
+            let source = try AudioFiles.read(original)
+            #expect(source.sourceFormat?.bits == 24 && source.channelCount == 4)
+            var settings = EncoderSettings(encoding: codec, sampleRate: 44_100, conversionQuality: .high,
+                                           channels: 2, stereoRouting: [.right, .off, .left, .off])
+            if codec != .aac { settings.sampleType = .int16; settings.dither = true }
+            var policy = ExportMetadataPolicy()
+            policy[.privateTags] = .omit
+            let resolved = policy.resolve(settings, source: .waveform(source, 0..<0, []))
+            let output = folder.appending(path: "converted." + codec.fileExtension)
+            try AudioFiles.write(source, to: output, settings: resolved.settings)
+            let decoded = try AudioFiles.read(output)
+            #expect(decoded.channelCount == 2 && decoded.sampleRate == 44_100)
+            #expect(decoded.frameCount == 44_100)
+            if codec != .aac { #expect(decoded.sourceFormat?.bits == 16) }
+            let channels = decoded.interleaved(4_000..<5_000)
+            let left = stride(from: 0, to: channels.count, by: 2).map { abs(channels[$0]) }.max() ?? 0
+            let right = stride(from: 1, to: channels.count, by: 2).map { abs(channels[$0]) }.max() ?? 0
+            #expect(abs(left - 0.6) < 0.03 && abs(right - 0.15) < 0.03)
+            #expect(decoded.sourceFormat?.containerTags["cart"] == nil)
+            #expect(decoded.sourceFormat?.fileInformation?.values.text["TITLE"] == ["Reading"])
+            #expect(decoded.sourceFormat?.fileInformation?.values.artwork == clip.sourceFormat?.fileInformation?.values.artwork)
+            #expect(decoded.cueFrames == [22_050])
+        }
+    }
+
+    @Test func noDitherForChannelCopiesAtTheOriginalPrecision() throws {
+        let clip = try taggedSource()
+        var settings = EncoderSettings(encoding: .wave, channels: 2, stereoRouting: [.left, .off, .right, .off], dither: true)
+        #expect(!settings.shouldDither(clip, bits: 24))
+        settings.stereoRouting = [.left, .right, .left, .right]
+        #expect(settings.shouldDither(clip, bits: 24))
+        settings.sampleType = .float32
+        #expect(!settings.shouldDither(clip, bits: 32))
+    }
+
+    @Test func askingAboutUnsupportedFieldsNeverSilentlyOverridesPreserve() throws {
+        let source = ExportSource.waveform(try taggedSource(), 0..<0, [])
+        var rules = ExportMetadataPolicy()
+        rules[.markers] = .ask
+        rules[.unsupported] = .ask
+        rules[.privateTags] = .omit
+        let settings = EncoderSettings(encoding: .opus)
+        #expect(rules.resolve(settings, source: source).questions.contains(.markers))
+        let blocked = rules.resolve(settings, source: source, answers: [.markers: true, .unsupported: true])
+        #expect(blocked.blocked && !blocked.warnings.isEmpty)
+        let omitted = rules.resolve(settings, source: source, answers: [.markers: false])
+        #expect(omitted.questions.isEmpty && omitted.issue == nil && !omitted.settings.includeCues)
+    }
+}

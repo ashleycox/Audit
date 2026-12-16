@@ -31,7 +31,7 @@ import Foundation
     ]
 
     static func isStable(_ id: String) -> Bool {
-        ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
+        id.hasPrefix("captionCheck.") || ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
          "generator.length", "generator.toneChannels", "generator.relativePhase"].contains(id) ||
             id == "meter.example" || id.hasPrefix("storage.") || ["history.restore", "history.archive", "history.reveal", "recording.reviewTake"].contains(id) ||
             id.hasPrefix("recordPath.") || id == "recording.warningType" || id.hasPrefix("equipment.") || id.hasPrefix("calibration.") ||
@@ -76,6 +76,6 @@ import Foundation
             result.insert(.init(kind: "control", context: scope, name: "generator.toneChannels", action: "Activate", label: "Channel signals"))
             result.insert(.init(kind: "control", context: scope, name: "generator.relativePhase", action: "Focus", label: "Phase per channel (degrees)"))
         }
-        return result
+        return result.union(CaptionCheckView.targets)
     }
 }

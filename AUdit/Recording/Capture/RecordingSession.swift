@@ -140,6 +140,7 @@ actor RecordingSession {
     private var folder: URL?
     private var captureUse: TakeUse?
     private var keepHistory = true
+    private var keepAnalysis = true
     private var maximumPeak: Float = 0
     private var overloadWarnings = 0
     private var finishing = false
@@ -367,6 +368,7 @@ actor RecordingSession {
             self.aggregate = hardware
             self.folder = destination
             self.captureUse = reservation
+            keepAnalysis = WorkPrivacy.enabled(WorkPrivacy.analysis, in: defaults)
             keepHistory = defaults.object(forKey: "keepRecordingHistory") as? Bool ?? true
             maximumPeak = 0
             overloadWarnings = 0
@@ -583,7 +585,7 @@ actor RecordingSession {
                 recorded.language = language
                 history = recorded
                 if keepHistory {
-                    do { try JSONEncoder().encode(recorded).write(to: RecordingHistory.location(in: folder), options: .atomic) }
+                    do { try JSONEncoder().encode(recorded.retained(analysis: keepAnalysis)).write(to: RecordingHistory.location(in: folder), options: .atomic) }
                     catch { historyWarning = "The audio was recorded, but its recording history could not be saved. " + error.localizedDescription }
                 }
             }

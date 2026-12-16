@@ -266,8 +266,8 @@ enum AudioFiles {
         } else {
             try EncodedFileMetadata.apply(tags, to: staging, encoding: encoding)
         }
-        try clip.sourceFormat?.fileInformation?.write(to: staging, transferring: !sameContainer || tags.isEmpty || !options.includeTags)
-        if !options.includeArtwork && options.includeTags &&
+        try clip.sourceFormat?.fileInformation?.write(to: staging, transferring: !sameContainer || tags.isEmpty || !options.includeTags || options.includePrivateTags == false)
+        if !options.includeArtwork && (options.includePrivateTags ?? options.includeTags) &&
             (tags.keys.contains(where: { ["ID3 ", "id3 ", "ID3v2", "udta", "FLAC tags", "Ogg comments"].contains($0) })
                 || ([AudioEncoding.opus, .vorbis].contains(encoding) && clip.sourceFormat?.containerTags["Ogg comments"] != nil)) {
             try EmbeddedSoundInfo.removeArtwork(from: staging)

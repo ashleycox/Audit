@@ -70,6 +70,10 @@ extension SettingEntry {
     }
 
     func display(_ value: Any?) -> String {
+        if key == ExportSetup.key {
+            guard let data = value as? Data, let setups = try? ExportSetup.decode(data) else { return "Unavailable" }
+            return setups.isEmpty ? "No setups" : setups.map { $0.name + " · " + $0.description }.joined(separator: "\n")
+        }
         if key == WaveformWindowLayout.toolbar {
             guard let data = value as? Data, let items = try? JSONDecoder().decode([String].self, from: data) else { return "Default toolbar" }
             return items.compactMap { EditorCommand(rawValue: $0)?.title }.joined(separator: ", ")

@@ -157,7 +157,7 @@ extension TimelineSession {
                 self.recording = !checking
                 self.checkingInputs = checking
                 self.monitorStatus = nil
-                self.speech.resetMeterAnnouncements()
+                self.speech.beginRecording()
                 self.status = checking ? "Checking inputs" : "Recording"
                 self.recordTask = Task { [weak self] in
                     while !Task.isCancelled {
@@ -170,7 +170,10 @@ extension TimelineSession {
                             self.playbackPeakHold.input.announce(to: self.speech)
                         }
                         self.liveCaption = await capture.liveCaptionText()
-                        self.liveWarnings = await capture.liveInputWarnings()
+                        let warnings = await capture.liveInputWarnings()
+                        guard !Task.isCancelled, self.recording || self.checkingInputs else { return }
+                        self.liveWarnings = warnings
+                        self.speech.inputWarnings(warnings)
                         self.inputPeak = progress.peak
                         self.trackLevels = self.playbackPeakHold.input.current.values
                         self.recordingSeconds = progress.seconds
@@ -219,6 +222,7 @@ extension TimelineSession {
 
     func finishRecording(warning: String? = nil) {
         guard recording else { return }
+        if let warning { speech.recordingFault(warning) }
         closeLiveEditors()
         recordTask?.cancel()
         recording = false

@@ -27,12 +27,13 @@ struct UndoHistoryBrowser: View {
                 VStack(alignment: .leading, spacing: 12) {
                     UndoHistoryVersion(title: model.isComparing ? "Selected Version" : "Current Version", name: selected.name,
                                        id: selected.id, snapshot: snapshot, duration: model.comparisonDuration,
-                                       passage: model.passage, playbackTime: model.preview.side == (model.isComparing ? .selected : .current) ? model.preview.playbackTime : nil)
+                                       passage: model.passage, playbackTime: model.preview.playbackTime)
                     if model.isComparing, let current = model.current, let snapshot = model.currentSnapshot {
                         UndoHistoryVersion(title: "Current Version", name: current.name, id: current.id, snapshot: snapshot,
                                            duration: model.comparisonDuration, passage: model.passage,
-                                           playbackTime: model.preview.side == .current ? model.preview.playbackTime : nil)
+                                           playbackTime: model.preview.playbackTime)
                     }
+                    HistoryChangeSummary(model: model)
                     UndoHistoryPreviewControls(model: model)
                 }
                 .padding(20)
@@ -43,6 +44,10 @@ struct UndoHistoryBrowser: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
+                    Button("Open Copy", action: model.openCopy)
+                        .disabled(!model.canOpenCopy)
+                        .helpTag("Open the selected version as an unsaved document. Keep the current version and its history.")
+                        .accessibilityIdentifier("history.openCopy")
                     Button("Restore Version", action: model.restoreSelected)
                         .buttonStyle(.borderedProminent)
                         .disabled(!model.canRestore)
@@ -66,5 +71,21 @@ struct UndoHistoryBrowser: View {
         if !model.documentReady { return "Preview and restore are unavailable while the editor is busy." }
         if model.isComparing && !model.history.canRestore { return "Restore will be available when the current edit finishes." }
         return model.restoreHint
+    }
+}
+
+/// Keep document comparisons independent of the playback display clock.
+/// Only a change to the versions themselves needs to recompare clips.
+private struct HistoryChangeSummary: View {
+    let model: UndoHistoryBrowserModel
+
+    var body: some View {
+        if let difference = model.difference {
+            let summary = difference.summary
+            Text(summary).font(.callout.monospacedDigit())
+                .accessibilityLabel("Change from current to selected version")
+                .accessibilityValue(summary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

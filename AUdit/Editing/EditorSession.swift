@@ -644,7 +644,7 @@ final class EditorSession {
                    playbackEdit: .init(before: range, after: join..<(join + replacement.frameCount)), family: .deletion,
                    changedRange: join..<(join + replacement.frameCount))
             if copy { Self.clipboard = removed }
-            speech.didDelete(state: state)
+            speech.didDelete(state: state, frames: range.count, ripple: ripple)
         } catch { present(error) }
     }
 
@@ -724,7 +724,6 @@ final class EditorSession {
         } catch { present(error) }
     }
 
-    func announceDeletion(state: SpeechTransport) { speech.didDelete(state: state) }
 
     func runSelectionJob(_ work: @escaping @MainActor () async throws -> Void) {
         guard !isBusy else { return }

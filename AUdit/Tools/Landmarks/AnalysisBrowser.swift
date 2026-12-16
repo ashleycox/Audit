@@ -32,6 +32,12 @@ struct AnalysisBrowser: View {
         ("analysis.addCue", "Add Marker"), ("analysis.cues", "Add Markers"), ("analysis.clearFilters", "Clear Filters"),
         ("analysis.captionTranscribe", "Transcribe Speech"), ("analysis.captionRecogniseSounds", "Recognise Sounds"),
         ("analysis.captionTranscribeTracks", "Transcribe Selected Tracks"), ("analysis.generateCaptions", "Generate Captions"),
+        ("transcript.link", "Link words and audio selection"), ("caption.selectAudio", "Select Caption Audio"),
+        ("caption.link", "More selection options"), ("caption.marked", "Find Marked Caption"),
+        ("caption.applyMarked", "Set Bounds to Marked Range"), ("caption.word", "Select Word Audio"),
+        ("caption.check", "Check Captions…"), ("caption.preferred", "Export Preferred Caption Format…"),
+        ("caption.exportSRT", "SubRip (.srt)…"), ("caption.exportVTT", "WebVTT (.vtt)…"),
+        ("analysis.undo", "Undo Analysis Change"), ("analysis.redo", "Redo Analysis Change"),
         ("caption.follow", "Follow playback"), ("caption.alternatives", "Alternative wording"),
         ("caption.exportLanguage", "Export language"), ("caption.audition", "Audition Caption"),
         ("caption.translate", "Translate Captions"), ("caption.export", "Export Captions"), ("caption.setBounds", "Set Bounds")
@@ -188,8 +194,8 @@ struct AnalysisBrowser: View {
                 }.disabled(timeline.project.attachedAnalysis == nil)
             }
             Divider()
-            Button("Undo Analysis Change") { model.undoAnalysis() }.disabled(!model.canUndoAnalysis)
-            Button("Redo Analysis Change") { model.redoAnalysis() }.disabled(!model.canRedoAnalysis)
+            Button(model.undoLabel) { model.undoAnalysis() }.disabled(!model.canUndoAnalysis).accessibilityIdentifier("analysis.undo")
+            Button(model.redoLabel) { model.redoAnalysis() }.disabled(!model.canRedoAnalysis).accessibilityIdentifier("analysis.redo")
         }.fixedSize().disabled(model.busy || !model.current).accessibilityIdentifier("analysis.file")
     }
 
@@ -311,7 +317,7 @@ struct AnalysisBrowser: View {
                     .accessibilityIdentifier("transcript.continuous")
             }
             if continuous, model.results.captions.contains(where: { $0.kind == .transcript }) {
-                ContinuousTranscript(model: model)
+                CaptionScrollView { ContinuousTranscript(model: model) }
             } else {
                 captionRows
             }
@@ -325,7 +331,13 @@ struct AnalysisBrowser: View {
             CaptionEditorView(landmarks: Binding(get: { model.results.captions }, set: model.editCaptions),
                               sampleRate: model.source.rate, captionFrameCount: model.captionFrameCount,
                               position: model.captionPosition, audition: { model.audition($0) },
-                              auditionLandmark: { row in model.audition(row.range, trackID: row.sourceTrack) })
+                              auditionLandmark: { row in model.audition(row.range, trackID: row.sourceTrack) },
+                              defaults: model.defaults, marked: model.source.selection,
+                              typing: { model.captionTyping = $0 },
+                              selectAudio: { row, range in
+                                  guard model.current, !model.busy, range.upperBound <= model.captionFrameCount(for: row) else { return }
+                                  model.source.setSelection(range, track: row.sourceTrack ?? model.track, channel: model.channel)
+                              })
                 .defaultAppStorage(model.defaults)
                 .frame(minWidth: 0, maxWidth: .infinity)
                 .disabled(!canAct)

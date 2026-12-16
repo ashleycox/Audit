@@ -33,6 +33,14 @@ struct EncoderSettingsFields: View {
                 ForEach(settings.sampleRates, id: \.self) { rate in Text("\(rate) Hz").tag(rate) }
             }
             .encoderField("encoder.sampleRate")
+            if settings.sampleRate != 0 {
+                Picker("Resampling quality", selection: Binding(
+                    get: { settings.conversionQuality ?? .maximum },
+                    set: { settings.conversionQuality = $0 == .maximum ? nil : $0 }
+                )) {
+                    ForEach(EncoderSettings.ConversionQuality.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.encoderField("encoder.resampling")
+            }
         } else {
             LabeledContent("Decoded sample rate", value: "48,000 Hz")
         }
@@ -141,8 +149,21 @@ struct EncoderReveal: Equatable {
     let request = UUID()
 }
 
-private extension View {
-    func encoderField(_ id: String) -> some View {
-        accessibilityIdentifier(id).id(id)
+extension EnvironmentValues {
+    @Entry var exportCorrection: ExportCorrection? = nil
+}
+
+private struct EncoderField: ViewModifier {
+    let id: String
+    @Environment(\.exportCorrection) private var correction
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content.accessibilityIdentifier(id).id(id).focused($focused)
+            .onAppear { if correction?.field == id { focused = true } }
     }
+}
+
+private extension View {
+    func encoderField(_ id: String) -> some View { modifier(EncoderField(id: id)) }
 }

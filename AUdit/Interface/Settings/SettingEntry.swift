@@ -102,6 +102,10 @@ import Foundation
         add(.display, EditorDisplay.Key.numericMeters, "Always show numeric meters", false, "readings decibels dBFS")
         add(.display, EditorDisplay.Key.clippingIndicator, "Show clipping indicators", true, "clip overload peak warn")
         // Accessibility
+        add(.accessibility, EditorSpeech.Policy.detailed, "Detailed edit confirmations", false, "VoiceOver concise announce frames")
+        add(.accessibility, EditorSpeech.Policy.coalesce, "Combine repeated announcements", false, "VoiceOver duplicates coalesce")
+        add(.accessibility, EditorSpeech.Policy.quiet, "Pause routine announcements during playback", false, "critical listening quiet VoiceOver")
+        add(.accessibility, EditorSpeech.Policy.priority, "Give recording warnings priority", true, "interrupt VoiceOver fault dropout")
         add(.accessibility, HelpTags.preference, "Show help tags", true, "tooltips hints hover")
         add(.accessibility, EditStatusWindow.enabledKey, "Enable Edit Status readout", false, "braille summary")
         add(.accessibility, EditStatusWindow.refreshKey, "Update Edit Status during playback", false, "braille snapshot playhead")
@@ -172,6 +176,8 @@ import Foundation
         add(.recording, "takeName", "Take name prefix", "Take")
         add(.recording, "recordingOffsets", "Offset (frames)", nil, "interface calibration latency")
         // Storage
+        add(.storage, WorkPrivacy.analysis, "Keep analysis between scopes and with new takes", true, "privacy history captions speech sound detection")
+        add(.storage, WorkPrivacy.commands, "Remember Run Command searches and commands", true, "privacy recent history")
         add(.storage, WaveformSession.preference, "Remember waveform sessions", false, "undo redo review zoom selection")
         add(.storage, "scratchFolder", "Scratch folder", nil)
         add(.storage, "takesFolder", "Recording folder", nil)
@@ -271,6 +277,7 @@ import Foundation
         items += recordingEntries(in: defaults)
         items += trackEntries(in: defaults)
         items += ComparisonOptions.entries
+        items += ExportSetup.entries
         return items
     }
 }

@@ -85,6 +85,7 @@ struct AnalysisSettings: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             SpeechAnalysisSettingsView()
+            CaptionDeliverySettings()
         }.formStyle(.grouped)
     }
 

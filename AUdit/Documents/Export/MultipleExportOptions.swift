@@ -12,12 +12,60 @@ import UniformTypeIdentifiers
     var folder: URL? { didSet { savedFolderUnavailable = false; refreshReview() } }
     var pattern: String { didSet { refreshReview() } }
     var interval = ExportInterval() { didSet { updateInputSelection(previous: scope == .marked || oldValue.time == .brackets) } }
+    var metadata = ExportMetadataPolicy() { didSet { refreshReview() } }
+    var answers: [ExportMetadataPolicy.Field: Bool] = [:] { didSet { refreshReview() } }
     var collision: ExportCollision = .number { didSet { refreshReview() } }
     let job = ToolWork()
     let previewPlayback: ExportPreviewPlayback
     let sourceNavigation: DeliverySourceNavigation?
     let cueBoundaries: [ExportSource.Boundary]
-    var verifyExportedFiles = false
+    private var applyingSetup = false
+    private var failedFiles = Set<ExportPlan.OutputID>()
+    private var protectedFiles = Set<ExportPlan.PublishedFile>()
+    private(set) var retrying = false
+    var canRetry: Bool { !failedFiles.isEmpty && !job.running }
+
+    var outputCount: String {
+        let count = (try? plan.get().files.count) ?? 0
+        guard let review else { return count == 1 ? "1 planned file" : "\(count) planned files" }
+        if review.completed {
+            let written = review.rows.filter { $0.outcome?.output.skipped == false }.count
+            return written == 1 ? "1 file written" : "\(written) files written"
+        }
+        guard review.canWrite else { return "0 files ready" }
+        return review.readyCount == 1 ? "1 file to write" : "\(review.readyCount) files to write"
+    }
+
+    func included(_ codec: AudioEncoding) -> Bool {
+        retrying ? failedFiles.contains { $0.encoding == codec } : selected.contains(codec)
+    }
+
+    func reviewFailedOutputs() {
+        guard canRetry else { return }
+        retrying = true
+        refreshReview()
+    }
+
+    func allOutputs() {
+        guard !job.running else { return }
+        retrying = false
+        failedFiles = []
+        protectedFiles = []
+        clearVerification()
+        refreshReview()
+    }
+    private var verificationChoice: ExportSetup.Verification?
+    var setupVerification: ExportSetup.Verification { verificationChoice ?? .automatic }
+    var verifyExportedFiles: Bool {
+        get {
+            switch verificationChoice {
+            case .always: true
+            case .automatic: selected.contains { deliverySpecifications[$0]?.hasTarget == true }
+            case .never, nil: false
+            }
+        }
+        set { verificationChoice = newValue ? .always : .never }
+    }
     private(set) var deliverySpecifications: [AudioEncoding: DeliverySpecification]
     private(set) var verificationResults: [DeliveryVerification.Report] = []
     private(set) var verificationAvailable = false
@@ -29,7 +77,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var folderTask: Task<Void, Never>?
     @ObservationIgnored private var voice: AVSpeechSynthesizer?
     private let announcement: (@MainActor (String) -> Void)?
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     init(source: ExportSource, name: String, initial: ExportScope, folder: URL?, defaults: UserDefaults = .standard,
          initialInterval: ExportInterval? = nil,
@@ -84,12 +132,47 @@ import UniformTypeIdentifiers
 
     private func makePlan() -> Result<ExportPlan, Error> {
         Result {
-            try ExportPlan(source: source, scope: scope, documentName: name, pattern: pattern,
-                           settings: AudioEncoding.allCases.filter(selected.contains).compactMap { settings[$0] }, interval: interval)
+            let candidate = try ExportPlan(source: source, scope: scope, documentName: name, pattern: pattern,
+                           settings: AudioEncoding.allCases.filter(selected.contains).compactMap { settings[$0] }, interval: interval,
+                           metadata: metadata, answers: answers)
+            return retrying ? try candidate.retrying(failedFiles, protecting: protectedFiles) : candidate
         }
     }
 
+    /// Validate against this project before mutating the draft. The folder
+    /// and specifications stay local, even if the setup came from another Mac.
+    func apply(_ setup: ExportSetup) throws {
+        guard !job.running else { throw ToolFailure.problem("Wait for the current export to finish.") }
+        let range = try setup.interval(in: source)
+        let candidate = try ExportPlan(source: source, scope: setup.scope, documentName: name, pattern: setup.pattern,
+                                       settings: setup.formats, interval: range, metadata: setup.metadata ?? .init())
+        previewPlayback.stop()
+        applyingSetup = true
+        retrying = false
+        failedFiles = []
+        protectedFiles = []
+        clearVerification()
+        scope = setup.scope
+        interval = range
+        selected = Set(setup.formats.map(\.encoding))
+        for format in setup.formats { settings[format.encoding] = format }
+        highlighted = setup.formats.first?.encoding
+        pattern = setup.pattern
+        collision = setup.collision
+        metadata = setup.metadata ?? .init()
+        answers = [:]
+        verificationChoice = setup.verification
+        applyingSetup = false
+        refreshReview(prepared: candidate)
+    }
+
     private func updateInputSelection(previous: Bool) {
+        guard !applyingSetup else { return }
+        // A different range or scope can reuse item indices for completely
+        // different sources. Such a change starts a new export.
+        failedFiles = []
+        protectedFiles = []
+        retrying = false
         let marked = scope == .marked || interval.time == .brackets
         if case .waveform(let audio, _, let channels) = source, previous != marked,
            channels != Array(0..<audio.channelCount), settings.values.contains(where: { $0.stereoRouting != nil }) {
@@ -103,10 +186,11 @@ import UniformTypeIdentifiers
 
     // Plan and inspect a specific snapshot of the options. A later refresh can supersede the result
     // before the asynchronous inspection completes.
-    func refreshReview() {
+    func refreshReview(prepared: ExportPlan? = nil) {
+        guard !applyingSetup else { return }
         reviewTask?.cancel()
         review = nil
-        plan = makePlan()
+        plan = prepared.map { .success($0) } ?? makePlan()
         switch plan {
         case .failure(let error): reviewMessage = error.localizedDescription
         case .success(let plan):
@@ -121,7 +205,8 @@ import UniformTypeIdentifiers
                     let reviewed = try await ExportReview.inspect(plan, folder: folder, collision: policy)
                     guard !Task.isCancelled else { return }
                     self?.review = reviewed
-                    self?.reviewMessage = reviewed.summary(for: plan)
+                    let prefix = self?.retrying == true ? "Failed outputs only. " : ""
+                    self?.reviewMessage = prefix + reviewed.summary(for: plan)
                 } catch {
                     guard !Task.isCancelled else { return }
                     self?.reviewMessage = error.localizedDescription
@@ -170,7 +255,7 @@ import UniformTypeIdentifiers
     }
 
     func chooseSingleFile() {
-        guard !job.running, singleFileEncoderIssue == nil, case .success(let plan) = plan, plan.files.count == 1, let file = plan.files.first else { return }
+        guard !job.running, !retrying, singleFileEncoderIssue == nil, case .success(let plan) = plan, plan.files.count == 1, let file = plan.files.first else { return }
         previewPlayback.stop()
         let panel = NSSavePanel()
         panel.prompt = "Export"
@@ -183,7 +268,7 @@ import UniformTypeIdentifiers
             guard response == .OK, let url = panel.url, !self.job.running else { return }
             self.clearVerification()
             self.job.run(count: 1, defaults: self.defaults) { work in
-                defer { self.refreshReview() }
+                defer { self.endExport() }
                 work.activity = url.lastPathComponent
                 let output = try await ExportWriter.writeSingle(plan, to: url)
                 work.completed = 1
@@ -195,15 +280,19 @@ import UniformTypeIdentifiers
         }
     }
 
-    func start() {
-        guard !job.running, let folder, let review, review.canWrite, case .success(let plan) = plan else { return }
+    func start(approved: [ExportReview.Replacement] = []) {
+        guard !job.running, let folder, let review, review.canWrite, approved == review.replacements, case .success(let plan) = plan else { return }
         previewPlayback.stop()
         clearVerification()
         let policy = collision
         let specifications = verifyExportedFiles ? deliverySpecifications : nil
         job.run(count: plan.files.count, defaults: defaults) { work in
-            defer { self.refreshReview() }
-            let outputs = try await ExportWriter.writeReviewed(plan, to: folder, collision: policy, expected: review.directoryID) { index, path in
+            defer {
+                // Archive the actual publication decisions for review. A
+                // failed transaction still needs a new directory inspection.
+                if self.review?.completed != true { self.endExport() }
+            }
+            let outputs = try await ExportWriter.writeReviewed(plan, to: folder, collision: policy, expected: review.directoryID, approved: approved) { index, path in
                 work.completed = index
                 work.activity = path
             }
@@ -215,7 +304,29 @@ import UniformTypeIdentifiers
             if let specifications {
                 await self.verify(outputs, accessURL: folder, specifications: specifications, work: work)
             }
+            let published = review.published(outputs, specifications: specifications, reports: self.verificationResults)
+            self.review = published
+            self.reviewMessage = published.summary(for: plan)
+            if !self.retrying { self.protectedFiles = [] }
+            self.failedFiles = []
+            for row in published.rows {
+                guard let outcome = row.outcome else { continue }
+                if outcome.failed {
+                    self.failedFiles.insert(row.file.outputID)
+                } else if let identity = outcome.identity {
+                    self.protectedFiles.insert(identity)
+                }
+            }
+            self.retrying = false
+            self.applyingSetup = true
+            self.answers = [:]
+            self.applyingSetup = false
         }
+    }
+
+    private func endExport() {
+        if answers.isEmpty { refreshReview() }
+        else { answers = [:] }
     }
 
     private func clearVerification() {
@@ -245,8 +356,12 @@ import UniformTypeIdentifiers
                 work.completed += 1
             }
             let reviewed = verificationResults.filter { !$0.findings.isEmpty }.count
-            verificationMessage = reviewed == 0 ? "All exported files passed the checks."
-                : "\(reviewed.formatted()) of \(written.count.formatted()) exported files need review."
+            if written.count == 1 {
+                verificationMessage = reviewed == 0 ? "The file passed the checks." : "The exported file needs review."
+            } else {
+                verificationMessage = reviewed == 0 ? "All exported files passed the checks."
+                    : "\(reviewed.formatted()) of \(written.count.formatted()) exported files need review."
+            }
         } catch {
             let checked = verificationResults.count
             verificationMessage = "Verification stopped after \(checked.formatted()) of \(written.count.formatted()) files. The exported files are still available."

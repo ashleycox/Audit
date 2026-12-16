@@ -18,6 +18,24 @@ import Foundation
         add("Project Settings", "transfer", "Transfer…")
         add("AUdit Settings", "warnKeys", "Restore Shortcut Warning")
         result.insert(.init(kind: "control", context: "Save Audio Mix", name: "layeredSave.suppress", action: "Activate", label: "Save mix warning"))
+        for (scope, titles) in [("Save Audio Mix", ["Save Mix", "Save Project As…", "Cancel"]),
+                                 ("Review Audio Save", ["Save", "Save a Separate Copy…", "Cancel"])] {
+            for title in titles {
+                result.insert(.init(kind: "control", context: scope, name: title, action: "Activate"))
+            }
+        }
+        for scope in ["AUdit Settings", "Project Settings", PrivacyReview.scope] {
+            let review = scope == PrivacyReview.scope
+            let common = [(WorkPrivacy.analysis, "Keep analysis between scopes and with new takes"),
+                          (WorkPrivacy.commands, "Remember Run Command searches and commands"),
+                          ("keepRecordingHistory", "Save recording history with new takes"),
+                          (ProjectListeningPreview.preferenceKey, "Include listening preview in saved projects")]
+            let actions = review ? [("privacy.history", "Keep the last 50 project edits"), ("privacy.done", "Done")]
+                                 : [("privacy.review", "Review Privacy…")]
+            for (id, label) in common + actions {
+                result.insert(.init(kind: "control", context: scope, name: id, action: "Activate", label: label))
+            }
+        }
         let transfer = SettingsTransferView.scope
         for (id, title) in [("export", "Export This Project"), ("copy", "Copy From Open Project"), ("import", "Import File…"),
                             ("mode", "Existing overrides"), ("include", "Include inherited values"), ("cancel", "Cancel"),

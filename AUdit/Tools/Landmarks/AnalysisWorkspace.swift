@@ -143,8 +143,19 @@ struct AnalysisResults {
     let stagedEdits = StagedEdits()
     private(set) var loudnessReport: LoudnessReport?
     var pendingCues: [AnalysisFinding] = []
-    private var undone: [AnalysisResults] = []
-    private var redone: [AnalysisResults] = []
+    private struct Change {
+        let action: String
+        let results: AnalysisResults
+        let selection: UUID?
+        var editing: UUID?
+    }
+    // Group keystrokes only while one caption field retains focus. One
+    // analysis undo should restore the spelling at the start of the edit.
+    var captionTyping: UUID?
+    private var undone: [Change] = []
+    private var redone: [Change] = []
+    var undoLabel: String { "Undo " + (undone.last?.action ?? "Analysis Change") }
+    var redoLabel: String { "Redo " + (redone.last?.action ?? "Analysis Change") }
     var canUndoAnalysis: Bool { current && !busy && !undone.isEmpty }
     var canRedoAnalysis: Bool { current && !busy && !redone.isEmpty }
 
@@ -190,7 +201,7 @@ struct AnalysisResults {
         guard current, !busy, let index = visibleIndices[id], reviewStatus(of: id) != review else { return }
         let finding = visible[index]
         let wasSelected = selectedID == id
-        checkpoint()
+        saveUndo()
         // A review change can affect the visible filter but leaves timed playback rows alone. Preserve the
         // existing index invalidation flag so changing review state does not invalidate the index by itself.
         let needsIndex = indexNeedsUpdate
@@ -355,8 +366,9 @@ struct AnalysisResults {
         status = finding.detail
     }
 
-    private func checkpoint() {
-        undone.append(results)
+    private func saveUndo(_ action: String = "Analysis Change", editing: UUID? = nil) {
+        if let editing, undone.last?.editing == editing, undone.last?.action == action, redone.isEmpty { return }
+        undone.append(Change(action: action, results: results, selection: selectedID, editing: editing))
         if undone.count > 20 { undone.removeFirst() }
         redone.removeAll()
     }
@@ -373,23 +385,27 @@ struct AnalysisResults {
 
     func undoAnalysis() {
         guard canUndoAnalysis, let previous = undone.popLast() else { return }
-        redone.append(results); results = previous
+        redone.append(Change(action: previous.action, results: results, selection: selectedID))
+        results = previous.results
+        selectedID = previous.selection
         rebuildList()
-        status = "Undid analysis change."
+        status = "Undid " + previous.action + "."
     }
 
     func redoAnalysis() {
         guard canRedoAnalysis, let next = redone.popLast() else { return }
-        undone.append(results); results = next
+        undone.append(Change(action: next.action, results: results, selection: selectedID))
+        results = next.results
+        selectedID = next.selection
         rebuildList()
-        status = "Redid analysis change."
+        status = "Redid " + next.action + "."
     }
 
     func rename(_ row: AnalysisFinding, as name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard current, !busy, !name.isEmpty, [.section, .segment, .phrase, .chapter].contains(row.kind),
               let i = results.rows.firstIndex(where: { $0.id == row.id }), results.rows[i].title != name else { return }
-        checkpoint()
+        saveUndo("Rename Finding")
         results.rows[i].title = name
         rebuildList()
         status = "Renamed finding."
@@ -436,7 +452,10 @@ struct AnalysisResults {
             status = "Caption bounds must fit the source recording."
             return
         }
-        checkpoint()
+        let timing = captions.contains { previous[$0.id]?.range != $0.range }
+        let wording = captions.contains { previous[$0.id]?.text != $0.text }
+        let action = timing ? "Change Caption Timing" : (wording ? "Correct Caption Text" : "Change Translation")
+        saveUndo(action, editing: timing ? nil : captionTyping)
         let next = Dictionary(uniqueKeysWithValues: captions.map { ($0.id, $0) })
         let changed = Set(previous.keys).union(next.keys).filter { id in
             let old = previous[id], new = next[id]
@@ -465,7 +484,8 @@ struct AnalysisResults {
             results.rows += Self.rows(captions.filter { changed.contains($0.id) })
         }
         rebuildList()
-        status = "Updated captions."
+        status = timing ? "Caption timing changed. Audio is unchanged." :
+            (wording ? "Caption corrected. Timing and audio are unchanged." : "Translation updated. Timing and audio are unchanged.")
     }
 
     /// The edit has committed, but the recorder may still be closing its input.
@@ -638,7 +658,7 @@ struct AnalysisResults {
                 for i in findings.indices { findings[i].range = findings[i].range.clamped(to: range) }
                 findings.removeAll { $0.range.isEmpty }
             }
-            if !results.rows.isEmpty { checkpoint() }
+            if !results.rows.isEmpty { saveUndo() }
             // Limit result replacement to the categories and frames covered by this run. Multi-track
             // transcription leaves findings belonging to unprocessed tracks in place.
             func replacing(_ kind: AnalysisKind, _ interval: Range<Int>, _ track: UUID?) -> Bool {
@@ -736,7 +756,7 @@ struct AnalysisResults {
             } else {
                 let restored = try await AnalysisArchive.load(url, for: audio)
                 try validateOperation()
-                checkpoint()
+                saveUndo()
                 results = restored
                 clearFindingFilters(); rebuildList()
                 status = "Opened analysis."
@@ -765,7 +785,7 @@ struct AnalysisResults {
             } else if let saved = timeline.project.attachedAnalysis {
                 let restored = try await saved.archive.checked(for: audio)
                 try validateOperation()
-                checkpoint()
+                saveUndo()
                 results = restored
                 clearFindingFilters()
                 rebuildList()

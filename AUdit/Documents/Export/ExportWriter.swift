@@ -40,6 +40,7 @@ enum ExportWriter {
 
     @concurrent static func writeReviewed(_ plan: ExportPlan, to folder: URL, collision: ExportCollision,
                                           expected: ExportReview.DirectoryID? = nil,
+                                          approved: [ExportReview.Replacement] = [],
                                           progress: @MainActor @Sendable (Int, String) -> Void = { _, _ in }) async throws -> [Output] {
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
@@ -52,6 +53,9 @@ enum ExportWriter {
         // same object before using its decisions.
         if let expected, review.directoryID != expected {
             throw ToolFailure.problem("The output directory changed. Choose the directory again.")
+        }
+        guard approved == review.replacements, approved.isEmpty || expected != nil else {
+            throw ToolFailure.problem("The files to replace changed. Review the outputs and confirm again.")
         }
         if let conflict = review.rows.first(where: { $0.status == .blocked }) {
             throw ToolFailure.problem("An output already exists or has a duplicate name: " + conflict.relativePath)
@@ -101,7 +105,7 @@ enum ExportWriter {
             completed.append((name, try identity(in: stageFD, name: name)))
         }
         try Task.checkCancellation()
-        let published = try publish(pending.map(\.file), staged: completed, stageFD: stageFD, root: root,
+        let published = try publish(pending, staged: completed, stageFD: stageFD, stage: stage, root: root,
                                     rootID: rootID, folder: folder, collision: collision)
         // Publication returns only attempted rows. Walk the full review again to preserve row order
         // and include entries skipped during review.
@@ -156,6 +160,7 @@ enum ExportWriter {
         let name: String
         let identity: Identity
         let directory: Bool
+        var backup: (name: String, original: ExportReview.Replacement)?
     }
 
     /// Keep one descriptor per folder until publication completes. If a folder is moved partway
@@ -165,19 +170,34 @@ enum ExportWriter {
         let identity: Identity
     }
 
-    private static func publish(_ files: [ExportPlan.File], staged: [(name: String, id: Identity)], stageFD: Int32,
+    private static func publish(_ rows: [ExportReview.Row], staged: [(name: String, id: Identity)], stageFD: Int32, stage: URL,
                                 root: Int32, rootID: Identity, folder: URL, collision: ExportCollision) throws -> [Output] {
         var created: [Entry] = []
         var parents: [[String]: Parent] = [:]
         defer { for parent in parents.values { close(parent.fd) } }
         var outputs: [Output] = []
         do {
-            publication: for (file, stagedFile) in zip(files, staged) {
+            publication: for (row, stagedFile) in zip(rows, staged) {
+                let file = row.file
                 try Task.checkCancellation()
                 try requireSelectedDirectory(rootID, at: folder)
                 let parts = Array(file.components.dropLast())
                 let fd = try openParents(parts, root: root, parents: &parents, created: &created)
                 let original = file.components[file.components.count - 1]
+                if let replacement = row.replacement {
+                    // Swap atomically to retain the previous file for a
+                    // later rollback. Recheck both sides of the swap to
+                    // catch a change between inspection and publication.
+                    guard replacement.matches(parent: fd, name: original) else { throw changed(replacement) }
+                    guard renameatx_np(stageFD, stagedFile.name, fd, original, UInt32(RENAME_SWAP)) == 0 else {
+                        throw systemError()
+                    }
+                    created.append(Entry(parent: fd, name: original, identity: stagedFile.id, directory: false,
+                                         backup: (stagedFile.name, replacement)))
+                    guard replacement.matches(parent: stageFD, name: stagedFile.name) else { throw changed(replacement) }
+                    outputs.append(Output(url: row.url, skipped: false))
+                    continue
+                }
                 var name = original
                 var number = file.number
                 // Publish exclusively so the selected collision policy also covers a destination
@@ -186,7 +206,7 @@ enum ExportWriter {
                     guard errno == EEXIST || errno == ENOTEMPTY else { throw systemError() }
                     try Task.checkCancellation()
                     let path = (parts + [name]).reduce(folder) { $0.appending(path: $1) }
-                    if collision == .stop { throw ToolFailure.problem("An output appeared during export: " + path.path(percentEncoded: false)) }
+                    if collision == .stop || collision == .replace { throw ToolFailure.problem("An output appeared during export: " + path.path(percentEncoded: false)) }
                     if collision == .skip {
                         outputs.append(Output(url: path, skipped: true))
                         continue publication
@@ -205,12 +225,28 @@ enum ExportWriter {
                     throw ToolFailure.problem("An output folder moved or was replaced during export.")
                 }
             }
+            for entry in created {
+                if let backup = entry.backup, backup.original.matches(parent: stageFD, name: backup.name) {
+                    _ = unlinkat(stageFD, backup.name, 0)
+                }
+            }
             return outputs
         } catch {
             // Roll back from files toward parent folders. Check identity at each path so cleanup
             // cannot remove an entry installed by another process.
-            for entry in created.reversed() where matches(entry.identity, in: entry.parent, name: entry.name) {
-                _ = unlinkat(entry.parent, entry.name, entry.directory ? AT_REMOVEDIR : 0)
+            var needsRecovery = false
+            for entry in created.reversed() {
+                let unchanged = matches(entry.identity, in: entry.parent, name: entry.name)
+                if let backup = entry.backup {
+                    if !unchanged || renameatx_np(stageFD, backup.name, entry.parent, entry.name, UInt32(RENAME_SWAP)) != 0 {
+                        needsRecovery = true
+                    }
+                } else if unchanged {
+                    _ = unlinkat(entry.parent, entry.name, entry.directory ? AT_REMOVEDIR : 0)
+                }
+            }
+            if needsRecovery {
+                throw ToolFailure.problem("An output changed during rollback. Recover the original files from " + stage.path(percentEncoded: false))
             }
             throw error
         }
@@ -240,6 +276,10 @@ enum ExportWriter {
             fd = child
         }
         return fd
+    }
+
+    private static func changed(_ file: ExportReview.Replacement) -> ToolFailure {
+        .problem("The output changed during export. Review ‘" + file.path + "’ again.")
     }
 
     private static func systemError() -> POSIXError {

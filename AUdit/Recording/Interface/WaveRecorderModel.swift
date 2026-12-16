@@ -81,7 +81,7 @@ final class WaveRecorderModel {
             seconds = 0
             error = nil
             phase = .recording
-            speech.resetMeterAnnouncements()
+            speech.beginRecording()
             speech.report(.transport, state: .recording, text: "Recording")
         } catch {
             guard phase != .dismissed else { return }
@@ -100,8 +100,10 @@ final class WaveRecorderModel {
     func update() async {
         let progress = await capture.progress()
         liveCaption = await capture.liveCaptionText()
-        liveWarnings = await capture.liveInputWarnings()
-        guard active else { return }
+        let warnings = await capture.liveInputWarnings()
+        guard active, !Task.isCancelled else { return }
+        liveWarnings = warnings
+        speech.inputWarnings(warnings)
         seconds = progress.seconds
         peak = progress.peak
         if let readings = await capture.meterReadings() { meters.update(readings) }
@@ -142,6 +144,7 @@ final class WaveRecorderModel {
         // the existing task so the take is finalized only once.
         if let stopTask { return stopTask }
         guard active else { return nil }
+        if let warning { speech.recordingFault(warning) }
         phase = .finishing
         let task = Task { [self] in
             defer { stopTask = nil }

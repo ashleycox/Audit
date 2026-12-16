@@ -13,7 +13,7 @@ import Foundation
     ])
 
     private enum Value {
-        case number, flag, text, data, effectValues, effectPresets, profile(AudioEncoding), targets(AudioEncoding)
+        case number, flag, text, data, exportSetups, effectValues, effectPresets, profile(AudioEncoding), targets(AudioEncoding)
 
         func accepts(_ value: Any) -> Bool {
             switch self {
@@ -26,6 +26,9 @@ import Foundation
                 if case .flag = self { return boolean }
                 return !boolean && number.doubleValue.isFinite
             case .data: return value is Data
+            case .exportSetups:
+                guard let data = value as? Data else { return false }
+                return (try? ExportSetup.decode(data)) != nil
             case .effectValues:
                 guard let values = value as? [String: Double] else { return false }
                 return values.values.allSatisfy(\.isFinite)
@@ -58,6 +61,7 @@ import Foundation
         for key in ["showSelectionControls", "showEditorTransport", "trackHeader.mute", "trackHeader.solo",
                     "trackHeader.arm", "trackHeader.settings", "trackHeader.meter"] { types[key] = .flag }
         types[CommandHistory.projectKey] = .text
+        types[ExportSetup.key] = .exportSetups
         for effect in EffectDefinition.all {
             types["effect.last." + effect.title] = .effectValues
             types["effect.presets." + effect.title] = .effectPresets

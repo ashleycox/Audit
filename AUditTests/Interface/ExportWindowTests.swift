@@ -428,3 +428,159 @@ extension ExportWindowTests {
         try captureQualityWindow(main, name: "file-merger-dark", appearance: .darkAqua)
     }
 }
+
+extension ExportWindowTests {
+    @Test func usingASavedSetupChecksItsEncodersAndRetainsTheLocalFolder() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let clip = try AudioClip.silence(frames: 48_000, sampleRate: 48_000, channels: 2)
+        let options = MultipleExportOptions(source: .waveform(clip, 0..<0, [0, 1]), name: "audit-demo",
+                                            initial: .sound, folder: nil, defaults: defaults)
+        defer { options.close() }
+        options.selected = [.wave, .flac]
+        let saved = try ExportSetup(name: "Listening copies", options: options, verification: .automatic)
+        defaults.set(try ExportSetup.encoded([saved]), forKey: ExportSetup.key)
+        options.selected = [.mp3]
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options) {}))
+        panel.isReleasedWhenClosed = false
+        panel.title = "Export Audio"
+        defer { panel.close() }
+        func perform(_ name: String) throws {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            let entries = InterfaceShortcuts().controls(in: panel)
+            let action = try #require(entries.first { $0.target.title.hasSuffix(name + " — Activate") })
+            #expect(DeliveryVerificationShortcuts.targets.contains(action.target))
+            #expect(action.perform())
+        }
+        panel.setContentSize(.init(width: 660, height: 600))
+        try perform("Export Setups…")
+        try captureQualityWindow(panel, name: "export-setups", appearance: .aqua)
+        panel.setContentSize(.init(width: 520, height: 400))
+        try captureQualityWindow(panel, name: "export-setups-compact", appearance: .darkAqua)
+        try perform("Use Setup")
+        #expect(options.selected == [.wave, .flac] && options.folder == nil)
+    }
+}
+
+extension ExportWindowTests {
+    @Test func aSetupStoresTheMetadataQuestionButForgetsEachAnswer() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var clip = try AudioClip.silence(frames: 48_000, sampleRate: 48_000, channels: 4)
+        clip.cuePoints = [.init(frame: 20_000, name: "Verse")]
+        let options = MultipleExportOptions(source: .waveform(clip, 0..<0, [0, 1, 2, 3]), name: "audit-demo",
+                                            initial: .sound, folder: nil, defaults: defaults)
+        defer { options.close() }
+        options.settings[.wave]?.sampleRate = 44_100
+        options.settings[.wave]?.conversionQuality = .high
+        options.settings[.wave]?.channels = 2
+        options.settings[.wave]?.stereoRouting = [.left, .right, .both, .off]
+        options.metadata[.markers] = .ask
+        options.metadata[.privateTags] = .omit
+        #expect(options.singleFileEncoderIssue != nil)
+        options.answers[.markers] = false
+        #expect(options.singleFileEncoderIssue == nil)
+        #expect(try options.plan.get().files.first?.settings.includeCues == false)
+        let setup = try ExportSetup(name: "Listening copies", options: options, verification: .always)
+        let copied = try ExportSetup.decode(ExportSetup.encoded([setup]))
+        let saved = try #require(copied.first)
+        try options.apply(saved)
+        #expect(options.metadata[.markers] == .ask && options.singleFileEncoderIssue != nil)
+        #expect(options.answers.isEmpty && options.settings[.wave]?.conversionQuality == .high)
+        #expect(options.settings[.wave]?.stereoRouting == [.left, .right, .both, .off])
+        try inspectEditSheet(ExportMetadataView(options: options), "export-metadata", 660, 505)
+    }
+}
+
+extension ExportWindowTests {
+    @Test func followAChannelFailureAndRetryOnlyThatFormat() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clip = try AudioClip.silence(frames: 48_000, sampleRate: 48_000, channels: 1)
+        let options = MultipleExportOptions(source: .waveform(clip, 0..<0, [0]), name: "audit-demo",
+                                            initial: .sound, folder: folder, defaults: defaults)
+        defer { options.close() }
+        options.selected = [.wave, .aiff]
+        options.highlighted = .mp3
+        options.saveDeliverySpecification(.init(channels: 2), for: .aiff)
+        options.verifyExportedFiles = true
+        options.pattern = "{track_name}"
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options) {}))
+        panel.title = "Export Audio"
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 660, height: 600))
+        func perform(_ label: String) throws {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            let actions = InterfaceShortcuts().controls(in: panel)
+            let action = try #require(actions.first { $0.target.title.hasSuffix(label + " — Activate") },
+                                      "\(actions.map(\.target.title))")
+            #expect(action.perform())
+        }
+        await options.waitForReview()
+        try perform("Export")
+        await options.job.operation?.value
+        #expect(options.canRetry && !options.retrying)
+        let succeeded = try #require(options.review?.rows.first { $0.outcome?.status == "Verified" })
+        let failed = try #require(options.review?.rows.first { $0.outcome?.failed == true })
+        #expect(failed.file.settings.encoding == .aiff && failed.url.lastPathComponent == "audit-demo.aiff")
+        let previous = try AudioFiles.WrittenFileIdentity(at: succeeded.url)
+        try perform("Review Failed Only")
+        await options.waitForReview()
+        #expect(options.review?.rows.count == 1 && options.retrying)
+        try perform("Edit Options")
+        options.settings[.aiff]?.channels = 2
+        await options.waitForReview()
+        try perform("Retry Failed")
+        await options.job.operation?.value
+        #expect(options.verificationResults.count == 1 && options.verificationResults.first?.findings.isEmpty == true)
+        #expect(!options.canRetry)
+        #expect(options.job.outputs.compactMap(\.file).map(\.lastPathComponent) == ["audit-demo (2).aiff"])
+        #expect(options.review?.rows.first?.relativePath == "audit-demo (2).aiff")
+        #expect(try AudioFiles.WrittenFileIdentity(at: succeeded.url) == previous)
+        #expect(try AudioFiles.read(failed.url).channelCount == 1)
+    }
+
+    @Test func exportReviewAndLivePreferenceExampleUseOnlySyntheticAudio() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var clip = try AudioClip.silence(frames: 96_000, sampleRate: 48_000, channels: 2)
+        clip.cuePoints = [.init(frame: 24_000, name: "Intro"), .init(frame: 48_000, name: "Verse")]
+        let options = MultipleExportOptions(source: .waveform(clip, 0..<0, [0, 1]), name: "audit-demo",
+                                            initial: .sound, folder: URL(fileURLWithPath: "/tmp"), defaults: defaults)
+        defer { options.close() }
+        options.interval = .init(time: .cues, eachInterval: true)
+        options.pattern = "{format}/{marker_number} {marker_name}"
+        options.selected = [.wave, .flac]
+        options.highlighted = .mp3
+        options.verifyExportedFiles = true
+        await options.waitForReview()
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options) {}))
+        panel.title = "Export Audio"
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 660, height: 600))
+        panel.setContentSize(.init(width: 660, height: 728))
+        try captureQualityWindow(panel, name: "export-formats", appearance: .aqua)
+        options.highlighted = .wave
+        panel.setContentSize(.init(width: 744, height: 786))
+        try captureQualityWindow(panel, name: "export", appearance: .aqua)
+        try inspectEditSheet(FilesExportSettings(defaults: defaults), "settings-files", 680, 688)
+        panel.setContentSize(.init(width: 660, height: 600))
+        let control = try #require(InterfaceShortcuts().controls(in: panel).first { $0.target.title.hasSuffix("Review Outputs — Activate") })
+        #expect(control.perform())
+        try captureQualityWindow(panel, name: "export-review", appearance: .aqua)
+        panel.setContentSize(.init(width: 520, height: 400))
+        try captureQualityWindow(panel, name: "export-review-compact", appearance: .darkAqua)
+        let example = ExportConversionExample(settings: EncoderSettings(encoding: .wave, channels: 2), pattern: "{format}/{track_name}")
+        #expect(example.filename == "WAV/audit-demo.wav")
+        try inspectEditSheet(Form { example }.formStyle(.grouped), "export-example", 420, 245)
+    }
+}

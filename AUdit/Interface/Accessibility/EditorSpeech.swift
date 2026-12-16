@@ -14,7 +14,58 @@ enum EditorTime {
     }
 }
 
+/// Keep routine feedback separate from requested readings and faults.
+/// No policy here changes system VoiceOver settings or audio routing.
 @MainActor final class EditorSpeech {
+    enum Policy {
+        static let detailed = "speech.detailedConfirmations"
+        static let coalesce = "speech.coalesceUpdates"
+        static let quiet = "speech.quietPlayback"
+        static let priority = "speech.prioritiseRecording"
+    }
+
+    private var lastRoutine: (message: String, time: TimeInterval)?
+    private var lastUrgent = -Double.infinity
+    private(set) var lastRecordingFault: String?
+    private var recordingWarnings = Set<String>()
+
+    private func quiet(_ state: SpeechTransport) -> Bool {
+        (state == .playing || state == .winding) && defaults.bool(forKey: Policy.quiet)
+    }
+
+    private func routine(_ message: String, state: SpeechTransport, priority: NSAccessibilityPriorityLevel = .medium) {
+        guard !quiet(state), voiceOverEnabled() else { return }
+        let time = now()
+        if defaults.bool(forKey: Policy.coalesce), let lastRoutine, lastRoutine.message == message,
+           time - lastRoutine.time < 0.5 { return }
+        lastRoutine = (message, time)
+        post(message, priority)
+    }
+
+    /// The capture models supply cumulative warnings on the main actor.
+    /// Announce each new issue once per take, without cancelling the final
+    /// position still due on key-up. Retain it for a requested Edit Status.
+    func inputWarnings(_ warnings: [String]) {
+        let fresh = warnings.filter { recordingWarnings.insert($0).inserted }
+        if !fresh.isEmpty { recordingFault(fresh.joined(separator: ". ")) }
+    }
+
+    func recordingFault(_ message: String) {
+        guard !message.isEmpty, lastRecordingFault != message else { return }
+        lastRecordingFault = message
+        guard voiceOverEnabled() else { return }
+        let urgent = defaults.object(forKey: Policy.priority) as? Bool ?? true
+        if urgent { lastUrgent = now() }
+        post(message, urgent ? .high : .medium)
+    }
+
+    func beginRecording() {
+        lastRecordingFault = nil
+        recordingWarnings.removeAll(keepingCapacity: true)
+        lastUrgent = -.infinity
+        resetMeterAnnouncements()
+    }
+
     enum SeekInput: Equatable {
         case discrete
         case repeatingKey(UInt16)
@@ -81,28 +132,39 @@ enum EditorTime {
         cancelSeek()
         guard (start ? SpeechEvent.start : .finish).enabled(in: state, defaults: defaults) else { return }
         let title = start ? "Selection start" : "Selection finish"
-        if defaults.bool(forKey: "announceTimes") { read(title, frames: frame, rate: rate) }
-        else { speak(positionText(title + " set", frame: frame, rate: rate, includeTime: false)) }
+        let detail = defaults.bool(forKey: Policy.detailed)
+        let timed = defaults.bool(forKey: "announceTimes")
+        var message = positionText(timed ? title : title + " set", frame: frame, rate: rate, includeTime: timed)
+        if detail { message += ", frame " + frame.formatted() }
+        routine(message, state: state)
     }
 
-    func didDelete(state: SpeechTransport = .paused) {
+    func didDelete(state: SpeechTransport = .paused, frames: Int? = nil, ripple: Bool? = nil) {
         cancelSeek()
-        if SpeechEvent.deletion.enabled(in: state, defaults: defaults) { speak("Selection deleted") }
+        guard SpeechEvent.deletion.enabled(in: state, defaults: defaults) else { return }
+        var message = "Selection deleted"
+        if defaults.bool(forKey: Policy.detailed), let frames, let ripple {
+            message += ", " + frames.formatted() + (frames == 1 ? " frame" : " frames")
+            message += ripple ? ", gap closed" : ", silence left in place"
+        }
+        routine(message, state: state)
     }
 
     func markerAddedText(frame: Int, rate: Double) -> String {
-        guard defaults.bool(forKey: "announceTimes") else { return "Marker added" }
+        guard defaults.bool(forKey: "announceTimes") else {
+            return defaults.bool(forKey: Policy.detailed) ? "Marker added at frame " + frame.formatted() : "Marker added"
+        }
         let time = EditorTime.spoken(frame, rate: rate, units: defaults.string(forKey: "spokenTimeUnits") ?? "seconds",
                                      precision: defaults.object(forKey: "spokenPrecision") as? Int ?? 3)
         return "Marker added at \(time)"
     }
 
     func didSeek(frame: Int, rate: Double, input: SeekInput, state: SpeechTransport = .paused) {
-        guard SpeechEvent.position.enabled(in: state, defaults: defaults), voiceOverEnabled() else { cancelSeek(); return }
+        guard !quiet(state), SpeechEvent.position.enabled(in: state, defaults: defaults), voiceOverEnabled() else { cancelSeek(); return }
         let time = now()
         if input == .discrete {
             pending = nil
-            post(positionText("Playhead", frame: frame, rate: rate), .high)
+            routine(positionText("Playhead", frame: frame, rate: rate), state: state, priority: .high)
             lastSeekTime = time
             lastSeekFrame = frame
             return
@@ -112,7 +174,7 @@ enum EditorTime {
         pending = (input, frame, rate, state)
         let interval = defaults.double(forKey: "heldSeekSeconds")
         if case .repeatingKey = input, interval > 0, time - lastSeekTime >= interval, lastSeekFrame != frame {
-            post(positionText("Playhead", frame: frame, rate: rate), .high)
+            routine(positionText("Playhead", frame: frame, rate: rate), state: state, priority: .high)
             lastSeekTime = time
             lastSeekFrame = frame
         }
@@ -148,16 +210,21 @@ enum EditorTime {
                 return
             }
         }
-        guard includeLevel, SpeechEvent.meter.enabled(in: state, defaults: defaults) else { return }
+        // Never let an automatically polled level immediately displace
+        // the warning. Requested readings bypass this suppression entirely.
+        guard includeLevel, !quiet(state), time - lastUrgent >= 1,
+              SpeechEvent.meter.enabled(in: state, defaults: defaults) else { return }
         let interval = TransportPreferences.seconds("spokenMeterSeconds", fallback: 3, defaults: defaults)
         if time - lastMeter >= interval {
             lastMeter = time
-            post(name + ", " + (reading() ?? (ChannelLevels.label(peak) + " dBFS")), .medium)
+            routine(name + ", " + (reading() ?? (ChannelLevels.label(peak) + " dBFS")), state: state)
         }
     }
 
     func report(_ event: SpeechEvent, state: SpeechTransport, text: String) {
-        if event.enabled(in: state, defaults: defaults) { speak(text) }
+        guard event.enabled(in: state, defaults: defaults) else { return }
+        if event == .clipping { speak(text) }
+        else { routine(text, state: state) }
     }
 
     func speak(_ text: String) {

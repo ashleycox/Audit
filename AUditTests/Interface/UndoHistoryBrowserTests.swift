@@ -174,6 +174,25 @@ import Testing
         #expect(!menus.validateMenuItem(item))
     }
 
+    @Test func openingACopyKeepsTheLiveDocumentAndItsSelectionUntouched() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let browser = fixture.browser
+        let before = fixture.editor.selection
+        let live = fixture.editor.clip.sampleIdentity
+        let starting = try #require(browser.history.entries.first)
+        browser.selectedID = starting.id
+        #expect(browser.canOpenCopy)
+        #expect(browser.difference?.summary.contains("+1 s") == true)
+        let copy = try starting.snapshot.makeCopy(named: "audit-demo")
+        defer { copy.close() }
+        let editor = try #require((copy as? SoundDocument)?.session)
+        #expect(editor.clip.frameCount == 96_000)
+        #expect(editor.selection == starting.snapshot.historySelection)
+        #expect(fixture.editor.clip.sampleIdentity == live && fixture.editor.selection == before)
+        #expect(copy.fileURL == nil && copy.windowControllers.allSatisfy { $0.window?.isVisible != true })
+    }
+
     @Test func renderWaveformAndProjectHistoryOffscreen() async throws {
         guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
         let fixture = try Fixture()

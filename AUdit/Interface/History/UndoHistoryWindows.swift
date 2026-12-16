@@ -12,6 +12,7 @@ final class UndoHistoryWindows: NSObject, NSWindowDelegate {
         ("history.playSelected", "Play Selected", "Activate"),
         ("history.playCurrent", "Play Current", "Activate"),
         ("history.stop", "Stop Preview", "Activate"),
+        ("history.openCopy", "Open Copy", "Activate"),
         ("history.restore", "Restore Version", "Activate"),
         ("history.previewStart", "Preview Start", "Focus"),
         ("history.previewStart", "Preview Start", "Increase"),

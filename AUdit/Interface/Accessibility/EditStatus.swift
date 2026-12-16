@@ -9,6 +9,12 @@ struct EditStatusSnapshot {
     let target: String
     let lastEdit: String?
     let warnings: [String]
+    var lastInputFault: String?
+
+    var recordingMessages: [String] {
+        if let lastInputFault, !warnings.contains(lastInputFault) { return warnings + [lastInputFault] }
+        return warnings
+    }
 }
 
 @MainActor
@@ -54,7 +60,8 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
                 let warnings = clipped.map { "Master channel \($0 + 1) reached full scale." } + timeline.liveWarnings
                 return EditStatusSnapshot(transport: timeline.status, playhead: timeline.currentPosition(), range: timeline.selection,
                                           rate: timeline.rate, target: target, lastEdit: lastEdit,
-                                          warnings: warnings + [timeline.monitorStatus, timeline.errorMessage].compactMap { $0 })
+                                          warnings: warnings + [timeline.monitorStatus, timeline.errorMessage].compactMap { $0 },
+                                          lastInputFault: timeline.speech.lastRecordingFault)
             }
             if let sound = (document as? SoundDocument)?.session {
                 let clipped = sound.meter.held.keys.sorted().filter { sound.meter.held[$0]?.clipped == true }
@@ -63,7 +70,8 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
                 return EditStatusSnapshot(transport: state, playhead: position, range: sound.selection,
                                           rate: sound.clip.sampleRate, target: sound.channelSummary, lastEdit: lastEdit,
                                           warnings: clipped.map { "Channel \($0 + 1) reached full scale." } +
-                                              sound.dictation.liveWarnings + [sound.playbackError].compactMap { $0 })
+                                              sound.dictation.liveWarnings + [sound.playbackError].compactMap { $0 },
+                                          lastInputFault: sound.speech.lastRecordingFault)
             }
             return nil
         }, close: { [weak owner] in if let owner { Self.panels[ObjectIdentifier(owner)]?.close() } })
@@ -144,6 +152,6 @@ struct EditStatusView: View {
         }
         return (["Transport: \(info.transport)", "Playhead: \(time(info.playhead))", "Selection start: \(time(info.range.lowerBound))",
                  "Selection finish: \(time(info.range.upperBound))", "Selection length: \(time(info.range.count))", "Edit target: \(info.target)",
-                 "Last edit: \(info.lastEdit ?? "None")"] + info.warnings.map { "Warning: \($0)" }).joined(separator: "\n")
+                 "Last edit: \(info.lastEdit ?? "None")"] + info.recordingMessages.map { "Warning: \($0)" }).joined(separator: "\n")
     }
 }

@@ -185,6 +185,11 @@ import Testing
         defer { f.close() }
         let editor = try #require(f.document.session)
         let output = f.directory.appending(path: "Copy.flac")
+        f.document.confirmAudioReplacement = { _, _, encoding, notice, _, _ in
+            #expect(encoding == .flac)
+            #expect(notice?.contains("FLAC") == true)
+            return false
+        }
         // The FLAC save checks the destination asynchronously on every explicit
         // save. The attempt below runs on the same main-actor turn as the request.
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

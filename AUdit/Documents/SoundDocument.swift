@@ -46,7 +46,7 @@ final class SoundDocument: ConcurrentDocument {
     private nonisolated let activeAudioWrite = Mutex<AudioWrite?>(nil)
     private nonisolated let documentEncoder = Mutex<EncoderSettings?>(nil)
     var encoderDefaults = UserDefaults.standard
-    var confirmAudioReplacement = AudioExport.confirmReplacement
+    var confirmAudioReplacement = AudioSaveReview.confirm
     var makeWaveformEditor = { @MainActor (clip: AudioClip, name: String) in EditorSession(clip: clip, displayName: name) }
     nonisolated let pendingCapture = PendingCaptureEdit()
     private nonisolated let unsavedArrangement = Mutex(false)
@@ -64,7 +64,7 @@ final class SoundDocument: ConcurrentDocument {
     }
     var originalTimelineRevision: UUID? { didSet { publishArrangementChanges() } }
     var warningDefaults = UserDefaults.standard
-    var mixSaveChoice: @MainActor (URL) -> (LayeredSaveWarning.Choice, LayeredSaveWarning.Suppression) = LayeredSaveWarning.present
+    var mixSaveChoice: (@MainActor (URL) -> (LayeredSaveWarning.Choice, LayeredSaveWarning.Suppression))?
     private var reviewingAudioClose = false { didSet { publishArrangementChanges() } }
     var projectDestination: @MainActor (String) -> URL? = TimelineFileCommands.chooseProjectURL
     var layeredCloseChoice: @MainActor () -> LayeredSaveWarning.CloseChoice = LayeredSaveWarning.reviewClose
@@ -251,6 +251,7 @@ final class SoundDocument: ConcurrentDocument {
         var options = EncoderSettings.defaults(for: newEncoding, in: defaults)
         // Tags and cues belong to the document. Exclusion choices apply only when exporting a copy.
         options.includeTags = true
+        options.includePrivateTags = true
         options.includeArtwork = true
         options.includeCues = true
         return options
@@ -351,9 +352,16 @@ final class SoundDocument: ConcurrentDocument {
             } else {
                 warningStore = warningDefaults
             }
+            let project = timeline.project, original = snapshot.withLock { $0 }
+            let useWaveform = fileType != Self.projectType && timeline.revision == originalTimelineRevision
             var suppressAfterSaving: UserDefaults?
             if explicit, !reviewingAudioClose, (needsProjectDestination || fileType == Self.projectType), WarningPreference.layeredAudioSave.enabled(in: warningStore) {
-                let (choice, suppress) = mixSaveChoice(url)
+                let defaults = encoderDefaults === UserDefaults.standard ? timeline.defaults : encoderDefaults
+                let options: EncoderSettings
+                do { options = try saveSettings(for: typeName, audio: original, url: url, defaults: defaults) }
+                catch { completionHandler(error); return }
+                let review = AudioSaveReview(audio: original, options: options, project: useWaveform ? nil : project)
+                let (choice, suppress) = mixSaveChoice?(url) ?? LayeredSaveWarning.present(for: url, summary: review.summary)
                 switch choice {
                 case .mix:
                     switch suppress {
@@ -374,10 +382,6 @@ final class SoundDocument: ConcurrentDocument {
                     return
                 }
             }
-            let project = timeline.project, original = snapshot.withLock { $0 }
-            // Reuse the original waveform when opening the arrangement did not change it. A changed
-            // arrangement must be rendered as a mix.
-            let useWaveform = fileType != Self.projectType && timeline.revision == originalTimelineRevision
             timeline.busy = true
             savingAudio = true
             WorkingFolders.task(in: timeline.defaults) { [self] in
@@ -464,6 +468,16 @@ final class SoundDocument: ConcurrentDocument {
                     let change = "This file has " + channels.formatted() + " channels. Saving the project mix will replace it with " + audio.channelCount.formatted() + " channels."
                     notice = [change, notice].compactMap { $0 }.joined(separator: " ")
                 }
+            }
+        }
+        // A tags-only write copies the existing bitstream. A conversion
+        // warning in that case would encourage needless re-encoding.
+        if explicit, copy == nil {
+            let review = AudioSaveReview(audio: audio, options: options)
+            let changesDestination = operation != .saveOperation || fileURL == nil
+            if notice != nil || (review.changesFormat && timelineSession == nil &&
+                                  (changesDestination || isDocumentEdited) && audio.frameCount > 0) {
+                notice = [notice, review.summary].compactMap { $0 }.joined(separator: "\n\n")
             }
         }
         // Present format and compatibility choices on explicit saves. Background saves must

@@ -97,6 +97,7 @@ private struct DetectionField: View {
 
     var body: some View {
         TextField(tool.label(field), value: $value, format: .number.grouping(.never).precision(.fractionLength(0...9)))
+            .accessibilityLabel(tool.label(field))
             .accessibilityIdentifier(tool.key(field.name))
             .onSubmit {
                 var options = tool.factory

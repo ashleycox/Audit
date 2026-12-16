@@ -1,29 +1,69 @@
 import Darwin
 import Foundation
 
-enum ExportCollision: String, CaseIterable, Sendable {
+enum ExportCollision: String, Codable, CaseIterable, Sendable {
     case number = "Number"
     case skip = "Skip"
     case stop = "Stop"
+    case replace = "Replace after confirmation"
 }
 
 struct ExportReview: Sendable {
     enum Status: String, Sendable {
         case ready = "Ready"
         case numbered = "Numbered"
+        case replacing = "Replace"
         case skipped = "Skipped"
         case blocked = "Conflict"
         case incompatible = "Encoder settings need attention"
-        var writes: Bool { self == .ready || self == .numbered }
+        var writes: Bool { self == .ready || self == .numbered || self == .replacing }
+    }
+
+    /// Consent is specific to the reviewed directory entry. Renaming on
+    /// the same volume preserves the modification date and file identity.
+    struct Replacement: Equatable, Sendable {
+        let path: String
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let seconds: time_t
+        let nanos: Int
+
+        init?(path: String, info: stat) {
+            guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+            self.path = path
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            seconds = info.st_mtimespec.tv_sec
+            nanos = info.st_mtimespec.tv_nsec
+        }
+
+        func matches(parent: Int32, name: String) -> Bool {
+            var info = stat()
+            guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
+            return self == Self(path: path, info: info)
+        }
     }
 
     struct Row: Identifiable, Sendable {
         let id: Int
         let file: ExportPlan.File
-        let url: URL
+        var url: URL
         let status: Status
         let issue: String?
-        var relativePath: String { file.relativePath }
+        var replacement: Replacement?
+        var outcome: ExportOutcome?
+        var relativePath: String {
+            if outcome != nil { return url.pathComponents.suffix(file.components.count).joined(separator: "/") }
+            return file.relativePath
+        }
+
+        func target(in options: [AudioEncoding: DeliverySpecification], verify: Bool) -> String {
+            let requirement = outcome == nil ? (verify ? options[file.settings.encoding] : nil) : outcome?.target
+            guard let requirement else { return "Verification off" }
+            return requirement.hasTarget ? requirement.summary : "Check format, duration and markers"
+        }
     }
 
     struct DirectoryID: Equatable, Sendable {
@@ -39,9 +79,23 @@ struct ExportReview: Sendable {
 
     let folder: URL
     let directoryID: DirectoryID
-    let rows: [Row]
+    private(set) var rows: [Row]
+    var replacements: [Replacement] { rows.compactMap(\.replacement) }
     var readyCount: Int { rows.filter(\.status.writes).count }
-    var canWrite: Bool { readyCount > 0 && !rows.contains { $0.status == .blocked || $0.status == .incompatible } }
+    var completed: Bool { rows.first?.outcome != nil }
+    var canWrite: Bool { !completed && readyCount > 0 && !rows.contains { $0.status == .blocked || $0.status == .incompatible } }
+
+    func published(_ outputs: [ExportWriter.Output], specifications: [AudioEncoding: DeliverySpecification]?,
+                   reports: [DeliveryVerification.Report]) -> Self {
+        var result = self
+        let byURL = Dictionary(reports.map { ($0.url, $0) }, uniquingKeysWith: { _, newer in newer })
+        for (index, output) in outputs.enumerated() where rows.indices.contains(index) {
+            let codec = rows[index].file.settings.encoding
+            result.rows[index].url = output.url
+            result.rows[index].outcome = ExportOutcome(output: output, target: specifications?[codec], report: byURL[output.url])
+        }
+        return result
+    }
 
     @concurrent static func inspect(_ plan: ExportPlan, folder: URL, collision: ExportCollision) async throws -> Self {
         let access = folder.startAccessingSecurityScopedResource()
@@ -93,6 +147,7 @@ struct ExportReview: Sendable {
                 var info = stat()
                 let present = fd >= 0 && fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0
                 if fd >= 0, !present, errno != ENOENT { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+                var replacement: Replacement?
                 if present || claimed.contains(key) {
                     switch collision {
                     case .number:
@@ -102,6 +157,14 @@ struct ExportReview: Sendable {
                         continue
                     case .skip: status = .skipped
                     case .stop: status = .blocked
+                    case .replace:
+                        // Never let two outputs overwrite each other or
+                        // follow a link to a file outside the chosen folder.
+                        if present, !claimed.contains(key),
+                           !plan.protectedFiles.contains(.init(device: info.st_dev, inode: info.st_ino)) {
+                            replacement = Replacement(path: path.joined(separator: "/"), info: info)
+                        }
+                        status = replacement == nil ? .blocked : .replacing
                     }
                 }
                 if collision == .number { lastNumber[family] = number }
@@ -112,7 +175,7 @@ struct ExportReview: Sendable {
                 // Only ask whether the encoder can write rows that could actually be exported under
                 // the chosen collision policy.
                 let issue = status.writes ? plan.encoderIssue(for: resolved) : nil
-                rows.append(Row(id: index, file: resolved, url: url, status: issue == nil ? status : .incompatible, issue: issue))
+                rows.append(Row(id: index, file: resolved, url: url, status: issue == nil ? status : .incompatible, issue: issue, replacement: replacement))
                 break
             }
         }
@@ -133,10 +196,17 @@ struct ExportReview: Sendable {
             let count = Set(plan.items.map(\.cueNumber)).count
             range = count == 1 ? "Named range, " + (first?.cueName ?? "") + frames : "\(count) named ranges"
         }
-        let count = canWrite ? "\(readyCount) of \(rows.count) output files to write" : "\(rows.count) output files reviewed"
-        var parts = [plan.scope.rawValue, range, count,
+        let count: String
+        if completed {
+            let written = rows.filter { $0.outcome?.output.skipped == false }.count
+            count = "\(written) of \(rows.count) output files written"
+        } else {
+            count = canWrite ? "\(readyCount) of \(rows.count) output files to write" : "\(rows.count) output files reviewed"
+        }
+        let label = plan.scope == .sound && plan.interval.time != .entire ? "Waveform" : plan.scope.rawValue
+        var parts = [label, range, count,
                      formats.map(\.exportName).joined(separator: ", "), folder.path(percentEncoded: false)]
-        for state in [Status.numbered, .skipped, .blocked] {
+        for state in [Status.numbered, .replacing, .skipped, .blocked] {
             let count = rows.filter { $0.status == state }.count
             if count > 0 { parts.append("\(count) \(state.rawValue.lowercased())") }
         }
@@ -144,32 +214,39 @@ struct ExportReview: Sendable {
         for row in rows {
             if let issue = row.issue, issues.insert(issue).inserted { parts.append(issue) }
         }
-        if !canWrite { parts.append("Export is unavailable") }
+        if !canWrite && !completed { parts.append("Export is unavailable") }
         return parts.joined(separator: ". ")
     }
 }
 
 extension ExportPlan {
     /// Only reject combinations whose incompatibility is known without rendering a track or opening a codec.
-    func encoderIssue(for file: File) -> String? {
+    func encoderIssue(for file: File) -> String? { encoderProblem(for: file)?.message }
+
+    func encoderProblem(for file: File) -> (message: String, correction: ExportCorrection)? {
         let options = file.settings
+        if let issue = metadata[options.encoding]?.issue { return (issue, .metadata) }
         let inputChannels: Int
         switch source {
         case .waveform(let clip, _, let selected): inputChannels = items[file.itemIndex].selectedChannels ? selected.count : clip.channelCount
         case .timeline: inputChannels = 2
         }
+        if options.channels == 2, let routes = options.stereoRouting,
+           routes.count != inputChannels || inputChannels < 2 {
+            return ("Check the channel mapping in " + options.encoding.exportName + ". This source has a different channel count.", .channels)
+        }
         let channels = options.channels == 0 ? inputChannels : options.channels
         let rate = options.sampleRate == 0 ? source.rate : Double(options.sampleRate)
         switch options.encoding {
         case .mp3:
-            if channels > 2 { return "MP3 requires mono or stereo. Choose a channel layout in the MP3 settings." }
-            if !options.sampleRates.contains(where: { Double($0) == rate }) { return "Choose a supported MP3 sample rate." }
+            if channels > 2 { return ("MP3 requires mono or stereo. Choose a channel layout in the MP3 settings.", .channels) }
+            if !options.sampleRates.contains(where: { Double($0) == rate }) { return ("Choose a supported MP3 sample rate.", .rate) }
         case .opus, .vorbis:
-            if channels > 8 { return options.encoding.exportName + " supports up to eight channels. Choose mono or stereo." }
-            if Int32(exactly: rate) == nil || !(8_000...192_000).contains(rate) { return options.encoding.exportName + " needs an input rate between 8 and 192 kHz." }
+            if channels > 8 { return (options.encoding.exportName + " supports up to eight channels. Choose mono or stereo.", .channels) }
+            if Int32(exactly: rate) == nil || !(8_000...192_000).contains(rate) { return (options.encoding.exportName + " needs an input rate between 8 and 192 kHz.", .rate) }
         case .flac:
-            if channels > 8 { return "FLAC supports up to eight channels. Choose mono or stereo." }
-            if UInt32(exactly: rate) == nil || !(1...655_350).contains(rate) { return "Choose a supported FLAC sample rate." }
+            if channels > 8 { return ("FLAC supports up to eight channels. Choose mono or stereo.", .channels) }
+            if UInt32(exactly: rate) == nil || !(1...655_350).contains(rate) { return ("Choose a supported FLAC sample rate.", .rate) }
         default: break
         }
         return nil
@@ -188,12 +265,20 @@ extension ExportPlan {
             channels = "Mono if both rendered sides match, otherwise stereo"
         } else { channels = "Stereo" }
         var fields = [options.encoding.displayName, "\(rate.formatted()) Hz", channels]
+        if rate != source.rate {
+            let quality = options.encoding == .opus && options.sampleRate == 0
+                ? "Opus converter" : (options.conversionQuality ?? .maximum).rawValue.lowercased() + " quality"
+            fields.append("Resample from " + source.rate.formatted() + " Hz at " + quality)
+        }
         if !options.sampleTypes.isEmpty {
             let floating = [.wave, .aiff].contains(options.encoding) ? options.floatDepth(for: sourceType ?? .empty) : nil
             if let floating { fields.append("\(floating)-bit float") }
             else {
                 fields.append("\(options.integerDepth(for: sourceType ?? .empty))-bit integer")
-                if options.dither { fields.append("Dither on precision reduction") }
+                if options.dither {
+                    let applied = options.shouldDither(sourceType ?? .empty, bits: options.integerDepth(for: sourceType ?? .empty))
+                    fields.append(applied ? "TPDF dither" : "Unchanged precision, no dither")
+                }
             }
         }
         if options.channels == 2, let routes = options.stereoRouting {
@@ -212,6 +297,8 @@ extension ExportPlan {
         }
         fields += [options.includeTags ? "Include tags" : "Omit tags", options.includeArtwork ? "Include artwork" : "Omit artwork"]
         if [.wave, .aiff, .flac, .aac, .alac, .mp3].contains(options.encoding) { fields.append(options.includeCues ? "Include markers" : "Omit markers") }
+        if let include = options.includePrivateTags { fields.append(include ? "Keep private tags where supported" : "Omit private tags") }
+        fields += metadata[options.encoding]?.warnings ?? []
         return fields.joined(separator: ", ")
     }
 

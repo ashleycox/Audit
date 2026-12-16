@@ -80,7 +80,7 @@ extension TimelineSession {
             let join = min(start, duration)
             finishEdit(silence ? .effect : .deletion, previous: previous, head: head, result: join..<join,
                        cursor: join, changed: ripple ? nil : previous)
-            if !silence { speech.didDelete(state: state) }
+            if !silence { speech.didDelete(state: state, frames: previous.count, ripple: ripple) }
             return true
         } catch { errorMessage = error.localizedDescription; return false }
     }

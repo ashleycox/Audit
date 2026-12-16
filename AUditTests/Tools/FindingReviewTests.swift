@@ -851,3 +851,40 @@ extension FindingReviewTests {
         #expect(fixture.editor.clip.frameCount == 1000)
     }
 }
+
+extension FindingReviewTests {
+    @Test func staleEditMustBeCheckedAndIncludedBeforeApplyingIt() async throws {
+        let fixture = try source()
+        defer { fixture.document.close() }
+        let model = fixture.model
+        model.selectedID = fixture.rows[1].id
+        try #require(AnalysisWindows.perform(.stageFindingCut, document: fixture.document))
+        model.stagedEdits.entries[0].revision = UUID()
+        let view = StagedEditsView(model: model).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 650, height: 540))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        try captureQualityWindow(window, name: "stale-staged-edits", appearance: .darkAqua)
+        func press(_ name: String) -> Bool {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let target = ShortcutTarget(kind: "control", context: StagedEditsView.scope,
+                                        name: "stagedEdits." + name, action: "Activate")
+            return InterfaceShortcuts().controls(in: window).first { $0.target == target }?.perform() == true
+        }
+        #expect(!press("apply"))
+        try #require(press("recheck"))
+        await Task.yield()
+        #expect(model.stagedEdits.entries.first?.revision == fixture.editor.clip.sampleIdentity)
+        #expect(model.stagedEdits.entries.first?.included == false)
+        #expect(!press("apply"))
+        try #require(press("include"))
+        await Task.yield()
+        try #require(press("apply"))
+        let deadline = ContinuousClock.now + .seconds(4)
+        while ContinuousClock.now < deadline && model.stagedEdits.receipts.isEmpty { await Task.yield() }
+        #expect(model.stagedEdits.receipts.count == 1 && fixture.editor.clip.frameCount == 920)
+    }
+}

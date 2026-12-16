@@ -206,3 +206,31 @@ extension StagedEditRenderTests {
         }
     }
 }
+
+extension StagedEditRenderTests {
+    @Test func independentRipplesYieldSeparateJoinTimesButDoNotShortenTheOtherChannel() async throws {
+        let audio = try AudioClip.silence(frames: 200, sampleRate: 8_000, channels: 2)
+        let first = cut(10..<30)
+        let later = StagedEdit(findingID: UUID(), title: "Pause", revision: UUID(), range: 80..<100, track: nil,
+                               target: "Both channels", channels: [0, 1], clip: nil, action: .cut)
+        let proposal = StagedEditProjection([first, later], channelCount: 2)
+        #expect(proposal.positions(for: later) == [60: [.channel(0)], 80: [.channel(1)]])
+        let source = EditComparison.Candidate.waveform(audio)
+        let result = try await StagedEditRender.build(source, applying: [first, later])
+        #expect(proposal.waveformLength(200) == result.duration && result.duration == 180)
+        let joins = try await StagedEditRender.sequence(original: source, proposed: result, edits: [first, later],
+                                                        removed: false, padding: 5, unavailable: [])
+        #expect(joins.frameCount == 30)
+    }
+
+    @Test func removingAnIsolatedLastRegionCanAlsoRemoveTheGapBeforeIt() async throws {
+        let id = UUID()
+        let audio = try AudioClip.silence(frames: 100, sampleRate: 8_000, channels: 1)
+        let voice = TimelineTrack(name: "Voice", regions: [.init(asset: id, name: "First", start: 0, source: 0..<40),
+                                                          .init(asset: id, name: "Last", start: 80, source: 80..<100)])
+        let project = TimelineProject(sampleRate: 8_000, tracks: [voice], assets: [id: audio])
+        let edits = [cut(70..<100, track: voice.id)]
+        let result = try await StagedEditRender.build(.project(project), applying: edits)
+        #expect(StagedEditProjection(edits).timelineLength(project) == result.duration && result.duration == 40)
+    }
+}

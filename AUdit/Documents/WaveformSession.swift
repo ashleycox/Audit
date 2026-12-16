@@ -52,7 +52,7 @@ struct WaveformSession: Sendable {
         current = index ?? 0
         viewport = editor.visibleRange
         channels = editor.navigation.channelScope
-        decisions = review?.entries.filter { $0.revision == editor.clip.sampleIdentity && $0.track == nil } ?? []
+        decisions = review?.entries.filter { $0.track == nil } ?? []
         selected = review?.selectedID
     }
 
@@ -123,6 +123,10 @@ struct WaveformSession: Sendable {
         let decisions: [ProjectEditReview.Decision]
         let selected: UUID?
         var filename: String?
+        // Earlier manifests only saved decisions on the current audio.
+        // Preserve stale rows too. A negative index means their source has
+        // already left history and they must be checked again explicitly.
+        var decisionStates: [UUID: Int]?
     }
 
     private struct SavedState: Codable {
@@ -194,8 +198,15 @@ struct WaveformSession: Sendable {
                                    format: audio.sourceFormat, cues: audio.cuePoints, ranges: audio.namedRanges, spans: spans,
                                    rack: rack?.plan, original: rack?.dry.sampleIdentity))
             }
+            let revisions = Dictionary(states.enumerated().map { ($0.element.audio.sampleIdentity, $0.offset) },
+                                       uniquingKeysWith: { first, _ in first })
+            var decisionStates: [UUID: Int] = [:]
+            for edit in decisions where edit.revision != states[current].audio.sampleIdentity {
+                decisionStates[edit.id] = revisions[edit.revision] ?? -1
+            }
             let manifest = Manifest(file: identity, states: saved, current: current, viewport: viewport, channels: channels,
-                                    decisions: try decisions.map { try .init($0, waveform: true) }, selected: selected, filename: file.lastPathComponent)
+                                    decisions: try decisions.map { try .init($0, waveform: true) }, selected: selected,
+                                    filename: file.lastPathComponent, decisionStates: decisionStates.isEmpty ? nil : decisionStates)
             try LocalAudioPackage.save(manifest, in: staging)
             guard try Identity(file) == identity else { throw CocoaError(.fileReadCorruptFile) }
         }
@@ -253,7 +264,12 @@ struct WaveformSession: Sendable {
         current = manifest.current
         viewport = manifest.viewport
         channels = manifest.channels
-        decisions = try manifest.decisions.map { try $0.resolve(in: audio) }
+        decisions = try manifest.decisions.map { decision in
+            guard let index = manifest.decisionStates?[decision.id] else { return try decision.resolve(in: audio) }
+            if index == -1 { return try decision.unavailable() }
+            guard versions.indices.contains(index), index != manifest.current else { throw invalid }
+            return try decision.resolve(in: versions[index].audio)
+        }
         guard Set(decisions.map(\.id)).count == decisions.count else { throw invalid }
         selected = decisions.contains { $0.id == manifest.selected } ? manifest.selected : nil
     }

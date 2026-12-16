@@ -20,7 +20,7 @@ enum AudioExport {
         return try AudioFiles.write(clip, to: url, encoding: codec, allowingCueSheetReplacement: approved, settings: settings)
     }
 
-    @concurrent private static func destinationLosesCueSheet(_ url: URL, clip: AudioClip, encoding: AudioEncoding, settings: EncoderSettings?, encodedCopy: EncodedDocumentCopy?) async throws -> Bool {
+    @concurrent static func destinationLosesCueSheet(_ url: URL, clip: AudioClip, encoding: AudioEncoding, settings: EncoderSettings?, encodedCopy: EncodedDocumentCopy?) async throws -> Bool {
         if let encodedCopy { return try encodedCopy.file.discReplacementNeedsConsent(at: url, encoding: encoding) }
         guard try EncodedFileMetadata.flacCueSheetInDestination(url) else { return false }
         let output = try settings?.prepare(clip) ?? clip

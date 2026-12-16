@@ -361,3 +361,142 @@ struct MultipleExportTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 }
+
+extension MultipleExportTests {
+    private func replacementPlan() throws -> ExportPlan {
+        let clip = try AudioClip(samples: [[0.25, 0.5]], sampleRate: 48_000)
+        return try ExportPlan(source: .waveform(clip, 0..<2, [0]), scope: .sound, documentName: "Take",
+                              pattern: "{track_name}", settings: [.init(encoding: .wave), .init(encoding: .aiff)])
+    }
+
+    @Test func replacingRequiresFreshConsentForTheReviewedFile() async throws {
+        let plan = try replacementPlan()
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let existing = folder.appending(path: "Take.wav")
+        try Data([9]).write(to: existing)
+        let review = try await ExportReview.inspect(plan, folder: folder, collision: .replace)
+        #expect(review.rows.map(\.status) == [.replacing, .ready])
+        await #expect(throws: ToolFailure.self) {
+            try await ExportWriter.writeReviewed(plan, to: folder, collision: .replace, expected: review.directoryID)
+        }
+        #expect(try Data(contentsOf: existing) == Data([9]))
+        try Data([5, 6]).write(to: existing)
+        await #expect(throws: ToolFailure.self) {
+            try await ExportWriter.writeReviewed(plan, to: folder, collision: .replace,
+                                                 expected: review.directoryID, approved: review.replacements)
+        }
+        #expect(try Data(contentsOf: existing) == Data([5, 6]))
+        let fresh = try await ExportReview.inspect(plan, folder: folder, collision: .replace)
+        let written = try await ExportWriter.writeReviewed(plan, to: folder, collision: .replace,
+                                                            expected: fresh.directoryID, approved: fresh.replacements)
+        #expect(written.map(\.url) == fresh.rows.map(\.url))
+        #expect(try AudioFiles.read(existing).interleaved(0..<2) == [0.25, 0.5])
+    }
+
+    @Test func replacementRollsBackIfAnotherOutputAppearsDuringRendering() async throws {
+        let plan = try replacementPlan()
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appending(path: "Take.wav"), last = folder.appending(path: "Take.aiff")
+        try Data([1]).write(to: first)
+        let review = try await ExportReview.inspect(plan, folder: folder, collision: .replace)
+        await #expect(throws: ToolFailure.self) {
+            try await ExportWriter.writeReviewed(plan, to: folder, collision: .replace,
+                                                 expected: review.directoryID, approved: review.replacements) { index, _ in
+                if index == 1 {
+                    do { try Data([2]).write(to: last) }
+                    catch { Issue.record(error) }
+                }
+            }
+        }
+        #expect(try Data(contentsOf: first) == Data([1]))
+        #expect(try Data(contentsOf: last) == Data([2]))
+    }
+
+    @Test func replacementCannotFollowLinksOrOverwriteOtherOutputs() async throws {
+        let project = try fixture()
+        let plan = try ExportPlan(source: .timeline(project, Set(project.tracks.map(\.id))), scope: .stems,
+                                  documentName: "Show", pattern: "{track_name}", settings: [.init(encoding: .wave)])
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createSymbolicLink(at: folder.appending(path: "Music.wav"),
+                                                   withDestinationURL: folder.appending(path: "Voice-A.wav"))
+        let review = try await ExportReview.inspect(plan, folder: folder, collision: .replace)
+        #expect(!review.canWrite && review.replacements.isEmpty)
+        #expect(review.rows.map(\.status) == [.ready, .blocked, .blocked])
+    }
+}
+
+extension MultipleExportTests {
+    @MainActor @Test func projectTransfersOnlyReusableExportRules() async throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        let first = ProjectPreferences(application: app, suite: domain)
+        let second = ProjectPreferences(application: app, suite: domain)
+        let project = try fixture()
+        let oldFolder = try directory(), localFolder = try directory()
+        defer {
+            try? FileManager.default.removeItem(at: oldFolder)
+            try? FileManager.default.removeItem(at: localFolder)
+        }
+        let original = MultipleExportOptions(source: .timeline(project, [project.tracks[0].id], selection: 0..<2),
+                                            name: "Old", initial: .stems, folder: oldFolder, defaults: first.defaults)
+        defer { original.close() }
+        original.selected = [.flac, .aiff]
+        original.settings[.flac]?.sampleType = .int16
+        original.settings[.flac]?.dither = true
+        original.interval.time = .brackets
+        original.pattern = "{project_name}/{track_name}/{format}"
+        original.collision = .replace
+        let setup = try ExportSetup(name: "Speech", options: original, verification: .automatic)
+        let stored = try ExportSetup.encoded([setup])
+        first.defaults.set(stored, forKey: ExportSetup.key)
+        let record = String(decoding: stored, as: UTF8.self)
+        #expect(!record.contains(oldFolder.lastPathComponent) && !record.contains(project.tracks[0].id.uuidString))
+        let data = try ProjectSettingTransfer.capture(first, panes: [.files])
+        let local = try ExportSetup(name: "Music", options: original, verification: .always)
+        second.defaults.set(try ExportSetup.encoded([local]), forKey: ExportSetup.key)
+        try ProjectSettingTransfer.apply(data, to: second, panes: [.files], replacing: false)
+        let result = try ExportSetup.decode(second.defaults.data(forKey: ExportSetup.key) ?? Data())
+        #expect(result == [local, setup])
+        #expect(app.data(forKey: ExportSetup.key) == nil)
+
+        var newProject = try fixture()
+        newProject.tracks[1].name = "Reader"
+        let draft = MultipleExportOptions(source: .timeline(newProject, [newProject.tracks[1].id], selection: 1..<3),
+                                          name: "Book", initial: .project, folder: localFolder, defaults: second.defaults)
+        defer { draft.close() }
+        draft.saveDeliverySpecification(.init(channels: 2), for: .aiff)
+        let loaded = try #require(result.last)
+        try draft.apply(loaded)
+        await draft.waitForReview()
+        #expect(draft.folder == localFolder && draft.collision == .replace && draft.verifyExportedFiles)
+        #expect(draft.settings[.flac]?.sampleType == .int16 && draft.settings[.flac]?.dither == true)
+        #expect(draft.selected == [.flac, .aiff] && draft.scope == .stems)
+        #expect(try draft.plan.get().items.map(\.range) == [1..<3])
+        #expect(Set(draft.review?.rows.map(\.relativePath) ?? []) == ["Book/Reader/FLAC.flac", "Book/Reader/AIFF.aiff"])
+    }
+
+    @MainActor @Test func setupFollowsMarkerOrderAndRejectsMissingBoundariesWithoutChangingTheDraft() throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        func make(_ frames: [Int]) throws -> MultipleExportOptions {
+            var clip = try AudioClip.silence(frames: 100, sampleRate: 48_000, channels: 1)
+            clip.cuePoints = frames.map { .init(frame: $0, name: "Marker \($0)") }
+            return MultipleExportOptions(source: .waveform(clip, 0..<0, [0]), name: "Voice",
+                                         initial: .sound, folder: nil, defaults: app)
+        }
+        let old = try make([20, 40, 60]), revised = try make([15, 35, 80]), short = try make([12])
+        defer { old.close(); revised.close(); short.close() }
+        old.interval = .init(time: .cues, firstCue: 40, lastCue: 60)
+        let setup = try ExportSetup(name: "Second verse", options: old, verification: .never)
+        try revised.apply(setup)
+        #expect(try revised.plan.get().items.first?.range == 35..<80)
+        #expect(throws: ToolFailure.self) { try short.apply(setup) }
+        #expect(short.interval.time == .entire)
+        #expect(throws: (any Error).self) { try ExportSetup.encoded([setup, setup]) }
+    }
+}

@@ -33,10 +33,11 @@ import AppKit
         }
     }
 
-    static func alert(for url: URL) -> NSAlert {
+    static func alert(for url: URL, summary: String? = nil) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Save the mix to “" + url.lastPathComponent + "”?"
         alert.informativeText = "This writes the audible mix to the audio file. To keep separate tracks, effects and recording settings for later editing, save a project."
+        if let summary { alert.informativeText += "\n\n" + summary }
         alert.addButton(withTitle: "Save Mix")
         alert.addButton(withTitle: "Save Project As…")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
@@ -50,8 +51,8 @@ import AppKit
         return alert
     }
 
-    static func present(for url: URL) -> (Choice, Suppression) {
-        let alert = alert(for: url)
+    static func present(for url: URL, summary: String) -> (Choice, Suppression) {
+        let alert = alert(for: url, summary: summary)
         let response = alert.runModal()
         let choice: Choice
         switch response {

@@ -39,11 +39,15 @@ struct FilesExportSettings: View {
                 Text("Use / for folders. For example, {format}/{track_name} groups tracks by format.").foregroundStyle(.secondary)
             }
             Section {
+                ExportSetupView(options: nil)
+            } header: { Text("Export setups") }
+              footer: { Text("Use Export Multiple to save the checked formats, encoder settings, range and naming together.") }
+            Section {
                 Picker("File type", selection: $encoding) {
                     ForEach(AudioEncoding.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 .accessibilityIdentifier("encoder.defaults.format")
-                DefaultEncoderFields(encoding: encoding, defaults: defaults, reveal: reveal, scrollTo: scrollTo)
+                DefaultEncoderFields(encoding: encoding, defaults: defaults, reveal: reveal, pattern: pattern, scrollTo: scrollTo)
                     .id(encoding)
             } header: {
                 Text("Default encoder options")
@@ -73,20 +77,29 @@ private struct DefaultEncoderFields: View {
     let defaults: UserDefaults
     let reveal: EncoderReveal?
     let scrollTo: (String) -> Void
+    let pattern: String
+    @AppStorage private var profileData: Data
+    @AppStorage private var projectData: Data
     let encoding: AudioEncoding
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
 
-    init(encoding: AudioEncoding, defaults: UserDefaults, reveal: EncoderReveal?, scrollTo: @escaping (String) -> Void) {
+    init(encoding: AudioEncoding, defaults: UserDefaults, reveal: EncoderReveal?, pattern: String, scrollTo: @escaping (String) -> Void) {
         self.reveal = reveal
+        self.pattern = pattern
         self.scrollTo = scrollTo
         self.defaults = defaults
         self.encoding = encoding
+        _profileData = .init(wrappedValue: Data(), EncoderSettings.key(encoding), store: defaults)
+        _projectData = .init(wrappedValue: Data(), ProjectEncoderOverrides.key(encoding), store: defaults)
     }
 
     var body: some View {
         // Resolve again for live changes in the parent window. Do not publish
         // inherited updates as edits to this project's encoder profile.
         let _ = navigation?.revision
+        // Refresh the synthetic example on both app and project changes,
+        // including reset or inheritance from a different settings window.
+        let _ = (profileData, projectData)
         let settings = EncoderSettings.defaults(for: encoding, in: defaults)
         let binding = Binding(get: { EncoderSettings.defaults(for: encoding, in: defaults) },
                               set: { $0.save(in: defaults) })
@@ -95,6 +108,9 @@ private struct DefaultEncoderFields: View {
             let prerequisite = options.first { $0.id == reveal?.field }?.prerequisite(in: settings)
             if let prerequisite { Text(prerequisite.message).foregroundStyle(.secondary) }
             EncoderSettingsFields(settings: binding, prerequisite: prerequisite, reveal: reveal, scrollTo: scrollTo)
+            DisclosureGroup("Example filename and channel mapping") {
+                ExportConversionExample(settings: settings, pattern: pattern)
+            }.accessibilityIdentifier("encoder.example")
             Menu("Reset One Option") {
                 ForEach(options) { option in
                     if let navigation, let project = navigation.project {

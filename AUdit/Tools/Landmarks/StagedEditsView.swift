@@ -18,7 +18,7 @@ struct StagedEditsView: View {
     static let shortcutTargets = Set([
         ("clicks", "Clicks", "Activate"), ("clipping", "Clipped peaks", "Activate"),
         ("threshold", "Impulse threshold in dBFS", "Focus"), ("tolerance", "Tolerance percent", "Focus"),
-        ("scan", "Find Repairs", "Activate"),
+        ("scan", "Find Repairs", "Activate"), ("recheck", "Use Current Audio", "Activate"),
         ("scope", "Audition Scope", "Activate"), ("list", "Staged Edits", "Focus"),
         ("include", "Include Selected Edit", "Activate"), ("remove", "Remove Selected Edit", "Activate"),
         ("original", "Play Original", "Activate"), ("proposed", "Play Proposed", "Activate"),
@@ -65,19 +65,35 @@ struct StagedEditsView: View {
         entry.included = true
         return [entry]
     }
-    private var conflict: (StagedEdit, StagedEdit)? { StagedEdit.conflict(in: included) }
+    private var current: [StagedEdit] { included.filter { $0.revision == model.source.revision } }
+    private var conflict: (StagedEdit, StagedEdit)? { StagedEdit.conflict(in: current) }
+
+    private var projection: StagedEditProjection {
+        StagedEditProjection(current, channelCount: model.source.waveform?.clip.channelCount)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(state.repairCentre ? "Repair Centre" : Self.scope).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        let proposal = projection
+        let overlap = conflict
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(state.repairCentre ? "Repair Centre" : Self.scope).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(summary(proposal, conflicting: overlap != nil)).monospacedDigit()
+            }
+            Text(saveHint).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if state.repairCentre { repairControls }
             List(selection: $selectedID) {
                 ForEach(state.entries) { edit in
                     VStack(alignment: .leading, spacing: 3) {
                         Label(edit.title, systemImage: edit.included ? "checkmark.circle" : "circle")
                             .fontWeight(.medium).foregroundStyle(.primary)
-                        Text(detail(edit)).font(.callout).foregroundStyle(.secondary)
+                        Text(detail(edit, proposal: proposal, overlap: overlap))
+                            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.vertical, 3)
                     .accessibilityElement(children: .combine)
                     .tag(edit.id)
                 }
@@ -100,20 +116,20 @@ struct StagedEditsView: View {
                 Button("Remove Selected Edit") { removeSelected() }
                     .disabled(selected == nil || working)
                     .accessibilityIdentifier("stagedEdits.remove")
+                if let selected, selected.revision != model.source.revision, model.source.waveform != nil {
+                    Button("Use Current Audio", action: recheck)
+                        .disabled(!model.source.ready || model.busy || working)
+                        .accessibilityIdentifier("stagedEdits.recheck")
+                        .helpTag("Check the same frames and channels on the current audio. The edit stays excluded until you include it.")
+                }
             }.accessibilityElement(children: .contain).accessibilityLabel("Included edits")
             adjustment
-            if let (first, second) = conflict {
+            if let stale = included.first(where: { $0.revision != model.source.revision }) {
+                Label("“\(stale.title)” is stale. Select it to check the current audio, exclude it or remove it.",
+                      systemImage: "exclamationmark.triangle")
+            } else if let (first, second) = overlap {
                 Label("\(first.title) and \(second.title) overlap on \(first.target). Exclude one to apply the group.",
                       systemImage: "exclamationmark.triangle")
-            // Show a stale-plan error before offering an audition range. Staged coordinates belong
-            // to the captured source revision.
-            } else if included.contains(where: { $0.revision != model.source.revision }) {
-                Label("The audio changed after these edits were staged. Remove them and stage findings from the current audio.",
-                      systemImage: "exclamationmark.triangle")
-            } else if let interval = auditionRange(included) {
-                let count = included.count == 1 ? "1 edit" : "\(included.count.formatted()) edits"
-                Text("Reviewing \(count) from \(time(interval.lowerBound)) to \(time(interval.upperBound)).")
-                    .foregroundStyle(.secondary)
             }
             GroupBox("Audition") {
                 VStack(alignment: .leading) {
@@ -231,18 +247,78 @@ struct StagedEditsView: View {
         return Label(title, systemImage: "checkmark")
     }
 
-    private func detail(_ edit: StagedEdit) -> String {
-        var parts = [edit.operation, edit.target, "\(time(edit.range.lowerBound))–\(time(edit.range.upperBound))"]
+    private var saveHint: String {
+        if model.source.timeline != nil {
+            return "Save keeps this list in the project. Only Apply Included Edits changes the mix."
+        }
+        return UserDefaults.standard.bool(forKey: WaveformSession.preference)
+            ? "Save writes the current audio. Closing a saved file keeps this list on this Mac."
+            : "Save writes the current audio. Closing the file discards this list unless you remember waveform sessions."
+    }
+
+    private func summary(_ proposal: StagedEditProjection, conflicting: Bool) -> String {
+        if state.entries.isEmpty { return "No pending edits · " + time(model.source.duration) }
+        let count = "\(included.count.formatted()) of \(state.entries.count.formatted()) included"
+        guard !conflicting, included.count == current.count else { return count + " · Review needed" }
+        let before = model.source.duration
+        let after = model.source.timeline.map { proposal.timelineLength($0.project) } ?? proposal.waveformLength(before)
+        let delta = before > after ? "−" + (before - after).formatted() + (before - after == 1 ? " frame" : " frames") : "Same length"
+        return count + " · " + time(after) + " · " + delta
+    }
+
+    private func targetLabel(_ target: StagedEditProjection.Target) -> String {
+        switch target {
+        case .channel(let channel): "Channel " + String(channel + 1)
+        case .track(let id): model.source.timeline?.project.tracks.first(where: { $0.id == id })?.name ?? "Missing track"
+        }
+    }
+
+    private func detail(_ edit: StagedEdit, proposal: StagedEditProjection,
+                        overlap: (StagedEdit, StagedEdit)?) -> String {
+        var parts = [edit.operation, edit.target]
+        if !edit.channels.isEmpty, !edit.target.hasPrefix("Channel"), edit.target != "All channels" {
+            let label = edit.channels.count == 1 ? "Channel " : "Channels "
+            parts.append(label + edit.channels.map { String($0 + 1) }.joined(separator: ", "))
+        }
+        parts.append("Source \(time(edit.range.lowerBound))–\(time(edit.range.upperBound))")
         parts.append("Frames " + String(edit.range.lowerBound) + "–" + String(edit.range.upperBound))
         if let frames = edit.crossfade { parts.append("Crossfade " + frames.formatted() + " frames") }
-        if edit.shiftsAudio {
-            parts.append("Moves later target audio earlier by \(time(edit.range.count))")
-        }
         if let first = edit.originalRange, first != edit.range {
             parts.append("Original " + time(first.lowerBound) + "–" + time(first.upperBound))
         }
+        if edit.revision != model.source.revision {
+            parts.insert("Stale", at: 0)
+        } else if edit.included, let overlap {
+            if edit.id == overlap.0.id || edit.id == overlap.1.id { parts.insert("Overlap", at: 0) }
+        } else if edit.included {
+            let positions = proposal.positions(for: edit)
+            for (start, targets) in positions.sorted(by: { $0.key < $1.key }) {
+                let label = positions.count > 1 ? targets.map(targetLabel).sorted().joined(separator: ", ") + " " : ""
+                if edit.shiftsAudio {
+                    parts.append(label + "Join at " + time(start))
+                } else if start == edit.range.lowerBound {
+                    parts.append(label + "Same time")
+                } else {
+                    parts.append(label + "Result " + time(start) + "–" + time(start + edit.range.count))
+                }
+            }
+        }
         parts.append(edit.included ? "Included" : "Excluded")
         return parts.joined(separator: " · ")
+    }
+
+    private func recheck() {
+        guard !working, !model.busy, model.source.ready, let audio = model.source.waveform?.clip,
+              let index = state.entries.firstIndex(where: { $0.id == selectedID && $0.revision != audio.sampleIdentity }) else { return }
+        stop()
+        do {
+            state.entries[index] = try state.entries[index].rechecked(in: audio)
+            scope = .selected
+            status = "Checked the same frames on the current audio. Listen before including this edit."
+        } catch {
+            status = "These frames or channels no longer exist. Remove this edit and mark the passage again."
+        }
+        model.source.waveform?.speech.speak(status)
     }
 
     private func time(_ frame: Int) -> String { EditorTime.string(frame: frame, rate: model.source.rate) }
@@ -259,10 +335,10 @@ struct StagedEditsView: View {
     }
 
     private func removeSelected() {
-        guard let id = selectedID else { return }
+        guard let index = state.entries.firstIndex(where: { $0.id == selectedID }) else { return }
         stop()
-        state.entries.removeAll { $0.id == id }
-        selectedID = state.entries.first?.id
+        state.entries.remove(at: index)
+        selectedID = state.entries.indices.contains(index) ? state.entries[index].id : state.entries.last?.id
         state.selectedID = selectedID
         model.saveReview()
     }
@@ -441,7 +517,7 @@ private extension StagedEditsView {
         stop()
         selectedID = state.entries[index + offset].id
         scope = .selected
-        status = "Edit " + String(index + offset + 1) + ". " + detail(state.entries[index + offset])
+        status = "Edit " + String(index + offset + 1) + ". " + detail(state.entries[index + offset], proposal: projection, overlap: conflict)
         (model.source.waveform?.speech ?? model.source.timeline?.speech)?.speak(status)
     }
 
@@ -508,7 +584,7 @@ private extension StagedEditsView {
             return false
         }
         nudgeDelta += command.delta
-        status = detail(state.entries[index])
+        status = detail(state.entries[index], proposal: projection, overlap: conflict)
         model.saveReview()
         return true
     }

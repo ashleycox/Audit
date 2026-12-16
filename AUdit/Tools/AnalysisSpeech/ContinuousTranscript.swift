@@ -52,6 +52,15 @@ struct ContinuousTranscript: View {
     @State private var passage = TranscriptPassage([])
     @State private var selected = NSRange(location: 0, length: 0)
     @State private var spelling = ""
+    @State private var linkSelection = true
+
+    private var audioTargets: String {
+        guard let timeline = model.source.timeline else {
+            return model.channel.map { "Channel " + String($0 + 1) } ?? "Waveform"
+        }
+        let names = timeline.project.tracks.filter { activeTracks.contains($0.id) }.map(\.name)
+        return names.isEmpty ? "No tracks selected" : names.joined(separator: ", ")
+    }
     @State private var destination = ""
     @State private var takes = [AnalysisFinding]()
     @State private var takeID: UUID?
@@ -65,10 +74,15 @@ struct ContinuousTranscript: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Toggle("Link words and audio selection", isOn: $linkSelection)
+                .accessibilityIdentifier("transcript.link")
+                .onChange(of: linkSelection) { _, linked in if linked { followBrackets() } }
             TranscriptText(text: passage.text, selection: selected, selected: selectText)
                 .border(.separator).frame(minHeight: 80)
             Text(reading.isEmpty ? "Select words or mark a passage in the editor." : reading)
                 .font(.callout).foregroundStyle(.secondary)
+            Text("Audio · Stage edits for review on \(audioTargets).")
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Play Words") { if let frames { model.playPhrases([(frames, tracks.count == 1 ? tracks.first : nil)]) } }
                     .disabled(!canAct).accessibilityIdentifier("transcript.play")
@@ -88,6 +102,8 @@ struct ContinuousTranscript: View {
                     .accessibilityIdentifier("transcript.correct")
             }.disabled(!canAct || words.count != 1)
             if let timeline = model.source.timeline {
+                Text("Move Passage immediately moves audio on \(audioTargets), including any gaps.")
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Text("Insert before frame")
                     TextField("Insert before frame", text: $destination)
@@ -123,10 +139,11 @@ struct ContinuousTranscript: View {
             guard !Task.isCancelled else { return }
             passage = next
             takes = []
-            followBrackets()
+            if linkSelection { followBrackets() }
+            else { selected = NSRange(location: 0, length: 0); describe() }
         }
-        .onChange(of: model.source.selection) { followBrackets() }
-        .onChange(of: activeTracks) { followBrackets() }
+        .onChange(of: model.source.selection) { if linkSelection { followBrackets() } }
+        .onChange(of: activeTracks) { if linkSelection { followBrackets() } }
     }
 
     @concurrent private static func index(_ rows: [AudioLandmark]) async -> TranscriptPassage { TranscriptPassage(rows) }
@@ -150,7 +167,7 @@ struct ContinuousTranscript: View {
         selected = range
         spelling = ""
         describe()
-        guard let frames, canAct else { return }
+        guard linkSelection, let frames, canAct else { return }
         // Preserve a linked microphone selection when the speaker is already
         // a member. Changing a text selection never deletes audio by itself.
         if let timeline = model.source.timeline, !tracks.isEmpty, !tracks.isSubset(of: activeTracks) {

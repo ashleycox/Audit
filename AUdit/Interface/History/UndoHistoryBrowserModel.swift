@@ -102,6 +102,30 @@ final class UndoHistoryBrowserModel {
 
     func entriesChanged() { reconcileSelection() }
 
+    var difference: HistoryDifference? {
+        guard isComparing, let currentSnapshot, let selectedSnapshot else { return nil }
+        return HistoryDifference(current: currentSnapshot, selected: selectedSnapshot, passage: passage)
+    }
+
+    var canOpenCopy: Bool {
+        guard documentReady, let selectedSnapshot else { return false }
+        if case .timeline(let project, _, _) = selectedSnapshot { return project.missingMedia.isEmpty }
+        return true
+    }
+
+    func openCopy() {
+        guard canOpenCopy, let selectedSnapshot, let selected else { return }
+        preview.stop()
+        do {
+            let copy = try selectedSnapshot.makeCopy(named: selected.name + " – Copy")
+            NSDocumentController.shared.addDocument(copy)
+            copy.showWindows()
+        } catch {
+            message = error.localizedDescription
+            announce(error.localizedDescription)
+        }
+    }
+
     func restoreSelected() {
         guard canRestore, let selected else { return }
         _ = restore(selected)

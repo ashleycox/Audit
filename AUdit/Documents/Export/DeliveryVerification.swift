@@ -52,6 +52,7 @@ enum DeliveryVerification {
     struct Finding: Sendable {
         let message: String
         var frame: Int? = nil
+        var correction: ExportCorrection = .location
     }
 
     struct Report: Identifiable, Sendable {
@@ -123,18 +124,18 @@ enum DeliveryVerification {
             if let maximum = specification.maximumTruePeak {
                 if let peak, let db = peak.element.decibels, db > maximum {
                     findings.append(.init(message: "Channel \(peak.offset + 1) exceeds the \(level(maximum)) dBTP limit. Lower the level or adjust limiting before exporting again.",
-                                          frame: peak.element.frame))
+                                          frame: peak.element.frame, correction: .peak))
                 } else if peak == nil {
-                    findings.append(.init(message: "True peak could not be measured. Check that this export contains audio."))
+                    findings.append(.init(message: "True peak could not be measured. Check that this export contains audio.", correction: .peak))
                 }
             }
             if let target = specification.loudnessTarget {
                 if let loudness, abs(loudness - target) > specification.loudnessTolerance {
                     let relation = loudness > target ? "above" : "below"
                     findings.append(.init(message: "Integrated loudness is \(relation) \(level(target)) LUFS by more than \(level(specification.loudnessTolerance)) LU. Check the mix level before exporting again.",
-                                          frame: loudness > target ? (loudestWindow?.frame ?? peak?.element.frame) : nil))
+                                          frame: loudness > target ? (loudestWindow?.frame ?? peak?.element.frame) : nil, correction: .loudness))
                 } else if loudness == nil {
-                    findings.append(.init(message: "Integrated loudness could not be measured. Check the channel layout, the duration and whether the audio is above the loudness gate."))
+                    findings.append(.init(message: "Integrated loudness could not be measured. Check the channel layout, the duration and whether the audio is above the loudness gate.", correction: .loudness))
                 }
             }
             if let markers { findings += markerFindings(markers, reading: reading, expectation: expectation) }
@@ -170,30 +171,30 @@ enum DeliveryVerification {
                                        specification: DeliverySpecification) -> [Finding] {
         var findings: [Finding] = []
         if clip.sampleRate != expectation.rate {
-            findings.append(.init(message: "The export should decode at \(expectation.rate.formatted()) Hz. Check the encoder’s sample rate."))
+            findings.append(.init(message: "The export should decode at \(expectation.rate.formatted()) Hz. Check the encoder’s sample rate.", correction: .rate))
         }
         if let required = specification.sampleRate, Double(required) != clip.sampleRate, Double(required) != expectation.rate {
-            findings.append(.init(message: "The delivery requires \(required.formatted()) Hz. Choose that rate in the encoder settings."))
+            findings.append(.init(message: "The delivery requires \(required.formatted()) Hz. Choose that rate in the encoder settings.", correction: .rate))
         }
         if clip.channelCount != expectation.format.channels {
-            findings.append(.init(message: "The encoder received \(expectation.format.channels.formatted()) channels. Check the encoder’s channel setting."))
+            findings.append(.init(message: "The encoder received \(expectation.format.channels.formatted()) channels. Check the encoder’s channel setting.", correction: .channels))
         }
         if let speakers = expectation.format.speakers, speakers != StereoDownmix.labels(clip) {
-            findings.append(.init(message: "The decoded speakers differ from the encoder input. Check the channel layout or export individual mono files."))
+            findings.append(.init(message: "The decoded speakers differ from the encoder input. Check the channel layout or export individual mono files.", correction: .channels))
         }
         if expectation.encoding == .wave {
             if expectation.format.broadcastReference != clip.sourceFormat?.broadcastReference {
-                findings.append(.init(message: "The Broadcast WAV time reference changed. Check the source clock and exported range."))
+                findings.append(.init(message: "The Broadcast WAV time reference changed. Check the source clock and exported range.", correction: .clock))
             }
             if expectation.format.xmlReference != clip.sourceFormat?.xmlReference {
-                findings.append(.init(message: "The iXML timestamp changed. Check the timestamp and sample rate."))
+                findings.append(.init(message: "The iXML timestamp changed. Check the timestamp and sample rate.", correction: .clock))
             }
         }
         if let required = specification.channels, required != clip.channelCount, required != expectation.format.channels {
-            findings.append(.init(message: "The delivery requires \(required.formatted()) channels. Check the encoder’s channel setting."))
+            findings.append(.init(message: "The delivery requires \(required.formatted()) channels. Check the encoder’s channel setting.", correction: .channels))
         }
         if clip.sampleRate == expectation.rate, abs(clip.frameCount - expectation.frames) > expectation.frameTolerance {
-            findings.append(.init(message: "The export should contain \(expectation.frames.formatted()) frames. Check the export range and any encoder padding."))
+            findings.append(.init(message: "The export should contain \(expectation.frames.formatted()) frames. Check the export range and any encoder padding.", correction: .range))
         }
         return findings
     }
@@ -225,10 +226,10 @@ enum DeliveryVerification {
                                        expectation: Expectation) -> [Finding] {
         var findings: [Finding] = []
         if let invalid = markers.first(where: { !(0...reading.frames).contains($0.frame) }) {
-            findings.append(.init(message: "A marker at frame \(invalid.frame.formatted()) is outside the decoded audio. Check the source markers and export range."))
+            findings.append(.init(message: "A marker at frame \(invalid.frame.formatted()) is outside the decoded audio. Check the source markers and export range.", correction: .markers))
         }
         if !expectation.includesMarkers, !markers.isEmpty {
-            findings.append(.init(message: "This file contains markers even though the encoder settings omit them."))
+            findings.append(.init(message: "This file contains markers even though the encoder settings omit them.", correction: .markers))
         } else {
             let names = Dictionary(grouping: markers, by: \.frame)
             let missing = expectation.format.cues.filter { cue in
@@ -243,13 +244,13 @@ enum DeliveryVerification {
             if let first = missing.first {
                 let frame = (0..<reading.frames).contains(first.frame) ? first.frame : nil
                 let label = missing.count == 1 ? "One expected marker is missing or has changed." : "\(missing.count.formatted()) expected markers are missing or have changed."
-                findings.append(.init(message: label + " Check the marker at frame \(first.frame.formatted()) and the encoder’s marker setting.", frame: frame))
+                findings.append(.init(message: label + " Check the marker at frame \(first.frame.formatted()) and the encoder’s marker setting.", frame: frame, correction: .markers))
             }
             let expectedFrames = Set(expectation.format.cues.map(\.frame))
             if let first = markers.first(where: { (0...reading.frames).contains($0.frame) && !expectedFrames.contains($0.frame) }) {
                 let frame = first.frame < reading.frames ? first.frame : nil
                 findings.append(.init(message: "The export has an unexpected marker at frame \(first.frame.formatted()). Check the source markers.",
-                                      frame: frame))
+                                      frame: frame, correction: .markers))
             }
         }
         return findings

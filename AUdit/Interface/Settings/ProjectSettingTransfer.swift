@@ -18,6 +18,7 @@ import Foundation
         "recordingInput", "dictationInput", "recordingOffsets", "playbackDevice", "monitorDevice",
         "playbackPair", "monitorPair", "outputBufferFrames", "warnAboutLayeredAudioSave",
         QuickRecordingPresets.libraryKey, "projectTemplates", "documentLayouts", "builtInChains",
+        WorkPrivacy.commands, WorkPrivacy.analysis, "keepRecordingHistory",
         "commandPalettePinned", ProjectListeningPreview.preferenceKey, "generator.speech.presets"
     ]
 
@@ -57,6 +58,7 @@ import Foundation
             // Opaque data can carry a device, a bookmark or an entire library.
             // Transfer only blobs with a checked decoder.
             if value is Data {
+                if key == ExportSetup.key { return true }
                 return AudioEncoding.allCases.contains { key == ProjectEncoderOverrides.key($0) || key == DeliverySpecification.key($0) }
             }
             return true
@@ -167,7 +169,14 @@ import Foundation
             }
         }
         for (key, value) in incoming {
-            if key.hasPrefix("effect.presets."), let presets = value as? [String: [String: Double]] {
+            if key == ExportSetup.key, let data = value as? Data {
+                // Decode and encode again to discard unknown JSON fields.
+                // Merge by the same stable, case-insensitive name as the UI.
+                let imported = try ExportSetup.decode(data)
+                let ids = Set(imported.map(\.id))
+                let current = replacing ? [] : try ExportSetup.decode(preferences.defaults.data(forKey: key) ?? Data())
+                next[key] = try ExportSetup.encoded(current.filter { !ids.contains($0.id) } + imported)
+            } else if key.hasPrefix("effect.presets."), let presets = value as? [String: [String: Double]] {
                 var combined = original[key] as? [String: [String: Double]] ?? [:]
                 combined.merge(presets) { _, new in new }
                 next[key] = combined

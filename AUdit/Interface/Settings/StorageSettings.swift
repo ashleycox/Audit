@@ -72,6 +72,10 @@ struct StorageSettings: View {
     @AppStorage("minimumRecordingSpaceMB") private var minimum = 0
     @AppStorage("archivedTakeRetention") private var days = 0
     @AppStorage(WaveformSession.preference) private var rememberSessions = false
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
+    @AppStorage(WorkPrivacy.analysis) private var analysis = true
+    @AppStorage(WorkPrivacy.commands) private var commands = true
+    @State private var privacy = false
     @State private var managingSessions = false
     @State private var reporting = false
     @AppStorage("waveformCacheMiB") private var cacheBudget = 32
@@ -99,6 +103,17 @@ struct StorageSettings: View {
                 }
             }.padding([.horizontal, .top], 16)
             Form {
+                Section("Privacy") {
+                    if let navigation {
+                        Button("Review Privacy…") { privacy = true }
+                            .accessibilityIdentifier("privacy.review")
+                            .sheet(isPresented: $privacy) { PrivacyReview(navigation: navigation) }
+                    }
+                    Toggle("Remember Run Command searches and commands", isOn: $commands)
+                        .accessibilityIdentifier(WorkPrivacy.commands)
+                    Toggle("Keep analysis between scopes and with new takes", isOn: $analysis)
+                        .accessibilityIdentifier(WorkPrivacy.analysis)
+                }
                 Section("Working storage") {
                     WorkingFolderField("Scratch folder", key: "scratchFolder", defaults: defaults)
                     Text("AUdit uses the system temporary folder for larger edits and audio processing. Choose a folder on another drive to put temporary writes there. If the drive is unavailable, new work uses the system folder.")
