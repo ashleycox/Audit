@@ -51,6 +51,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case compareEdit, toggleSelectionControls, toggleTransportControls, togglePreviewRangeTool
     case toggleTimelineTrackHeaders, increaseTimelineTrackHeight, decreaseTimelineTrackHeight, resetTimelineTrackHeight
     case configureTimelineTrackHeaders
+    case importTimeline, exportTimeline
     case effectsRack, projectSettings, sampleEditor, alignRecording, restoreSpeed
     case toggleTimelineRulerScrub, moveClipToTrack, importAudioIntoTrack
     case stageMarkedCut, stageMarkedGain, stageNamedCuts, stageNamedGain
@@ -240,6 +241,8 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .moveClipToTrack: "Move Clip to Track…"
         case .alignRecording: "Align Recording…"
         case .restoreSpeed: "Restore Speed…"
+        case .importTimeline: "Import Timeline…"
+        case .exportTimeline: "Export Timeline…"
         case .effectsRack: "Effects Rack…"
         case .sampleEditor: "Sample Editor…"
         case .projectSettings: "Project Settings…"

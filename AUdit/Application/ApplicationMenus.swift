@@ -85,6 +85,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add([.importReplace, .importCreate], to: submenu("Import", in: file))
         add([.openDocument, .openURL, .openRecentDocument, .clearRecentDocuments], to: file)
         file.addItem(.separator()); add([.closeDocument, .closeAllDocuments, .saveDocument, .saveAs, .saveProjectAs, .saveAllDocuments, .fileInformation], to: file)
+        add([.importTimeline, .exportTimeline], to: file)
         command(.projectSettings, in: file)
         command(.exportSound, in: file)
         command(.exportSelection, in: file)
@@ -484,6 +485,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 item.state = InterfaceShortcuts.shared.explorer.active ? .on : .off
                 return true
             case .assignFocusedShortcut: return focusedShortcut != nil
+            case .importTimeline: return NSApp.modalWindow == nil && keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil
             case .shortcutPractice: return NSApp.modalWindow == nil && keyWindow()?.attachedSheet == nil
             case .runCommand: return keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil && NSApp.modalWindow == nil
             case .checkForUpdates: return canCheckForUpdates
@@ -543,6 +545,10 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             } else {
                 softwareUpdater.automaticallyChecksForUpdates.toggle()
             }
+            return true
+        }
+        if command == .importTimeline {
+            InterchangeWindow().show(in: keyWindow())
             return true
         }
         if command == .donate {

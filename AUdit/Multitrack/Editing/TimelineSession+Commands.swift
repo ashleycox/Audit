@@ -60,6 +60,7 @@ extension TimelineSession {
         case .alignClipStartToPlayhead: return clipAlignmentTarget(at: currentPosition()) != nil
         case .moveClipToTrack: return selectedClipForTrackMove() != nil
         case .effectsRack, .alignRecording, .restoreSpeed: return ClipEditTarget(self, at: frame ?? currentPosition()) != nil
+        case .exportTimeline: return hasAudio && !captureStarting
         case .projectSettings: return preferences != nil
         case .importAudioIntoTrack: return audioImportTrack() != nil
         case .crossfadeAtCut: return crossfadeTarget(at: currentPosition()) != nil

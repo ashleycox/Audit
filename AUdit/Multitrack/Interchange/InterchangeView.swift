@@ -1,0 +1,213 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor @Observable final class InterchangeWindow {
+    let project: TimelineProject?
+    var format = ProjectInterchange.Format.finalCut
+    var render = ProjectInterchange.Render.clips
+    var fullSources = false
+    var handles = 2.0
+    var rate = 48000
+    var file: URL?
+    var timeline: ExchangeTimeline?
+    var message = ""
+    var output: URL?
+    var task: Task<Void, Never>?
+    private weak var panel: NSPanel?
+    var title: String { project == nil ? "Import Timeline" : "Export Timeline" }
+
+    init(_ project: TimelineProject? = nil) { self.project = project }
+
+    func show(in parent: NSWindow?) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 458),
+                            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        self.panel = panel
+        panel.title = title
+        panel.isReleasedWhenClosed = false
+        panel.contentViewController = ShortcutSurface.hosting(InterchangeView(model: self).shortcutScope(title), sizing: [])
+        panel.contentMinSize = .init(width: 640, height: 458)
+        panel.setContentSize(panel.contentMinSize)
+        if let parent { parent.beginSheet(panel) }
+        else {
+            panel.center()
+            NSApp.runModal(for: panel)
+            panel.orderOut(nil)
+        }
+    }
+
+    func close() {
+        task?.cancel()
+        if let panel, let owner = panel.sheetParent { owner.endSheet(panel) }
+        else if panel != nil { NSApp.stopModal() }
+    }
+
+    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard task == nil else { return }
+        message = ""
+        task = Task {
+            defer { task = nil }
+            do { try await operation() }
+            catch is CancellationError {}
+            catch { message = error.localizedDescription }
+        }
+    }
+
+    func choose() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = ProjectInterchange.Format.allCases.compactMap { UTType(filenameExtension: $0.rawValue) }
+        picker.title = "Choose an interchange file"
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        file = url
+        inspect()
+    }
+
+    func inspect() {
+        timeline = nil
+        guard let file else { return }
+        run { [self] in
+            let list = try await ProjectInterchange.read(file, rate: rate)
+            try Task.checkCancellation()
+            guard list.lanes.contains(where: { !$0.clips.isEmpty }) else { throw TimelineFailure.invalid("No supported audio tracks were found.") }
+            timeline = list
+        }
+    }
+
+    func open() {
+        guard let file, let timeline else { return }
+        run { [self] in
+            let project = try await timeline.project(beside: file)
+            try Task.checkCancellation()
+            let document = TimelineDocument()
+            document.fileType = SoundDocument.projectType
+            document.displayName = file.deletingPathExtension().lastPathComponent
+            document.makeWindowControllers()
+            guard let session = document.session else {
+                document.close()
+                throw TimelineFailure.invalid("The new project window could not be created.")
+            }
+            session.load(project)
+            session.onChange?()
+            document.updateChangeCount(.changeDone)
+            NSDocumentController.shared.addDocument(document)
+            close()
+            document.showWindows()
+        }
+    }
+
+    func export() {
+        guard let project else { return }
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = true
+        picker.prompt = "Export Here"
+        picker.message = "AUdit creates a new folder here with the timeline and its Media folder."
+        guard picker.runModal() == .OK, let folder = picker.url else { return }
+        run { [self] in
+            let frames = try ExchangeTimeline.frames(handles * project.sampleRate)
+            let base = "Timeline " + format.title
+            var destination = folder.appending(path: base, directoryHint: .isDirectory)
+            var number = 1
+            while FileManager.default.fileExists(atPath: destination.path) {
+                number += 1
+                destination = folder.appending(path: base + " " + String(number), directoryHint: .isDirectory)
+            }
+            output = try await ProjectInterchange.export(project, to: destination, format: format, render: render, handles: fullSources ? nil : frames)
+        }
+    }
+}
+
+struct InterchangeView: View {
+    @Bindable var model: InterchangeWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(model.title).font(.title2.bold())
+            VStack(alignment: .leading, spacing: 12) {
+                if let project = model.project {
+                    Picker("Format", selection: $model.format) {
+                        ForEach(ProjectInterchange.Format.allCases) { Text($0.title) }
+                    }.pickerStyle(.segmented)
+                    Picker("Audio", selection: $model.render) {
+                        ForEach(ProjectInterchange.Render.allCases) { Text($0.rawValue) }
+                    }
+                    if model.render == .clips {
+                        HStack {
+                            Toggle("Include complete sources", isOn: $model.fullSources)
+                            Spacer()
+                            Text("Handles (seconds)")
+                            TextField("Handles (seconds)", value: $model.handles, format: .number)
+                                .disabled(model.fullSources).frame(width: 100)
+                        }
+                        Text("Handles keep extra audio before and after each clip so you can trim it in the other editor.")
+                    } else if model.render == .tracks {
+                        Text("Each track becomes one file with its inserts and automation. The master chain is omitted.")
+                    } else {
+                        Text("One file includes the audible tracks, mixer settings and master effects.")
+                    }
+                    report(ProjectInterchange.report(project) + [
+                        model.format == .aaf ? "AAF uses linked 24-bit WAV files. Render to keep clip gain." :
+                        model.format == .otio ? "OTIO stores fades and clip gain in AUdit metadata." :
+                        "Final Cut Pro uses audio roles for track names."
+                    ])
+                } else {
+                    HStack {
+                        Button("Choose Timeline…") { model.choose() }
+                        Text(model.file?.lastPathComponent ?? "FCPXML, AAF or OTIO").lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Picker("Project rate", selection: $model.rate) {
+                            ForEach([32000, 44100, 48000, 88200, 96000, 176400, 192000], id: \.self) { Text("\($0) Hz") }
+                        }.fixedSize().onChange(of: model.rate) { model.inspect() }
+                    }
+                    if let list = model.timeline {
+                        let count = list.lanes.reduce(0) { $0 + $1.clips.count }
+                        Text([quantity(list.lanes.count, "track"), quantity(count, "clip"), quantity(list.markers.count, "marker")].joined(separator: " · "))
+                        report(list.warnings + list.lanes.map { $0.name + " · " + quantity($0.clips.count, "clip") })
+                    } else {
+                        Text("Open an audio timeline as a new project. Keep the referenced recordings with the interchange file.")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                }
+            }.disabled(model.task != nil || model.output != nil)
+            if !model.message.isEmpty { Text(model.message).foregroundStyle(.red).textSelection(.enabled) }
+            if let file = model.output {
+                Text(file.path(percentEncoded: false)).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+            }
+            Divider()
+            HStack {
+                if model.task != nil { ProgressView().controlSize(.small) }
+                Spacer()
+                if let file = model.output {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    Button("Done") { model.close() }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel") { model.close() }.keyboardShortcut(.cancelAction)
+                    if model.project == nil {
+                        Button("Open Project") { model.open() }.disabled(model.timeline == nil || model.task != nil)
+                    } else {
+                        Button("Export…") { model.export() }
+                            .disabled(model.task != nil || !model.handles.isFinite || model.handles < 0)
+                    }
+                }
+            }
+        }.padding(20)
+    }
+
+    private func quantity(_ n: Int, _ noun: String) -> String {
+        n.formatted() + " " + noun + (n == 1 ? "" : "s")
+    }
+
+    private func report(_ lines: [String]) -> some View {
+        GroupBox("Transfer details") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(lines.indices, id: \.self) { i in
+                        Text(lines[i]).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+            }.frame(minHeight: 70)
+        }
+    }
+}

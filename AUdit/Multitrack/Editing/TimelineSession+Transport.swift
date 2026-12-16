@@ -432,6 +432,7 @@ extension TimelineSession {
             guard let target = ClipEditTarget(self, at: frame) else { return false }
             halt()
             TimingEditor(command: command, source: target.clip, defaults: defaults, clip: target).show(defaults: defaults)
+        case .exportTimeline: InterchangeWindow(project).show(in: NSApp.mainWindow)
         case .projectSettings: showProjectSettings()
         case .importAudioIntoTrack: return chooseAudioForTrack(at: frame)
         case .crossfadeAtCut: return openCrossfade(at: frame)
