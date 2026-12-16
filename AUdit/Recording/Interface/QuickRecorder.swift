@@ -2,8 +2,9 @@ import AppKit
 import Observation
 
 protocol QuickRecordingCapture: Actor {
-    func startQuick(_ preset: QuickRecordingPreset, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String?
-    func dictationProgress() -> (seconds: Double, peak: Float, failed: Bool)
+    func startQuick(_ preset: QuickRecordingPreset, plan: CapturePlan, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String?
+    func triggerQuick()
+    func quickProgress() -> (seconds: Double, peak: Float, failed: Bool, reachedLimit: Bool)
     func liveInputWarnings() -> [String]
     func setPaused(_ paused: Bool)
     func markCaptionCue()
@@ -16,10 +17,16 @@ extension QuickRecordingCapture {
 }
 
 extension RecordingSession: QuickRecordingCapture {
-    func startQuick(_ preset: QuickRecordingPreset, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String? {
+    func startQuick(_ preset: QuickRecordingPreset, plan: CapturePlan, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String? {
         try await start([ArmedInput(track: UUID(), route: preset.route, name: preset.name)], projectRate: Double(preset.rate), at: 0,
-                        captionLocale: captionLocale, soundConfidence: confidence, standalone: true, warningOptions: warnings)
+                        maximumDuration: plan.duration, captionLocale: captionLocale, soundConfidence: confidence,
+                        standalone: true, warningOptions: warnings, armedPlan: plan.trigger == .immediate ? nil : plan)
         return sourceSummary()
+    }
+
+    func quickProgress() -> (seconds: Double, peak: Float, failed: Bool, reachedLimit: Bool) {
+        let state = progress()
+        return (state.seconds, state.peak, state.failed, state.reachedLimit)
     }
 
     func finishQuick(interrupted: Bool) async throws -> CaptureResult { try await finish(interrupted: interrupted) }
@@ -27,6 +34,7 @@ extension RecordingSession: QuickRecordingCapture {
 
 @MainActor @Observable final class QuickRecorder {
     enum Phase: String {
+        case scheduled = "Scheduled", armed = "Armed", waiting = "Waiting for level"
         case idle = "Ready", preparing = "Preparing", recording = "Recording", paused = "Paused", finishing = "Finishing"
     }
 
@@ -43,7 +51,9 @@ extension RecordingSession: QuickRecordingCapture {
     private(set) var openingLatest = false
     var active: Bool { phase != .idle }
     var canPause: Bool { phase == .recording || phase == .paused }
-    var canStop: Bool { canPause || phase == .preparing }
+    var waiting: Bool { phase == .armed || phase == .waiting }
+    var canStop: Bool { canPause || waiting || phase == .preparing || phase == .scheduled }
+    private(set) var plan = CapturePlan()
     var duration: String { Duration.seconds(max(0, seconds)).formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 1))) }
 
     @ObservationIgnored private let input: any QuickRecordingCapture
@@ -64,9 +74,10 @@ extension RecordingSession: QuickRecordingCapture {
         self.open = open
     }
 
-    @discardableResult func start(_ preset: QuickRecordingPreset) -> Task<Bool, Never>? {
+    @discardableResult func start(_ preset: QuickRecordingPreset, plan: CapturePlan = CapturePlan()) -> Task<Bool, Never>? {
         guard !active, transition == nil else { return nil }
-        phase = .preparing
+        self.plan = plan
+        phase = plan.start == nil ? .preparing : .scheduled
         self.preset = preset
         source = nil
         error = nil
@@ -82,7 +93,19 @@ extension RecordingSession: QuickRecordingCapture {
             guard let self else { return false }
             defer { transition = nil }
             do {
-                source = try await input.startQuick(preset, captionLocale: captionLocale, confidence: confidence, warnings: warnings)
+                try plan.validate()
+                if let date = plan.start {
+                    guard date > .now else { throw TimelineFailure.invalid("Choose a future start date and time.") }
+                    speech.report(.transport, state: .stopped, text: "Scheduled for " + date.formatted())
+                    // Recheck wall time after wake and clock changes. Cancellation
+                    // here must leave the device and take directory untouched.
+                    while date.timeIntervalSinceNow > 0 {
+                        try await Task.sleep(for: .seconds(max(0, min(1, date.timeIntervalSinceNow))))
+                    }
+                }
+                try Task.checkCancellation()
+                phase = .preparing
+                source = try await input.startQuick(preset, plan: plan, captionLocale: captionLocale, confidence: confidence, warnings: warnings)
                 if Task.isCancelled {
                     // Stop may arrive after the device has already started writing. Flush that prefix.
                     let finalise = Task { try await input.finishQuick(interrupted: true) }
@@ -90,13 +113,17 @@ extension RecordingSession: QuickRecordingCapture {
                     phase = .idle
                     return true
                 }
-                phase = .recording
+                phase = switch plan.trigger {
+                case .level: .waiting
+                case .manual: .armed
+                case .immediate: .recording
+                }
                 speech.resetMeterAnnouncements()
-                speech.report(.transport, state: .recording, text: "Quick recording started")
+                speech.report(.transport, state: .recording, text: waiting ? phase.rawValue : "Quick recording started")
                 pollInput()
                 return true
             } catch {
-                await input.discardActiveResources()
+                if phase != .scheduled { await input.discardActiveResources() }
                 if !(error is CancellationError) { self.error = error.localizedDescription }
                 phase = .idle
                 return error is CancellationError
@@ -109,9 +136,13 @@ extension RecordingSession: QuickRecordingCapture {
     private func pollInput() {
         poll = Task { [weak self, input] in
             while !Task.isCancelled {
-                let progress = await input.dictationProgress()
+                let progress = await input.quickProgress()
                 let warnings = await input.liveInputWarnings()
-                guard let self, !Task.isCancelled, canPause else { return }
+                guard let self, !Task.isCancelled, canPause || waiting else { return }
+                if waiting && progress.seconds > 0 {
+                    phase = .recording
+                    speech.report(.transport, state: .recording, text: "Writing recording")
+                }
                 seconds = progress.seconds
                 peak = progress.peak
                 liveWarnings = warnings
@@ -120,9 +151,20 @@ extension RecordingSession: QuickRecordingCapture {
                     stop(openWhenFinished: false, warning: "The input stopped delivering audio. Review the recovered take.")
                     return
                 }
+                if progress.reachedLimit {
+                    stop()
+                    return
+                }
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
         }
+    }
+
+    @discardableResult func writeNow() -> Task<Void, Never>? {
+        guard waiting else { return nil }
+        let task = Task { [input] in await input.triggerQuick() }
+        control = task
+        return task
     }
 
     @discardableResult func togglePause() -> Task<Void, Never>? {
@@ -153,12 +195,13 @@ extension RecordingSession: QuickRecordingCapture {
     }
 
     @discardableResult func stop(openWhenFinished: Bool = true, warning: String? = nil) -> Task<Bool, Never>? {
-        if phase == .preparing {
+        if phase == .preparing || phase == .scheduled {
             transition?.cancel()
             return transition
         }
         if phase == .finishing { return transition }
-        guard canPause else { return nil }
+        let wasWaiting = waiting
+        guard canPause || wasWaiting else { return nil }
         phase = .finishing
         poll?.cancel()
         poll = nil
@@ -179,6 +222,7 @@ extension RecordingSession: QuickRecordingCapture {
                 } else { recentWarningTake = nil }
                 speech.report(.transport, state: .stopped, text: "Quick recording stopped")
                 message = [warning, result.warning].compactMap { $0 }.joined(separator: " ")
+                if wasWaiting && result.takes.isEmpty { return true }
                 if openWhenFinished {
                     guard let first = result.takes.first else { throw TimelineFailure.invalid("The take contains no audio.") }
                     try open(Self.addingCues(from: result.history, to: first.audio), title)

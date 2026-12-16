@@ -149,8 +149,12 @@ actor RecordingSession {
     func start(_ inputs: [ArmedInput], projectRate: Double, at frame: Int, checking: Bool = false, mix: MonitorMix = MonitorMix(),
                maximumDuration: Double? = nil, cue: AudioClip? = nil, captionLocale: Locale? = nil, soundConfidence: Double = 0.6,
                captionTrack: UUID? = nil, standalone: Bool = false, warningOptions: RecordingWarningOptions = .init(),
-               leadIn: RecordingLeadIn? = nil, cueStarted: RecordingLeadIn.CueStarted? = nil) async throws {
+               leadIn: RecordingLeadIn? = nil, cueStarted: RecordingLeadIn.CueStarted? = nil, armedPlan: CapturePlan? = nil) async throws {
         try Task.checkCancellation()
+        if let armedPlan {
+            try armedPlan.validate()
+            guard standalone, inputs.count == 1, cue == nil, !checking else { throw AudioEditError.invalidParameter }
+        }
         guard recorder == nil, pendingStart == nil else { throw TimelineFailure.invalid("A recording is already in progress.") }
         guard !inputs.isEmpty, Set(inputs.map(\.track)).count == inputs.count, frame >= 0,
               projectRate.isFinite, (1...768_000).contains(projectRate) else {
@@ -240,14 +244,16 @@ actor RecordingSession {
                 let input = savedInputs[index]
                 stagedCaptionTrack = input.track
                 let source = Self.captionSource(input)
-                captions = RecordingCaptionFeed(rate: hardwareRate, firstChannel: offsets[index], channelCount: input.route.channels, source: source)
+                captions = RecordingCaptionFeed(rate: hardwareRate, firstChannel: offsets[index], channelCount: input.route.channels, source: source,
+                                                historySeconds: armedPlan?.historySeconds ?? 0)
                 captions?.history.cue("Recording started", at: 0)
             } else { captions = nil }
             stagedCaptions = captions
             let capture = try HardwareRecorder(device: hardware.device, channels: channels,
                                                output: destination?.appending(path: "Take.caf"), pipes: pipes,
                                                maximumDuration: maximumDuration.map { $0 + Double(max(0, corrections.max() ?? 0)) / projectRate },
-                                               waitsForCue: cue != nil, captions: captions, signals: signals)
+                                               waitsForCue: cue != nil, captions: captions, signals: signals, plan: armedPlan,
+                                               triggerRoute: offsets[0]..<(offsets[0] + inputs[0].route.channels))
             armedRecorder = capture
             if let captions, let captionLocale {
                 stagedCaptionTask = Task { await captions.recognize(locale: captionLocale, soundConfidence: soundConfidence) }
@@ -279,7 +285,7 @@ actor RecordingSession {
                 try monitor.start()
             }
             let deadline = (punch ?? AudioGetCurrentHostTime()) + AVAudioTime.hostTime(forSeconds: 3)
-            while capture.frameCount == 0 {
+            while capture.receivedFrames == 0 {
                 try Task.checkCancellation()
                 guard pendingStart == request else { throw CancellationError() }
                 let now = AudioGetCurrentHostTime(), inputTime = capture.latestHostTime
@@ -315,8 +321,8 @@ actor RecordingSession {
             stagedCaptionTask?.cancel()
             // A failed start can still leave usable audio on disk. Flush the recorder and preserve
             // any nonempty prefix for recovery.
-            let written = armedRecorder?.frameCount ?? 0
             _ = armedRecorder?.close()
+            let written = armedRecorder?.frameCount ?? 0
             monitor.stop()
             hardware.close()
             if let newFolder, written == 0,
@@ -341,6 +347,8 @@ actor RecordingSession {
         return measuredOrigin
     }
 
+    func triggerQuick() { recorder?.trigger() }
+
     func setPaused(_ paused: Bool) {
         if let recorder, paused != recorder.gate.isPaused {
             (captionFeed?.history ?? cueHistory)?.cue(paused ? "Paused" : "Resumed", at: max(0, Int(recorder.frameCount) - 1))
@@ -355,7 +363,8 @@ actor RecordingSession {
             && (try? CaptureHardware.uint32(aggregate.device, kAudioDevicePropertyDeviceIsAlive)) == 1
             && (try? CaptureHardware.rate(aggregate.device)) == recorder.sampleRate
         let frames = recorder.frameCount
-        if lastFrames != frames { lastFrames = frames; lastProgress = .now }
+        let received = recorder.receivedFrames
+        if lastFrames != received { lastFrames = received; lastProgress = .now }
         let reachedLimit = recorder.gate.frameLimit.map { frames >= $0 } ?? false
         let stalled = !recorder.gate.isPaused && !reachedLimit && lastProgress.duration(to: .now) > .seconds(3)
         let levels = readLevels(at: Int(frames))
@@ -416,6 +425,7 @@ actor RecordingSession {
     func finish(interrupted: Bool) async throws -> CaptureResult {
         guard let recorder, let folder, let manifest else { throw TimelineFailure.invalid("No recording is active.") }
         let origin = recordingOrigin()
+        let waiting = recorder.waitingForTrigger
         // Stop the callback and flush the file before reading its final frame count or persisting
         // history against it.
         let status = recorder.close()
@@ -438,6 +448,17 @@ actor RecordingSession {
         self.manifest = nil
         self.folder = nil
         do {
+            // A stop may race the first trigger. Only discard an empty take
+            // after joining the writer and checking the closed file.
+            if waiting, frameCount == 0, status == noErr {
+                await finishingCaptions?.value
+                let empty = try AVAudioFile(forReading: folder.appending(path: "Take.caf"))
+                if empty.length == 0 {
+                    try FileManager.default.removeItem(at: folder)
+                    return CaptureResult(takes: [], warning: "Disarmed without recording.", recoveryFolder: folder,
+                                         origin: nil, masterInserts: [])
+                }
+            }
             let captured = try TimelinePCM.read(folder.appending(path: "Take.caf"), at: manifest.sampleRate)
             let tracks = try manifest.capturedTracks(from: captured, inserts: inserts.tracks)
             let stopped = status == noErr ? nil : "Recording stopped early (Core Audio \(status)). The recovered audio is available in Recorded Takes."

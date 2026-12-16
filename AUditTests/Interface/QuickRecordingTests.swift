@@ -177,13 +177,16 @@ private actor QuickCaptureFixture: QuickRecordingCapture {
     private(set) var paused = false
     private(set) var cues = 0
     private(set) var finishes = 0
+    private var waiting = false
 
-    func startQuick(_ preset: QuickRecordingPreset, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String? {
+    func startQuick(_ preset: QuickRecordingPreset, plan: CapturePlan, captionLocale: Locale?, confidence: Double, warnings: RecordingWarningOptions) async throws -> String? {
         self.preset = preset
+        waiting = plan.trigger != .immediate
         return "Test interface, channels 3–4"
     }
 
-    func dictationProgress() -> (seconds: Double, peak: Float, failed: Bool) { (1.5, 0.2, false) }
+    func triggerQuick() { waiting = false }
+    func quickProgress() -> (seconds: Double, peak: Float, failed: Bool, reachedLimit: Bool) { (waiting ? 0 : 1.5, 0.2, false, false) }
     func setPaused(_ paused: Bool) { self.paused = paused }
     func markCaptionCue() { cues += 1 }
 
@@ -197,4 +200,67 @@ private actor QuickCaptureFixture: QuickRecordingCapture {
     }
 
     func discardActiveResources() {}
+}
+
+extension QuickRecordingTests {
+    @Test func cancellingScheduledInputNeverOpensTheMicrophone() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let capture = QuickCaptureFixture()
+        let recorder = QuickRecorder(defaults: defaults, input: capture, speech: silentSpeech(defaults), open: { _, _ in })
+        let scheduled = try #require(recorder.start(preset(), plan: .init(start: .now.addingTimeInterval(3600))))
+        #expect(recorder.phase == .scheduled)
+        #expect(!recorder.canPause)
+        let stop = try #require(recorder.stop())
+        #expect(await stop.value)
+        #expect(await scheduled.value)
+        #expect(await capture.preset == nil)
+        #expect(recorder.phase == .idle)
+        #expect(await capture.finishes == 0)
+    }
+
+    @Test func armedWindowStartsWritingAndDoesNotChangeTheDefaultPreset() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let capture = QuickCaptureFixture()
+        let recorder = QuickRecorder(defaults: defaults, input: capture, speech: silentSpeech(defaults), open: { _, _ in })
+        var library = QuickRecordingPresets(in: defaults)
+        let configured = preset()
+        try library.save(configured, editing: false, in: defaults)
+        let view = QuickRecordingView(recorder: recorder, record: {}, openLatest: {}, managePresets: {}, trigger: .level)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        window.title = "Quick Recording"
+        defer { window.close() }
+        func press(_ name: String) throws {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let action = try #require(InterfaceShortcuts().controls(in: window).first {
+                ShortcutTarget(id: $0.target.id)?.title.hasSuffix(" › quickRecording." + name + " — Activate") == true
+            })
+            try #require(action.enabled && action.perform())
+        }
+        await Task.yield()
+        try press("limit")
+        await Task.yield()
+        try captureQualityWindow(window, name: "armed-recording", appearance: .aqua)
+        try captureQualityWindow(window, name: "armed-recording-dark", appearance: .darkAqua)
+        try press("record")
+        let deadline = ContinuousClock.now + .seconds(3)
+        while recorder.phase != .waiting, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(recorder.phase == .waiting)
+        #expect(recorder.plan.duration == 60)
+        #expect(!recorder.canPause && recorder.canStop)
+        await Task.yield()
+        try captureQualityWindow(window, name: "recording-waiting", appearance: .aqua)
+        try press("write")
+        while recorder.phase != .recording, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(recorder.phase == .recording)
+        let stop = try #require(recorder.stop())
+        #expect(await stop.value)
+        #expect(QuickRecordingPresets(in: defaults).defaultPreset == configured)
+        await Task.yield()
+        try captureQualityWindow(window, name: "quick-recording-ready", appearance: .aqua)
+    }
 }

@@ -3,7 +3,7 @@ import SoundAnalysis
 import Speech
 import Synchronization
 
-/// One HAL producer and one background consumer. Only accepted take frames are copied.
+/// One capture producer and one background consumer. Only accepted take frames are copied.
 final class RecordingCaptionFeed: Sendable {
     let history: RecordingHistoryLog
     let ring: LiveVSTRing
@@ -18,12 +18,12 @@ final class RecordingCaptionFeed: Sendable {
     func report(_ value: String) { message.withLock { $0 = value } }
     func reportSound(_ value: String) { sound.withLock { $0 = value } }
 
-    init(rate: Double, firstChannel: Int, channelCount: Int, source: String = "Recording input") {
+    init(rate: Double, firstChannel: Int, channelCount: Int, source: String = "Recording input", historySeconds: Double = 0) {
         history = RecordingHistoryLog(source: source, channels: firstChannel..<(firstChannel + channelCount), rate: rate)
         self.rate = rate
         self.firstChannel = firstChannel
         self.channelCount = channelCount
-        ring = LiveVSTRing(capacity: max(16_384, Int(min(768_000, rate)) * 3))
+        ring = LiveVSTRing(capacity: max(16_384, Int(min(768_000, rate)) * (3 + Int(historySeconds.rounded(.up)))))
     }
 
     func receive(_ samples: UnsafePointer<Float>, frames: Int, channels: Int) {

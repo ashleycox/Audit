@@ -8,10 +8,61 @@ struct QuickRecordingView: View {
     let canRecord: () -> Bool
     @AppStorage private var savedLibrary: Data?
     @State private var warningTake: RecoverableTake?
+    @State private var trigger = CapturePlan.Trigger.immediate
+    @State private var scheduled = false
+    @State private var start = Date.now.addingTimeInterval(3600)
+    @State private var limited = false
+    @State private var duration = "60"
+    @State private var level = "-36"
+    @State private var history = "2"
+
+    private func seconds(_ value: String) -> Double {
+        (try? Double(value, format: .number, lenient: false)) ?? .nan
+    }
+
+    private var plan: CapturePlan {
+        CapturePlan(trigger: trigger, thresholdDB: trigger == .level ? seconds(level) : -36,
+                    historySeconds: trigger == .immediate ? 0 : seconds(history),
+                    start: scheduled ? Calendar.current.dateInterval(of: .minute, for: start)?.start : nil, duration: limited ? seconds(duration) : nil)
+    }
+
+    private var configuration: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Write audio", selection: $trigger) {
+                ForEach(CapturePlan.Trigger.allCases, id: \.self) { Text($0.rawValue) }
+            }.accessibilityIdentifier("quickRecording.trigger")
+            if trigger == .level {
+                LabeledContent("Threshold in dBFS") {
+                    TextField("Threshold in dBFS", text: $level).labelsHidden().frame(width: 86)
+                        .accessibilityIdentifier("quickRecording.level")
+                }
+            }
+            if trigger != .immediate {
+                LabeledContent("Keep preceding seconds") {
+                    TextField("Keep preceding seconds", text: $history).labelsHidden().frame(width: 86)
+                        .accessibilityIdentifier("quickRecording.history")
+                }
+            }
+            HStack {
+                Toggle("Schedule input", isOn: $scheduled).accessibilityIdentifier("quickRecording.schedule")
+                Spacer()
+                DatePicker("Start input", selection: $start, displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden().disabled(!scheduled).accessibilityIdentifier("quickRecording.date")
+            }
+            HStack {
+                Toggle("Limit take to seconds", isOn: $limited).accessibilityIdentifier("quickRecording.limit")
+                Spacer()
+                TextField("Maximum seconds", text: $duration).frame(width: 86).disabled(!limited)
+                    .accessibilityIdentifier("quickRecording.duration")
+            }
+        }
+    }
 
     init(recorder: QuickRecorder, record: @escaping () -> Void, openLatest: @escaping () -> Void,
-         managePresets: @escaping () -> Void, canRecord: @escaping () -> Bool = { true }) {
+         managePresets: @escaping () -> Void, trigger: CapturePlan.Trigger = .immediate,
+         canRecord: @escaping () -> Bool = { true }) {
         self.recorder = recorder
+        _trigger = State(initialValue: trigger)
         self.record = record
         self.openLatest = openLatest
         self.managePresets = managePresets
@@ -30,10 +81,18 @@ struct QuickRecordingView: View {
             if let source = recorder.source, recorder.active { LabeledContent("Input", value: source) }
             LabeledContent("Status", value: recorder.phase.rawValue)
             if recorder.active {
+                if let date = recorder.plan.start, recorder.phase == .scheduled {
+                    LabeledContent("Input opens", value: date.formatted(date: .abbreviated, time: .standard))
+                }
+                if recorder.waiting {
+                    Text("Keeping up to " + recorder.plan.historySeconds.formatted() + " preceding seconds in memory.")
+                    Button("Write Now") { recorder.writeNow() }.accessibilityIdentifier("quickRecording.write")
+                }
                 LabeledContent("Recorded time", value: recorder.duration).monospacedDigit()
                 RecordingInputPeakView(peak: recorder.peak)
                 RecordingInputWarningsView(warnings: recorder.liveWarnings)
             }
+            if !recorder.active, preset != nil { configuration }
             if let error = recorder.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             if let message = recorder.message, !message.isEmpty { Text(message).foregroundStyle(.secondary).textSelection(.enabled) }
             if recorder.active {
@@ -55,7 +114,15 @@ struct QuickRecordingView: View {
                     Button("Open Latest Take", action: openLatest)
                         .accessibilityIdentifier("quickRecording.openLatest").disabled(recorder.openingLatest)
                     Spacer()
-                    Button("Quick Record", action: record).accessibilityIdentifier("quickRecording.record").disabled(!canRecord())
+                    Button(scheduled ? "Schedule" : trigger == .immediate ? "Quick Record" : "Arm Input") {
+                        guard let preset else { record(); return }
+                        // Only this explicit action uses the window's one-shot settings.
+                        if recorder.start(preset, plan: plan) != nil {
+                            scheduled = false
+                            limited = false
+                            trigger = .immediate
+                        }
+                    }.accessibilityIdentifier("quickRecording.record").disabled(!canRecord())
                 }
             }
         }

@@ -4,6 +4,10 @@ import SwiftUI
 @MainActor final class RecordingMenuController: NSObject, NSMenuDelegate {
     static let shared = RecordingMenuController()
     static let shortcutTargets: Set<ShortcutTarget> = Set([
+        ("Quick Recording", "quickRecording.write", "Write Now"),
+        ("Quick Recording", "quickRecording.trigger", "Write audio"),
+        ("Quick Recording", "quickRecording.schedule", "Schedule input"),
+        ("Quick Recording", "quickRecording.limit", "Limit take to seconds"),
         ("Quick Recording", "quickRecording.pause", "Pause or Resume Recording"),
         ("Quick Recording", "quickRecording.markCue", "Set Recording Marker"),
         ("Quick Recording", "quickRecording.stop", "Stop Recording"),
@@ -15,6 +19,10 @@ import SwiftUI
         ("AUdit Settings", "quickRecording.deletePreset", "Delete Preset…"),
         ("Recording Preset", "quickRecording.savePreset", "Create or Save Preset")
     ].map { ShortcutTarget(kind: "control", context: $0.0, name: $0.1, action: "Activate", label: $0.2) })
+        .union(["level": "Threshold in dBFS", "history": "Keep preceding seconds",
+                "duration": "Maximum seconds", "date": "Start input"].map {
+            ShortcutTarget(kind: "control", context: "Quick Recording", name: "quickRecording." + $0.key, action: "Focus", label: $0.value)
+        })
 
     let recorder: QuickRecorder
     private let defaults: UserDefaults

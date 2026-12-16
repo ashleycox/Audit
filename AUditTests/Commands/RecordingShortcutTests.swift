@@ -48,3 +48,78 @@ struct RecordingShortcutTests {
         #expect(store.command(for: .init("f7")) == .pause)
     }
 }
+
+extension RecordingShortcutTests {
+    @Test func inputLevelRetainsTheExactPrefixAcrossWrapAndIgnoresUnselectedHardwareChannels() throws {
+        var samples = [Float]()
+        let buffer = try ArmedCapture(plan: .init(trigger: .level, thresholdDB: -6, historySeconds: 0.003),
+                                      rate: 1000, channels: 2, route: 1..<2, limit: 6) { pointer, count, _ in
+            samples += UnsafeBufferPointer(start: pointer, count: count * 2)
+            return 0
+        }
+        let before: [Float] = (0..<4098).flatMap { [Float($0), Float(0.1)] }
+        #expect(before.withUnsafeBufferPointer { buffer.receive($0.baseAddress!, frames: 4098, paused: false) } == 0)
+        #expect(buffer.frameCount == 0)
+        let after: [Float] = [4098, 0, 4099, -0.7, 4100, 0.4, 4101, 0, 4102, 0.3]
+        #expect(after.withUnsafeBufferPointer { buffer.receive($0.baseAddress!, frames: 5, paused: false) } == 0)
+        #expect(buffer.received == 4103)
+        #expect(buffer.frameCount == 6)
+        buffer.finish()
+        #expect(samples == [4096, 0.1, 4097, 0.1, 4098, 0, 4099, -0.7, 4100, 0.4, 4101, 0])
+    }
+
+    @Test func lateWithinBlockTriggerWithoutHistoryRetainsFirstLoudSample() throws {
+        var samples = [Float]()
+        let buffer = try ArmedCapture(plan: .init(trigger: .level, historySeconds: 0),
+                                      rate: 1000, channels: 1, route: 0..<1, limit: nil) { pointer, count, _ in
+            samples += UnsafeBufferPointer(start: pointer, count: count)
+            return 0
+        }
+        let sound: [Float] = [0, 0, 0.9, 0.2]
+        #expect(sound.withUnsafeBufferPointer { buffer.receive($0.baseAddress!, frames: 4, paused: false) } == 0)
+        buffer.finish()
+        #expect(samples == [0.9, 0.2])
+    }
+
+    @Test func manualTriggerTruncatesHistoryToPreserveTriggerAndSkipsPausedInput() throws {
+        var samples = [Float]()
+        let buffer = try ArmedCapture(plan: .init(trigger: .manual), rate: 1000, channels: 1, route: 0..<1,
+                                      limit: 3) { pointer, count, _ in
+            samples += UnsafeBufferPointer(start: pointer, count: count)
+            return 0
+        }
+        func push(_ sound: [Float], paused: Bool = false) {
+            #expect(sound.withUnsafeBufferPointer { buffer.receive($0.baseAddress!, frames: $0.count, paused: paused) } == 0)
+        }
+        push([1, 2, 3])
+        buffer.trigger()
+        push([4, 5], paused: true)
+        push([6, 7])
+        buffer.finish()
+        #expect(samples == [2, 3, 6])
+    }
+
+    @Test func fullVolumeKeepsPreviouslyWrittenFramesAndReportsFailure() throws {
+        let buffer = try ArmedCapture(plan: .init(trigger: .manual), rate: 48_000, channels: 1,
+                                      route: 0..<1, limit: nil) { _, _, first in first == 0 ? 0 : -34 }
+        buffer.trigger()
+        buffer.startWriter()
+        let audio = [Float](repeating: 0.25, count: 8192)
+        #expect(audio.withUnsafeBufferPointer { buffer.receive($0.baseAddress!, frames: $0.count, paused: false) } == 0)
+        buffer.finish()
+        #expect(buffer.status == -34)
+        #expect(buffer.written == 4096)
+    }
+
+    @Test func disarmingBeforeTriggerNeverCommitsTheRollingHistory() throws {
+        let buffer = try ArmedCapture(plan: .init(trigger: .manual), rate: 48_000, channels: 1,
+                                      route: 0..<1, limit: nil) { _, _, _ in
+            Issue.record("Untriggered audio reached the recording file")
+            return 0
+        }
+        let audio = [Float](repeating: 0.4, count: 1024)
+        #expect(audio.withUnsafeBufferPointer { buffer.receive($0.baseAddress!, frames: $0.count, paused: false) } == 0)
+        buffer.finish()
+        #expect(buffer.written == 0)
+    }
+}
