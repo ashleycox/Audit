@@ -77,13 +77,13 @@ final class OriginalAudioFile: Sendable {
 
     func copy(to destination: URL, encoding: AudioEncoding, patch: EmbeddedSoundInfo?, beforePublishing: ((URL) throws -> Void)? = nil) throws {
         try checkSource()
-        let stage = destination.deletingLastPathComponent().appending(path: ".AUdit-" + UUID().uuidString + "." + encoding.fileExtension)
-        let fm = FileManager.default
+        let target = try SaveDestination(destination)
+        let stage = try target.audioStage(for: encoding)
+        defer { try? FileManager.default.removeItem(at: stage.deletingLastPathComponent()) }
         // Clone the retained inode, including when Save has since replaced the original path.
         if try !clone(to: stage) {
             try StagedFileCopy.stream(from: input.fileDescriptor, byteCount: size, to: stage)
         }
-        defer { try? fm.removeItem(at: stage) }
         try checkSource()
         // Retag the staged file and verify its compressed audio fingerprint before publishing. This
         // lets a metadata edit reuse the original encoded samples.
@@ -101,13 +101,9 @@ final class OriginalAudioFile: Sendable {
                 throw ToolFailure.problem("The tag change altered encoded audio. The file could not be saved.")
             }
         }
-        try Task.checkCancellation()
+        _ = try SaveDestination.finishAudio(stage, preparing: beforePublishing)
         try checkSource()
-        try beforePublishing?(stage)
-        // Preparing the final metadata can be interrupted even on a clone.
-        try Task.checkCancellation()
-        if fm.fileExists(atPath: destination.path) { _ = try fm.replaceItemAt(destination, withItemAt: stage) }
-        else { try fm.moveItem(at: stage, to: destination) }
+        try target.publish(stage)
     }
 }
 

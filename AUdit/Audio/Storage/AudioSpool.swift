@@ -8,7 +8,7 @@ final class AudioSpool {
     private let scratch: () throws -> URL
     private var memory: AudioMemoryReservation? = AudioMemoryReservation()
     private var buffer = Data()
-    private var file: (url: URL, handle: FileHandle)?
+    private var file: FileHandle?
     private var frameCount = 0
     private var finished = false
 
@@ -18,10 +18,6 @@ final class AudioSpool {
         channelCount = channels
         self.scratch = scratch
         if diskBacked { memory = nil }
-    }
-
-    deinit {
-        if let file { try? FileManager.default.removeItem(at: file.url) }
     }
 
     func append(_ values: UnsafeRawBufferPointer) throws {
@@ -35,20 +31,24 @@ final class AudioSpool {
         } else {
             // Spill once when the shared memory budget cannot accept another block. Transfer the
             // existing bytes first so the file remains in frame order.
-            if file == nil {
-                let url = try scratch().appending(path: UUID().uuidString)
-                let fd = open(url.path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
-                guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-                do { try handle.write(contentsOf: buffer) }
-                catch { try? FileManager.default.removeItem(at: url); throw error }
-                AudioWorkMetrics.current?.wroteScratch(buffer.count)
-                file = (url, handle)
-                buffer = Data()
-                self.memory = nil
+            do {
+                if file == nil {
+                    let handle = try AudioScratchFile.create(in: scratch())
+                    try handle.write(contentsOf: buffer)
+                    AudioWorkMetrics.current?.wroteScratch(buffer.count)
+                    file = handle
+                    buffer = Data()
+                    self.memory = nil
+                }
+                guard let file else { throw CocoaError(.fileWriteUnknown) }
+                try file.write(contentsOf: values)
+            } catch {
+                // Poison the whole operation even if the failed write
+                // was the first spill. Never return the in-memory prefix.
+                finished = true
+                file = nil
+                throw error
             }
-            do { try file!.handle.write(contentsOf: values) }
-            catch { finished = true; throw error }
             AudioWorkMetrics.current?.wroteScratch(values.count)
         }
         frameCount += values.count / stride
@@ -66,7 +66,7 @@ final class AudioSpool {
             if let file {
                 var consumed = 0
                 while consumed < destination.count {
-                    let count = pread(file.handle.fileDescriptor, destination.baseAddress! + consumed,
+                    let count = pread(file.fileDescriptor, destination.baseAddress! + consumed,
                                       destination.count - consumed, off_t(first + consumed))
                     if count < 0 && errno == EINTR { continue }
                     guard count > 0 else { throw AudioEditError.unreadableAudio }
@@ -86,10 +86,8 @@ final class AudioSpool {
         finished = true
         let store: AudioSampleStore
         if let file {
-            try file.handle.close()
-            // Map the completed file as immutable clip storage. The mapping keeps the backing bytes
-            // alive after the spool's temporary pathname is removed.
-            store = AudioSampleStore(try Data(contentsOf: file.url, options: .alwaysMapped))
+            let count = frameCount * channelCount * MemoryLayout<Double>.stride
+            store = AudioSampleStore(try AudioScratchFile.mapAndClose(file, expectedBytes: count))
         } else {
             store = AudioSampleStore(buffer, memory: memory)
             buffer = Data()

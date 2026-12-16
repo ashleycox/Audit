@@ -29,10 +29,7 @@ enum LinearPCMSnapshot {
             }
         }
         let directory = try scratch()
-        let clone = directory.appending(path: UUID().uuidString)
-        if try original.clone(to: clone) {
-            defer { try? FileManager.default.removeItem(at: clone) }
-            let bytes = try Data(contentsOf: clone, options: .alwaysMapped)
+        if let bytes = try AudioScratchFile.clone(original, in: directory) {
             guard offset <= bytes.count, count <= bytes.count - Int(offset) else { throw AudioEditError.unreadableAudio }
             if contiguousPayload(bytes, offset: Int(offset), count: count, type: type) {
                 AudioWorkMetrics.current?.clonedSource()
@@ -42,11 +39,7 @@ enum LinearPCMSnapshot {
         }
         // When the source cannot be cloned and mapped as a single payload, copy the logical audio
         // bytes in blocks. Keep the original sample representation even on the fallback path.
-        let packed = directory.appending(path: UUID().uuidString)
-        let fd = open(packed.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR)
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? FileManager.default.removeItem(at: packed) }
+        let handle = try AudioScratchFile.create(in: directory)
         var block = [UInt8](repeating: 0, count: min(count, 256 * 1024)), copied = 0
         while copied < count {
             let length = min(count - copied, block.count)
@@ -58,9 +51,7 @@ enum LinearPCMSnapshot {
             AudioWorkMetrics.current?.wroteScratch(length)
             copied += length
         }
-        try handle.close()
-        let data = try Data(contentsOf: packed, options: .alwaysMapped)
-        guard data.count == count else { throw AudioEditError.unreadableAudio }
+        let data = try AudioScratchFile.mapAndClose(handle, expectedBytes: count)
         let store = AudioSampleStore(snapshot: data, offset: 0, frames: frames, packing: packing)
         return AudioClip(store: store, frames: frames, rate: rate, channels: channels)
     }

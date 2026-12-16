@@ -4,7 +4,7 @@ import Foundation
 enum SoundBatchCommandLine {
     private static let usage = """
     Usage: AUdit --batch --recipe PRESET.json --output DIRECTORY [--recursive] [--clipboard AUDIO] [--] FILE_OR_DIRECTORY ...
-    Create a recipe with Save Recipe in Tool > Batch Processing. Existing output names receive numbered suffixes.
+    In Tools → Batch Processing…, choose Save Recipe… to create a recipe. Existing output names receive numbered suffixes.
     """
 
     @MainActor static func runIfRequested() -> Int32? {
@@ -39,14 +39,27 @@ enum SoundBatchCommandLine {
             guard try output.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw ToolFailure.problem("Choose an existing output directory.") }
             let (codec, steps, settings) = try await BatchRecipe.read(recipe)
             let profile = try clipboard.map(SoundFileTools.read)
+            // Discover all inputs before writing anything. Otherwise a
+            // recursive job could pick up its own outputs. Keep a missing
+            // path local to that input, like an unreadable audio stream.
             var files = [URL](), seen = Set<URL>()
-            for url in names {
-                let folder = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-                let inputs = folder ? try await BatchInputs.files(in: url, recursive: recursive) : [url]
-                for file in inputs where seen.insert(file.resolvingSymlinksInPath().standardizedFileURL).inserted { files.append(file) }
-            }
-            guard !files.isEmpty else { throw ToolFailure.problem("No audio files were found.") }
             var failed = false
+            for url in names {
+                try Task.checkCancellation()
+                do {
+                    let folder = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+                    let inputs = folder ? try await BatchInputs.files(in: url, recursive: recursive) : [url]
+                    for file in inputs where seen.insert(file.resolvingSymlinksInPath().standardizedFileURL).inserted {
+                        files.append(file)
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    failed = true
+                    report(url.path + " — " + error.localizedDescription)
+                }
+            }
+            guard failed || !files.isEmpty else { throw ToolFailure.problem("No audio files were found.") }
             for file in files {
                 try Task.checkCancellation()
                 do { report(try await SoundFileTools.batch(input: file, folder: output, encoding: codec, steps: steps, clipboard: profile, settings: settings).path) }

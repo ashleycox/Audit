@@ -5,38 +5,7 @@ import Synchronization
 /// A directory descriptor follows the package through NSDocument's safe-save renames.
 /// A small set of package descriptors serves all of their recordings.
 final class ArchivedTimelineMedia: Sendable {
-    struct Revision: Equatable, Sendable {
-        private let device: dev_t
-        private let inode: ino_t
-        let bytes: off_t
-        private let modifiedSeconds: Int
-        private let modifiedNanoseconds: Int
-        private let changedSeconds: Int
-        private let changedNanoseconds: Int
-
-        init?(_ info: stat) {
-            guard info.st_mode & S_IFMT == S_IFREG else { return nil }
-            device = info.st_dev
-            inode = info.st_ino
-            bytes = info.st_size
-            modifiedSeconds = info.st_mtimespec.tv_sec
-            modifiedNanoseconds = info.st_mtimespec.tv_nsec
-            changedSeconds = info.st_ctimespec.tv_sec
-            changedNanoseconds = info.st_ctimespec.tv_nsec
-        }
-
-        init?(at url: URL) {
-            var info = stat()
-            guard lstat(url.path, &info) == 0 else { return nil }
-            self.init(info)
-        }
-
-        init?(descriptor: Int32) {
-            var info = stat()
-            guard fstat(descriptor, &info) == 0 else { return nil }
-            self.init(info)
-        }
-    }
+    typealias Revision = SaveDestination.Revision
 
     struct Entry: Sendable {
         let samples: UUID
@@ -73,8 +42,9 @@ final class ArchivedTimelineMedia: Sendable {
             // sample storage.
             guard let entry = package.entries[asset], entry.samples == clip.sampleIdentity else { continue }
             // Resolve the asset relative to the retained Media directory. This works across an
-            // AppKit rename and rejects a substituted symlink.
-            let inputFD = openat(package.media.fileDescriptor, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            // AppKit rename. Do not follow a substituted symlink or
+            // block waiting for a writer if a FIFO now occupies the name.
+            let inputFD = openat(package.media.fileDescriptor, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard inputFD >= 0 else { continue }
             let input = FileHandle(fileDescriptor: inputFD, closeOnDealloc: true)
             defer { try? input.close() }

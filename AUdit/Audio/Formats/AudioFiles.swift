@@ -207,17 +207,17 @@ enum AudioFiles {
     @discardableResult static func write(_ input: AudioClip, to url: URL, encoding explicit: AudioEncoding? = nil,
                       allowingCueSheetReplacement: Bool = false, settings: EncoderSettings? = nil,
                       beforePublishing: ((URL) throws -> Void)? = nil) throws -> WrittenFormat {
+        let destination = try SaveDestination(url)
         let encoding = try explicit ?? settings?.encoding ?? inferredEncoding(url, clip: input)
         let options = settings ?? EncoderSettings(encoding: encoding)
         guard options.encoding == encoding else { throw AudioEditError.invalidParameter }
         let clip = try options.prepare(input)
         let dither = options.shouldDither(input, bits: options.integerDepth(for: input))
-        // Keep the stage alongside the destination. Encoders and tag writers can finish and
-        // validation can reopen it before the destination path changes.
-        let staging = url.deletingLastPathComponent().appendingPathComponent(".AUdit-" + UUID().uuidString)
-            .appendingPathExtension(encoding.fileExtension)
+        // Encoders and tag writers can finish in private before validation
+        // reopens the exact file that will replace the destination.
+        let staging = try destination.audioStage(for: encoding)
         let manager = FileManager.default
-        defer { try? manager.removeItem(at: staging) }
+        defer { try? manager.removeItem(at: staging.deletingLastPathComponent()) }
         if encoding == .wave || encoding == .aiff {
             try LinearPCM.write(clip, to: staging, wave: encoding == .wave, settings: options, dither: dither)
         } else if encoding == .flac {
@@ -298,23 +298,14 @@ enum AudioFiles {
                 throw AudioEditError.unsupportedEncoding("This encoder cannot store an empty sound. Choose WAV or AIFF, or add audio.")
             }
         }
-        try Task.checkCancellation()
-        try beforePublishing?(staging)
-        // The saved revision records the identity of the validated file that is about to move into
-        // place.
-        let identity = try WrittenFileIdentity(at: staging)
-        if manager.fileExists(atPath: url.path) {
-            if !allowingCueSheetReplacement, try discReplacementNeedsConsent(at: url, with: clip, encoding: encoding) {
-                throw CueSheetReplacementRequiresConfirmation()
-            }
-            // Attaching ranges and checking disc metadata can outlast a
-            // cancellation request. Check again at the publication boundary.
-            try Task.checkCancellation()
-            _ = try manager.replaceItemAt(url, withItemAt: staging)
-        } else {
-            try Task.checkCancellation()
-            try manager.moveItem(at: staging, to: url)
+        // Capture the identity after attaching metadata. Delivery review
+        // uses this exact revision to detect a later external change.
+        let identity = try SaveDestination.finishAudio(staging, preparing: beforePublishing)
+        if destination.replacesExisting, !allowingCueSheetReplacement,
+           try discReplacementNeedsConsent(at: url, with: clip, encoding: encoding) {
+            throw CueSheetReplacementRequiresConfirmation()
         }
+        try destination.publish(staging)
         return WrittenFormat(sampleRate: clip.sampleRate, channels: clip.channelCount, frames: clip.frameCount,
                              cues: writtenCues, identity: identity,
                              speakers: clip.channelCount > 2 ? StereoDownmix.labels(clip) : nil,

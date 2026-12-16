@@ -41,21 +41,27 @@ final class TimelineDocument: ConcurrentDocument {
 
     override nonisolated func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL: URL?) throws {
-        if try previewSave.writeIfPrepared(saveOperation, to: url) { return }
-        try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalContentsURL)
+        try previewSave.write(saveOperation, to: url) {
+            try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalContentsURL)
+        }
     }
 
     override func save(to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType,
                        completionHandler completion: @escaping (Error?) -> Void) {
         let completionHandler = ActivityLedger.shared.saving(self, to: url, operation: operation, completion: completion)
-        do { try TimelineArchive.checkPackageDestination(url) }
+        let target: SaveDestination
+        do { target = try TimelineArchive.checkPackageDestination(url) }
         catch { completionHandler(error); return }
         let savesDocument = operation == .saveOperation || operation == .saveAsOperation
-        guard !savesDocument || !undoHistory.documentIsSaving else {
+        let explicit = savesDocument || operation == .saveToOperation
+        guard !explicit || !undoHistory.documentIsSaving else {
             completionHandler(TimelineFailure.invalid("A project save is already in progress.")); return
         }
         let point = savesDocument ? undoHistory.savePoint : nil
-        if savesDocument { undoHistory.documentIsSaving = true }
+        if explicit {
+            previewSave.begin(at: target)
+            undoHistory.documentIsSaving = true
+        }
         let save: (Bool) -> Void = { ready in
             guard ready else {
                 self.undoHistory.documentIsSaving = false
@@ -63,10 +69,10 @@ final class TimelineDocument: ConcurrentDocument {
                 return
             }
             super.save(to: url, ofType: typeName, for: operation) { [self] error in
-                if savesDocument {
+                if explicit {
                     previewSave.finish()
                     undoHistory.documentIsSaving = false
-                    if error == nil { undoHistory.markSaved(point) }
+                    if savesDocument, error == nil { undoHistory.markSaved(point) }
                 }
                 completionHandler(error)
             }

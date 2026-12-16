@@ -102,9 +102,19 @@ import Observation
 
     func failed(_ error: Error, outputs: [URL] = [], recovery: String = "", retryTitle: String = "Retry",
                 retry: (() -> Bool)? = nil) {
-        let cancelled = error is CancellationError || (error as? CocoaError)?.code == .userCancelled
-        finish(cancelled ? .cancelled : .failed, cancelled ? "Stopped." : error.localizedDescription,
-               outputs: outputs, recovery: recovery, error: error, retryTitle: retryTitle, retry: retry)
+        let issue = failureDetails(error, published: outputs.count, suggestion: recovery)
+        finish(issue.cancelled ? .cancelled : .failed, issue.message, outputs: outputs, recovery: issue.recovery,
+               error: error, retryTitle: retryTitle, retry: retry)
+    }
+
+    func failureDetails(_ error: Error, published: Int, suggestion: String) -> OperationIssue {
+        let context: OperationIssue.Context = switch kind {
+        case .save: .save
+        case .export: .export
+        case .open: .importing
+        default: .general
+        }
+        return OperationIssue(error, context: context, published: published, suggestion: suggestion)
     }
 
     func retry() {
@@ -174,8 +184,11 @@ extension ActivityLedger {
         let row = begin(.save, "Save Document", document: document, destination: url)
         return { [weak document] error in
             if let error {
-                row.failed(error, recovery: "Check the destination or save under another name.", retryTitle: "Save As…") { [weak document] in
-                    guard let document, let window = document.windowForSheet, window.attachedSheet == nil else { return false }
+                let published = (error as? RackSaveIssue).map { [$0.audio] } ?? []
+                row.failed(error, outputs: published, recovery: "Check the destination or save under another name.",
+                           retryTitle: EditorCommand.saveAs.title(in: document)) { [weak document] in
+                    guard let document, document.canSaveAudioDocument, let window = document.windowForSheet,
+                          window.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
                     document.saveAs(nil)
                     return true
                 }

@@ -7,8 +7,9 @@ extension NSDocument {
     }
 
     @MainActor var canSaveAudioDocument: Bool {
-        if let sound = self as? SoundDocument, sound.savingAudio { return false }
-        if let document = self as? TimelineDocument, !document.canSaveProject { return false }
+        if let sound = self as? SoundDocument, sound.savingAudio || sound.savingProjectPackage { return false }
+        if let document = self as? TimelineDocument,
+           !document.canSaveProject || document.undoHistory.documentIsSaving { return false }
         if let timeline = activeTimeline { return timeline.editingAvailable }
         return (self as? SoundDocument)?.session?.isBusy != true
     }

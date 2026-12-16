@@ -64,6 +64,31 @@ struct ExpressionAndWorkflowTests {
         #expect(try AudioFiles.read(nested.appending(path: "Mono.wav")).interleaved(0..<4) == [0.125, 0.25, 0.5, 0.75])
     }
 
+    /// An input can disappear between choosing files and running the job.
+    /// Keep the documented input-failure status and still deliver the other
+    /// recordings. The missing item must not prevent output for later paths.
+    @Test func aMissingBatchInputDoesNotDiscardTheRestOfTheJob() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let files = FileManager.default
+        let output = root.appending(path: "Output", directoryHint: .isDirectory)
+        try files.createDirectory(at: output, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let recipe = root.appending(path: "Invert.json")
+        try await BatchRecipe(encoding: .wave, steps: [.init(effect: .waveform(.invert))]).write(recipe)
+        let source = root.appending(path: "Second take.wav")
+        let clip = try AudioClip(samples: [[0.125, -0.5]], sampleRate: 48_000)
+        try AudioFiles.write(clip, to: source)
+        let missing = root.appending(path: "First take.wav")
+        let status = await SoundBatchCommandLine.run([
+            "--recipe", recipe.path, "--output", output.path, missing.path, source.path
+        ]) { _ in }
+        try #require(status == 1)
+        #expect(try files.contentsOfDirectory(atPath: output.path) == [source.lastPathComponent])
+        let result = try AudioFiles.read(output.appending(path: source.lastPathComponent))
+        #expect(result.frameCount == 2)
+        #expect(result.samples(channel: 0, in: 0..<2) == [-0.125, 0.5])
+    }
+
     @Test func installedVoiceGeneratesAudiblePCM() async throws {
         let clip = try await SpeechAudio.synthesize("Audio test.", voiceID: TestSpeechVoices.englishID,
                                                    rate: AVSpeechUtteranceDefaultSpeechRate)

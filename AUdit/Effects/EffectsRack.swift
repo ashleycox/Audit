@@ -104,12 +104,19 @@ final class RackSnapshot: Sendable {
         self.dry = dry
     }
 
-    static func read(_ plan: RackPlan, from url: URL, for audio: AudioClip) throws -> RackSnapshot {
+    /// A rack must still address the same samples after reopening. Catch
+    /// an inconsistent original before it replaces a working archive.
+    func validate(for audio: AudioClip) throws {
         try plan.validate(for: audio)
-        let dry = try LinearPCM.read(url)
         guard dry.frameCount == audio.frameCount, dry.channelCount == audio.channelCount,
               dry.sampleRate == audio.sampleRate else { throw AudioEditError.incompatibleFormat }
-        return RackSnapshot(plan: plan, dry: dry)
+    }
+
+    static func read(_ plan: RackPlan, from url: URL, for audio: AudioClip) throws -> RackSnapshot {
+        guard SaveDestination.Revision(at: url) != nil else { throw CocoaError(.fileReadCorruptFile) }
+        let snapshot = try RackSnapshot(plan: plan, dry: LinearPCM.read(url))
+        try snapshot.validate(for: audio)
+        return snapshot
     }
 
     func sliced(_ range: Range<Int>) -> RackSnapshot? {

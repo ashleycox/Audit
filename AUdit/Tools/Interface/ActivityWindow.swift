@@ -90,6 +90,8 @@ struct ActivityView: View {
     @State private var message = ""
     @State private var output = 0
     @State private var pendingClear: FinishedActivities?
+    @FocusState private var listFocused: Bool
+    @FocusState private var filterFocused: Bool
 
     private var choices: [NSDocument] {
         var seen: Set<ObjectIdentifier> = []
@@ -110,7 +112,7 @@ struct ActivityView: View {
                         Text(documentTitle(document, amongst: documents))
                             .tag(ActivityFilter.Scope.document(ObjectIdentifier(document)))
                     }
-                }.accessibilityIdentifier("activity.document")
+                }.accessibilityIdentifier("activity.document").focused($filterFocused)
                 Picker("Show", selection: $filter.results) {
                     ForEach(ActivityFilter.Results.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.accessibilityIdentifier("activity.show")
@@ -144,6 +146,7 @@ struct ActivityView: View {
                     }.accessibilityElement(children: .combine).tag(row.id)
                 }
                 .accessibilityLabel("Tasks").accessibilityIdentifier("activity.list")
+                .focused($listFocused)
                 .border(.separator).frame(minHeight: 145)
                 if let selected = rows.first(where: { $0.id == filter.selection }) ?? rows.first {
                     details(selected)
@@ -151,8 +154,15 @@ struct ActivityView: View {
             }
         }
         .padding(16).frame(minWidth: 650, minHeight: 470)
-        .onChange(of: rows.map(\.id), initial: true) { _, ids in
-            if !ids.contains(where: { $0 == filter.selection }) { filter.selection = ids.first }
+        .onChange(of: rows.map(\.id), initial: true) { old, ids in
+            guard !ids.contains(where: { $0 == filter.selection }) else { return }
+            let index = filter.selection.flatMap { old.firstIndex(of: $0) } ?? 0
+            filter.selection = ids.isEmpty ? nil : ids[min(index, ids.count - 1)]
+            if ids.isEmpty && listFocused { filterFocused = true }
+        }
+        .onAppear {
+            if rows.isEmpty { filterFocused = true }
+            else { listFocused = true }
         }
         .onChange(of: filter.selection) { privateDetailsFor = nil; message = ""; output = 0 }
         .onChange(of: documents.map(ObjectIdentifier.init)) { _, ids in
@@ -171,19 +181,17 @@ struct ActivityView: View {
     }
 
     private func documentTitle(_ document: NSDocument, amongst documents: [NSDocument]) -> String {
-        let name = document.displayName ?? "Untitled"
-        let duplicates = documents.filter { $0.displayName == document.displayName }
-        guard duplicates.count > 1, let index = duplicates.firstIndex(of: document) else { return name }
-        let label = document.fileURL?.deletingLastPathComponent().path(percentEncoded: false) ?? String(index + 1)
-        return name + " — " + label
+        RelatedDocumentWindows.label(for: document, among: documents)
     }
 
     @ViewBuilder private func details(_ row: DocumentActivity) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 5) {
-                Text(row.title).font(.headline)
-                Text(row.owner + (row.stage == row.title || row.stage == row.message ? "" : " · " + row.stage))
-                    .foregroundStyle(.secondary)
+                // The selected row already names the task and document.
+                // Keep the available height for the cause and recovery.
+                if !row.stage.isEmpty, row.stage != row.title, row.stage != row.message {
+                    Text(row.stage).font(.headline)
+                }
                 if let destination = row.destination {
                     Text("Destination · " + destination.path(percentEncoded: false))
                 }
@@ -193,7 +201,9 @@ struct ActivityView: View {
                 else if row.state == .completed && row.stopRequested { Text("The task finished before it could be stopped.") }
             }
             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-        }.frame(minHeight: 80, idealHeight: 115, maxHeight: 125)
+        }
+        .id(row.id)
+        .frame(minHeight: 80, idealHeight: 115, maxHeight: 125)
         if !row.outputs.isEmpty {
             HStack {
                 Picker("Saved files (\(row.outputs.count))", selection: $output) {

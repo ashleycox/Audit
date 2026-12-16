@@ -41,13 +41,21 @@ final class SoundDocument: ConcurrentDocument {
         let settings: EncoderSettings
         let copy: EncodedDocumentCopy?
         let capture: (@Sendable (URL) -> Void)?
-        let destination: URL
+        let destination: SaveDestination
     }
     private nonisolated let activeAudioWrite = Mutex<AudioWrite?>(nil)
     private nonisolated let documentEncoder = Mutex<EncoderSettings?>(nil)
     var encoderDefaults = UserDefaults.standard
     var confirmAudioReplacement = AudioSaveReview.confirm
+    // The local rack is a separate write after the audio file is safe.
+    // Its failure must be recoverable independently of the encoder.
+    var writeRack: @Sendable (RackSnapshot, URL) async throws -> Void = { rack, url in
+        try await WaveformSession.saveRack(rack, for: url)
+    }
     var makeWaveformEditor = { @MainActor (clip: AudioClip, name: String) in EditorSession(clip: clip, displayName: name) }
+    // The promoted editor inherits the same application domain, including
+    // when an isolated document owner supplies its own preferences.
+    var makeProjectPreferences = { @MainActor in ProjectPreferences() }
     nonisolated let pendingCapture = PendingCaptureEdit()
     private nonisolated let unsavedArrangement = Mutex(false)
     var dormantTimeline: TimelineSession?
@@ -72,7 +80,7 @@ final class SoundDocument: ConcurrentDocument {
     private(set) var savingAudio = false {
         didSet { undoHistory.documentIsSaving = savingAudio || savingProjectPackage }
     }
-    private var savingProjectPackage = false {
+    private(set) var savingProjectPackage = false {
         didSet { undoHistory.documentIsSaving = savingAudio || savingProjectPackage }
     }
     private var savingProjectCopy = false
@@ -188,11 +196,16 @@ final class SoundDocument: ConcurrentDocument {
 
     override nonisolated func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL originalURL: URL?) throws {
-        if typeName == Self.projectType, try previewSave.writeIfPrepared(saveOperation, to: url) { return }
         if typeName == Self.projectType, saveOperation == .autosaveElsewhereOperation, fileType != Self.projectType,
            let project = projectSnapshot.withLock({ $0 }) {
             let info = LayeredSoundRecovery(documentType: fileType ?? "com.microsoft.waveform-audio", encoder: documentEncoder.withLock { $0 })
             try TimelineArchive.write(project, to: url, soundRecovery: info)
+            return
+        }
+        if typeName == Self.projectType {
+            try previewSave.write(saveOperation, to: url) {
+                try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalURL)
+            }
             return
         }
         try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalURL)
@@ -219,13 +232,17 @@ final class SoundDocument: ConcurrentDocument {
             guard !projectSnapshot.withLock({ $0 != nil }) else { throw CocoaError(.fileWriteUnknown) }
             clip = snapshot.withLock { $0 }
         }
-        let destination = request?.destination ?? url
+        let destination = request?.destination.url ?? url
         let approved = approvedCueSheetTargets.withLock { $0.values.contains(destination.standardizedFileURL) }
         let options = try request?.settings
             ?? saveSettings(for: typeName, audio: clip, url: url, defaults: .standard)
         // Attach named ranges to the staged file before publication. If metadata cannot be written,
         // the previous destination remains usable.
         let prepareToPublish: (URL) throws -> Void = { staged in
+            // AppKit's safe-write URL can be a temporary sibling of the
+            // actual target. Check the latter too before handing back the
+            // completed file, especially after a long project mixdown.
+            if destination != url { try request?.destination.requireUnchanged() }
             try WaveformRangeMetadata.write(clip, to: staged, replacing: destination)
             request?.capture?(staged)
         }
@@ -275,14 +292,22 @@ final class SoundDocument: ConcurrentDocument {
                        completionHandler completion: @escaping (Error?) -> Void) {
         let completionHandler = ActivityLedger.shared.saving(self, to: url, operation: saveOperation, completion: completion)
         let savesDocument = saveOperation == .saveOperation || saveOperation == .saveAsOperation
+        let explicit = savesDocument || saveOperation == .saveToOperation
+        // A copy does not change the document URL, but still needs its
+        // own destination check while the writer prepares its files.
+        if explicit && (savingAudio || savingProjectPackage) {
+            completionHandler(TimelineFailure.invalid("A save is already in progress."))
+            return
+        }
         if typeName == Self.projectType {
-            do { try TimelineArchive.checkPackageDestination(url, originalSound: fileType == Self.projectType ? nil : fileURL) }
+            let target: SaveDestination
+            do { target = try TimelineArchive.checkPackageDestination(url, originalSound: fileType == Self.projectType ? nil : fileURL) }
             catch { completionHandler(error); return }
-            guard !savesDocument || !savingProjectPackage else {
-                completionHandler(TimelineFailure.invalid("A project save is already in progress.")); return
-            }
             let point = savesDocument ? undoHistory.savePoint : nil
-            if savesDocument { savingProjectPackage = true }
+            if explicit {
+                previewSave.begin(at: target)
+                savingProjectPackage = true
+            }
             let save: (Bool) -> Void = { ready in
                 guard ready else {
                     self.savingProjectPackage = false
@@ -290,10 +315,15 @@ final class SoundDocument: ConcurrentDocument {
                     return
                 }
                 super.save(to: url, ofType: typeName, for: saveOperation) { [self] error in
-                    if savesDocument {
+                    if explicit {
                         previewSave.finish()
                         savingProjectPackage = false
-                        if error == nil { undoHistory.markSaved(point) }
+                        if savesDocument, error == nil {
+                            // AppKit has adopted the package URL and type. No edit
+                            // revision changes during Save As to trigger this for us.
+                            publishArrangementChanges()
+                            undoHistory.markSaved(point)
+                        }
                     }
                     completionHandler(error)
                 }
@@ -339,12 +369,16 @@ final class SoundDocument: ConcurrentDocument {
             }
             return
         }
+        // Snapshot the selected name before any warning or asynchronous
+        // mix preparation. A later writer must not inherit this approval.
+        // A layered sound can still be saved as a project if the selected
+        // mix path is unavailable. Report that error only for a mix.
+        let selected = Result { try SaveDestination(url) }
         if let timeline = timelineSession {
             guard timeline.editingAvailable else {
                 completionHandler(TimelineFailure.invalid("Finish the current operation before saving the mix."))
                 return
             }
-            let explicit = saveOperation == .saveOperation || saveOperation == .saveAsOperation || saveOperation == .saveToOperation
             // The effective policy decides whether to ask. The editor can
             // choose a different scope for the answer, even on the first save.
             let warningStore: UserDefaults
@@ -383,12 +417,15 @@ final class SoundDocument: ConcurrentDocument {
                     return
                 }
             }
+            let target: SaveDestination
+            do { target = try selected.get() }
+            catch { completionHandler(error); return }
             timeline.busy = true
             savingAudio = true
             WorkingFolders.task(in: timeline.defaults) { [self] in
                 do {
                     let mix = useWaveform ? original : try await LayeredSound.mix(project, source: original)
-                    saveAudio(mix, to: url, typeName: typeName, operation: saveOperation) { [self] error in
+                    saveAudio(mix, to: target, typeName: typeName, operation: saveOperation) { [self] error in
                         timeline.busy = false
                         savingAudio = false
                         if error == nil && explicit {
@@ -400,10 +437,13 @@ final class SoundDocument: ConcurrentDocument {
                 } catch { timeline.busy = false; savingAudio = false; completionHandler(error) }
             }
         } else {
+            let target: SaveDestination
+            do { target = try selected.get() }
+            catch { completionHandler(error); return }
             let audio = snapshot.withLock { $0 }
             let point = savesDocument ? undoHistory.savePoint : nil
             savingAudio = true
-            saveAudio(audio, to: url, typeName: typeName, operation: saveOperation) { [self] error in
+            saveAudio(audio, to: target, typeName: typeName, operation: saveOperation) { [self] error in
                 savingAudio = false
                 if savesDocument, error == nil { undoHistory.markSaved(point) }
                 completionHandler(error)
@@ -420,8 +460,9 @@ final class SoundDocument: ConcurrentDocument {
         }
     }
 
-    private func saveAudio(_ audio: AudioClip, to url: URL, typeName: String, operation: NSDocument.SaveOperationType,
+    private func saveAudio(_ audio: AudioClip, to target: SaveDestination, typeName: String, operation: NSDocument.SaveOperationType,
                            completion handler: @escaping (Error?) -> Void) {
+        let url = target.url
         let options: EncoderSettings
         let settings = encoderDefaults === UserDefaults.standard ? timelineSession?.defaults ?? encoderDefaults : encoderDefaults
         do { options = try saveSettings(for: typeName, audio: audio, url: url, defaults: settings) }
@@ -436,10 +477,12 @@ final class SoundDocument: ConcurrentDocument {
                 written.withLock { $0 = file }
             }
         } else { capture = nil }
-        activeAudioWrite.withLock { $0 = AudioWrite(clip: audio, settings: options, copy: copy, capture: capture, destination: url) }
+        activeAudioWrite.withLock { $0 = AudioWrite(clip: audio, settings: options, copy: copy, capture: capture, destination: target) }
         let completion: (Error?) -> Void = { [self] error in
             activeAudioWrite.withLock { $0 = nil }
             if error == nil && promotesRevision {
+                // Save As can also change a package back into an audio file.
+                publishArrangementChanges()
                 needsNewerWaveformRecovery.withLock { $0 = false }
                 documentEncoder.withLock { $0 = options }
                 let saved = written.withLock { $0 }.map { SavedAudioRevision($0, clip: audio, settings: options) }
@@ -447,11 +490,16 @@ final class SoundDocument: ConcurrentDocument {
                 if let rack = audio.rack {
                     Task {
                         do {
-                            try await WaveformSession.saveRack(rack, for: url)
+                            try await writeRack(rack, url)
                             unavailableRack.withLock { $0 = nil }
                             handler(nil)
                         }
-                        catch { handler(error) }
+                        catch {
+                            // The encoded audio has already replaced its
+                            // destination. Keep the editable rack dirty.
+                            updateChangeCount(.changeDone)
+                            handler(RackSaveIssue(audio: url, underlying: error))
+                        }
                     }
                     return
                 }
@@ -484,12 +532,15 @@ final class SoundDocument: ConcurrentDocument {
         // Present format and compatibility choices on explicit saves. Background saves must
         // complete without prompting for these choices.
         guard explicit, url.pathExtension.lowercased() == "flac" || notice != nil else {
+            do { try target.requireUnchanged() }
+            catch { completion(error); return }
             super.save(to: url, ofType: typeName, for: operation, completionHandler: completion)
             return
         }
         Task { @MainActor in
             do {
                 let approved = try await confirmAudioReplacement(url, audio, options.encoding, notice, options, copy)
+                try target.requireUnchanged()
                 let request = UUID()
                 if approved { approvedCueSheetTargets.withLock { $0[request] = url.standardizedFileURL } }
                 super.save(to: url, ofType: typeName, for: operation) { [self] error in
@@ -561,7 +612,11 @@ final class SoundDocument: ConcurrentDocument {
                 values[WarningPreference.layeredAudioSave.rawValue] = false
                 staged = try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
                 projectSnapshot.withLock { $0?.preferences = staged }
-            } catch { completion(error); return }
+            } catch {
+                timeline.finishTrackPresentation?()
+                completion(error)
+                return
+            }
         }
         savingProjectCopy = true
         timeline.busy = true

@@ -42,11 +42,19 @@ enum ProjectListeningPreview {
     }
 
     nonisolated let contents = Mutex<Prepared?>(nil)
+    private nonisolated let destination = Mutex<SaveDestination?>(nil)
     private var preparation: Task<Void, Never>?
     private var restoreEditing: (() -> Void)?
     var isPreparing: Bool { preparation != nil }
 
     nonisolated init() {}
+
+    /// Both kinds of project document can wait for a listening preview
+    /// before AppKit starts the save. Retain the approved revision across
+    /// that wait and through the background writer.
+    func begin(at target: SaveDestination) {
+        destination.withLock { $0 = target }
+    }
 
     func prepare(_ project: TimelineProject, in timeline: TimelineSession?, completion: @escaping (Bool) -> Void) {
         let wasBusy = timeline?.busy
@@ -68,15 +76,29 @@ enum ProjectListeningPreview {
     func cancel() { preparation?.cancel() }
 
     func finish() {
+        destination.withLock { $0 = nil }
         contents.withLock { $0 = nil }
         restoreEditing?()
         restoreEditing = nil
     }
 
-    nonisolated func writeIfPrepared(_ operation: NSDocument.SaveOperationType, to url: URL) throws -> Bool {
-        guard operation == .saveOperation || operation == .saveAsOperation,
-              let value = contents.withLock({ $0 }) else { return false }
-        try TimelineArchive.write(value.project, to: url, listeningPreview: value.audio)
-        return true
+    nonisolated func write(_ operation: NSDocument.SaveOperationType, to url: URL, withoutPreview: () throws -> Void) throws {
+        guard operation == .saveOperation || operation == .saveAsOperation || operation == .saveToOperation else {
+            try withoutPreview()
+            return
+        }
+        let target = destination.withLock { $0 }
+        // AppKit normally supplies a temporary URL. The archive itself
+        // checks its own URL, so guard the real destination separately.
+        if let target {
+            if target.url != url { try TimelineArchive.validateReplacement(target) }
+            else { try target.requireUnchanged() }
+        }
+        if let value = contents.withLock({ $0 }) {
+            try TimelineArchive.write(value.project, to: url, listeningPreview: value.audio)
+        } else {
+            try withoutPreview()
+        }
+        if let target, target.url != url { try target.requireUnchanged() }
     }
 }

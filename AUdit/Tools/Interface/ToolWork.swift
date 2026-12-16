@@ -69,10 +69,12 @@ import UniformTypeIdentifiers
                     row.finish(.completed, files.isEmpty ? "Finished." : saved, outputs: files)
                 }
             } catch {
-                let cancelled = Task.isCancelled || error is CancellationError
-                outputs.append(.init(text: cancelled ? "Cancelled" : error.localizedDescription))
-                row.failed(cancelled ? CancellationError() : error, outputs: outputs.compactMap(\.file),
-                           recovery: recovery, retryTitle: retryTitle, retry: retry)
+                // A late Stop must not conceal a real disk or verification
+                // error. The worker reports whether publication succeeded.
+                let files = outputs.compactMap(\.file)
+                let issue = row.failureDetails(error, published: files.count, suggestion: recovery)
+                outputs.append(.init(text: issue.cancelled && files.isEmpty ? "Cancelled" : issue.explanation))
+                row.failed(error, outputs: files, recovery: recovery, retryTitle: retryTitle, retry: retry)
             }
         }
     }

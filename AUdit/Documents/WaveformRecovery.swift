@@ -40,6 +40,7 @@ final class WaveformRecovery: Sendable {
     // Save a recovery snapshot independently of the document's normal encoder so autosaving
     // preserves the editable waveform and location.
     func write(_ snapshot: Snapshot, to destination: URL) throws {
+        let target = try SaveDestination(destination, packageManifest: Self.manifestName)
         let manager = FileManager.default
         let temporary = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
         defer { try? manager.removeItem(at: temporary) }
@@ -73,6 +74,7 @@ final class WaveformRecovery: Sendable {
             }
         }
         if let rack = audio.rack {
+            try rack.validate(for: audio)
             try LocalAudioPackage.write(rack.dry, to: staged.appending(path: "Original.caf"))
         }
         let manifest = Manifest(documentType: snapshot.documentType, encoder: snapshot.encoder, frames: audio.frameCount,
@@ -83,17 +85,14 @@ final class WaveformRecovery: Sendable {
         try PropertyListEncoder().encode(manifest).write(to: meta, options: .atomic)
         // Read and validate the staged manifest before replacing the older recovery package.
         _ = try Self.manifest(at: staged)
-        try Task.checkCancellation()
-        if manager.fileExists(atPath: destination.path) {
-            _ = try manager.replaceItemAt(destination, withItemAt: staged, options: .usingNewMetadataOnly)
-        } else {
-            try manager.moveItem(at: staged, to: destination)
-        }
-        remember(audio, in: destination, bytes: byteCount)
+        guard let revision = ArchivedTimelineMedia.Revision(at: pcm) else { throw CocoaError(.fileWriteUnknown) }
+        try target.publish(staged)
+        remember(audio, in: destination, revision: revision, bytes: byteCount)
     }
 
     private static func manifest(at package: URL) throws -> Manifest {
-        let value = try PropertyListDecoder().decode(Manifest.self, from: Data(contentsOf: package.appending(path: manifestName)))
+        let data = try LocalAudioPackage.readManifest(at: package.appending(path: manifestName))
+        let value = try PropertyListDecoder().decode(Manifest.self, from: data)
         guard value.version == 1, SoundDocument.encoding(for: value.documentType, source: value.format) != nil else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -118,6 +117,7 @@ final class WaveformRecovery: Sendable {
     func read(from package: URL) throws -> (Snapshot, SavedAudioRevision?) {
         let value = try Self.manifest(at: package)
         let pcm = package.appending(path: "Samples.caf")
+        guard let original = ArchivedTimelineMedia.Revision(at: pcm) else { throw CocoaError(.fileReadCorruptFile) }
         var audio = try LinearPCM.read(pcm)
         guard audio.frameCount == value.frames, audio.sampleRate == value.rate, audio.channelCount == value.channels,
               let bytes = TimelinePCM.archivedByteCount(pcm, for: audio) else { throw CocoaError(.fileReadCorruptFile) }
@@ -132,14 +132,17 @@ final class WaveformRecovery: Sendable {
         // matches the optional manifest value.
         if let fingerprint = value.encodedFingerprint, let settings = value.encoder {
             let encoded = package.appending(path: "Encoded." + settings.encoding.fileExtension)
-            if let file = OriginalAudioFile(encoded),
+            if ArchivedTimelineMedia.Revision(at: encoded) != nil, let file = OriginalAudioFile(encoded),
                let actual = try? Self.digest(encoded), actual == fingerprint {
                 try file.verifyOpenedPath()
                 revision = SavedAudioRevision(file, clip: audio, settings: settings)
             }
         }
         try Task.checkCancellation()
-        remember(audio, in: package, bytes: bytes)
+        // Reusing a replacement file for a later metadata-only save
+        // would silently substitute new audio under the original edit.
+        guard original == ArchivedTimelineMedia.Revision(at: pcm) else { throw CocoaError(.fileReadCorruptFile) }
+        remember(audio, in: package, revision: original, bytes: bytes)
         return (Snapshot(audio: audio, documentType: value.documentType, encoder: value.encoder, location: value.location, encoded: nil), revision)
     }
 
@@ -156,8 +159,7 @@ final class WaveformRecovery: Sendable {
         return Data(hash.finalize())
     }
 
-    private func remember(_ audio: AudioClip, in package: URL, bytes: Int64) {
-        guard let revision = ArchivedTimelineMedia.Revision(at: package.appending(path: "Samples.caf")) else { return }
+    private func remember(_ audio: AudioClip, in package: URL, revision: ArchivedTimelineMedia.Revision, bytes: Int64) {
         let entry = ArchivedTimelineMedia.Entry(samples: audio.sampleIdentity, revision: revision, payloadBytes: bytes)
         media.remember([audio.sampleIdentity: entry], mediaDirectory: package)
     }
