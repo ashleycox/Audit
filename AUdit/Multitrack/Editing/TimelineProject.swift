@@ -173,6 +173,7 @@ struct TimelineProject: Sendable {
     var originalSound: LayeredSound.Source?
     var projectCues: [AudioClip.Cue] = []
     var namedRanges: [TimelineNamedRange] = []
+    var programmeClock: ProgrammeTimecode?
     var review: ProjectEditReview?
     var reviewVersions: [ProjectEditReview.Version] = []
     let archivedMedia = ArchivedTimelineMedia()

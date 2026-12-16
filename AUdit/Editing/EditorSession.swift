@@ -110,6 +110,8 @@ final class EditorSession {
     var auditioningNamedRange: Bool { transportLabel == "Auditioning named range" || transportLabel == "Looping named range" }
     var isPlayingSlowly: Bool { moving && playbackMotion == .slow }
     var audiblePosition: Int { positionForCommand(nil) }
+    var pictureSpeed: Double { moving ? direction : 0 }
+    var programmeClock: ProgrammeTimecode?
 
     private func positionForCommand(_ event: NSEvent?) -> Int {
         guard moving, !keepsPlayhead else { return position }

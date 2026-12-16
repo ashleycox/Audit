@@ -96,7 +96,6 @@ struct TimelineView: View {
                 TimelineLanes(session: session, compact: compact)
             }
             Divider()
-            EditorSelectionControlStrip(target: .project(session))
             Group {
                 if showEditorTransport {
                     ViewThatFits(in: .horizontal) {
@@ -116,6 +115,7 @@ struct TimelineView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, compact ? 6 : 12)
+            EditorSelectionControlStrip(target: .project(session))
             if session.recording || session.checkingInputs {
                 RecordingInputWarningsView(warnings: session.liveWarnings).padding(.horizontal, 12)
                 if session.recording, let caption = session.liveCaption {
@@ -292,72 +292,14 @@ struct TimelineView: View {
         }
     }
 
-    private func transport(compact: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                // Preserve command order and membership when wrapping the transport into rows.
-                // Every layout provides independent winding and selection marking controls.
-                transportButtons([.rewind, .playPause, .stop, .fastForward, .markStart, .markFinish], compact: compact)
-                recordButton(compact: compact)
-            }.fixedSize()
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { transportButtons([.rewind, .playPause, .stop], compact: compact) }
-                HStack(spacing: 4) {
-                    transportButtons([.fastForward, .markStart, .markFinish], compact: compact)
-                    recordButton(compact: compact)
-                }
-            }.fixedSize()
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { transportButtons([.rewind, .playPause, .stop], compact: compact) }
-                HStack(spacing: 4) { transportButtons([.fastForward, .markStart, .markFinish], compact: compact) }
-                recordButton(compact: compact)
-            }
-        }
-        .controlSize(compact ? .regular : display.controlSize)
-    }
-
     private func accessibleTransport(compact: Bool) -> some View {
-        transport(compact: compact)
+        EditorTransportButtons(target: .project(session), layout: .adaptive,
+                               showsLabels: display.showsTransportLabels(compact: compact),
+                               compact: compact) { recordButton(compact: compact) }
+            .controlSize(compact ? .regular : display.controlSize)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Transport controls")
             .accessibilityIdentifier("editor.transportControls")
-    }
-
-    private func transportButtons(_ commands: [EditorCommand], compact: Bool) -> some View {
-        ForEach(commands, id: \.self) { command in
-            if command == .rewind || command == .fastForward {
-                // Wind controls use the press event to distinguish a paused step from a held
-                // action. Other transport buttons dispatch a single command.
-                WindingButton(command, paused: session.status == "Paused", winding: session.pausedWinding,
-                              showsTitle: display.showsTransportLabels(compact: compact),
-                              perform: { _ = session.perform(command, at: nil, inputEvent: $0) })
-                    .disabled(!session.canPerform(command))
-            } else {
-                Button { session.perform(command) } label: {
-                    if command == .markStart || command == .markFinish {
-                        let glyph = command == .markStart ? "[" : "]"
-                        if display.showsTransportLabels(compact: compact) {
-                            Label {
-                                let label = command == .markStart ? "Start" : "Finish"
-                                Text(compact ? label : "Set " + label)
-                            } icon: {
-                                Text(glyph).font(.body.monospaced())
-                            }
-                        } else {
-                            Text(glyph).font(.body.monospaced())
-                        }
-                    } else {
-                        Label(command.title, systemImage: symbol(command))
-                            .labelStyle(EditorTransportLabel(showTitle: display.showsTransportLabels(compact: compact)))
-                    }
-                }
-                .accessibilityLabel(command.title)
-                .accessibilityIdentifier(command.title)
-                .accessibilityInputLabels(command == .playPause ? ["Play or Pause", "Play", "Pause"] : [command.title])
-                .helpTag(command.helpTagText)
-                .disabled(!session.canPerform(command))
-            }
-        }
     }
 
     private func recordButton(compact: Bool) -> some View {
@@ -417,6 +359,7 @@ struct TimelineView: View {
     private var selectionReadout: some View {
         let start = EditorTime.string(frame: session.selection.lowerBound, rate: session.rate)
         let end = EditorTime.string(frame: session.selection.upperBound, rate: session.rate)
+        let length = EditorTime.string(frame: session.selection.count, rate: session.rate)
         return Button {
             session.perform(.setSelection)
         } label: {
@@ -425,14 +368,7 @@ struct TimelineView: View {
         .buttonStyle(.borderless)
         .disabled(!session.canPerform(.setSelection))
         .accessibilityLabel("Edit selected time range")
-        .accessibilityValue("\(session.selection.lowerBound) to \(session.selection.upperBound) frames")
-    }
-
-    private func symbol(_ command: EditorCommand) -> String {
-        switch command {
-        case .stop: "stop.fill"
-        default: "playpause.fill"
-        }
+        .accessibilityValue("\(session.selection.lowerBound) to \(session.selection.upperBound) frames, length \(length)")
     }
 
     private var targetLabel: String {

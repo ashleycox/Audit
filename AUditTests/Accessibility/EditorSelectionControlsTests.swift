@@ -63,6 +63,47 @@ import Testing
         try captureQualityWindow(window, name: "waveform-selection-controls", appearance: .aqua)
     }
 
+    @Test func bracketsAndSpokenLengthFollowTheSameRouteInBothEditors() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defaults.set(EditorDisplay.TextSize.extraLarge.rawValue, forKey: EditorDisplay.Key.textSize)
+        let editor = try waveform(defaults: defaults)
+        let project = TimelineSession(speech: speech(defaults), defaults: defaults)
+        defer { editor.close(); project.close(); defaults.removePersistentDomain(forName: domain) }
+        let asset = UUID()
+        let clip = TimelineRegion(asset: asset, name: "Music", start: 0, source: 0..<8000)
+        project.load(.init(sampleRate: 8000, tracks: [TimelineTrack(name: "Music", regions: [clip])], assets: [asset: editor.clip]))
+
+        for target in [SelectionEndsTarget.waveform(editor), .project(project)] {
+            let content: AnyView
+            switch target {
+            case .waveform: content = AnyView(EditorView(session: editor))
+            case .project: content = AnyView(TimelineView(session: project))
+            }
+            let view = content.defaultAppStorage(defaults).background(Color(nsColor: .windowBackgroundColor))
+            let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            for size in [NSSize(width: 420, height: 320), NSSize(width: 1220, height: 720)] {
+                window.setContentSize(size)
+                window.contentView?.layoutSubtreeIfNeeded()
+                let transport = try #require(element("editor.transportControls", in: window))
+                let strip = try #require(element("editor.selectionControls", in: window))
+                let start = try #require(element(EditorCommand.markStart.title, in: transport))
+                let finish = try #require(element(EditorCommand.markFinish.title, in: transport))
+                let length = try #require(element(EditorCommand.readLength.rawValue, in: strip))
+                editor.seek(to: 1000)
+                project.seek(1000)
+                try #require(AUditActivateControl(start, #selector(NSAccessibilityProtocol.accessibilityPerformPress)))
+                editor.seek(to: 4000)
+                project.seek(4000)
+                try #require(AUditActivateControl(finish, #selector(NSAccessibilityProtocol.accessibilityPerformPress)))
+                #expect(target.selection == 1000..<4000)
+                #expect(AUditActivateControl(length, #selector(NSAccessibilityProtocol.accessibilityPerformPress)))
+            }
+        }
+    }
+
     @Test func editComparisonRendersBesideTheWaveformInAWideWindow() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -119,7 +160,7 @@ import Testing
     }
 
     private func waveform(defaults: UserDefaults) throws -> EditorSession {
-        let clip = try AudioClip(samples: [(0..<8_000).map { Float(sin(Double($0) * 0.025) * 0.65) }], sampleRate: 8_000)
+        let clip = try AudioClip(samples: [(0..<8_000).map { Float(sin(Double($0) * 0.025 + 2 * sin(Double($0) * 0.001)) * 0.65) }], sampleRate: 8_000)
         return EditorSession(clip: clip, displayName: "Selection controls", speech: speech(defaults), defaults: defaults)
     }
 
@@ -140,5 +181,60 @@ import Testing
             return nil
         }
         return find(root)
+    }
+}
+
+extension EditorSelectionControlsTests {
+    @Test func practiceSoundShowsBothTransportLayoutsAndTheBracketControls() async throws {
+        guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let editor = EditorSession(clip: try await KeyboardPractice.sound(), displayName: "audit-demo.wav",
+                                   speech: speech(defaults), defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        let view = EditorView(session: editor).defaultAppStorage(defaults).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 960, height: 500))
+        // Both the overview and the editor draw asynchronously. Confirm
+        // mint sample peaks in each lane before capturing the manual.
+        let viewToDraw = try #require(window.contentView)
+        func waitForSamples() async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < deadline {
+                await Task.yield()
+                viewToDraw.layoutSubtreeIfNeeded()
+                let rect = viewToDraw.bounds
+                let bitmap = try #require(viewToDraw.bitmapImageRepForCachingDisplay(in: rect))
+                viewToDraw.cacheDisplay(in: rect, to: bitmap)
+                func hasPeaks(_ rows: Range<Int>) -> Bool {
+                    for y in rows {
+                        for x in stride(from: 20, to: 940, by: 16) {
+                            let colour = bitmap.colorAt(x: x * bitmap.pixelsWide / 960, y: y * bitmap.pixelsHigh / 500)?.usingColorSpace(.sRGB)
+                            if let colour, colour.greenComponent > 0.5, colour.greenComponent > colour.redComponent + 0.16,
+                               colour.greenComponent > colour.blueComponent { return true }
+                        }
+                    }
+                    return false
+                }
+                if hasPeaks(140..<158), hasPeaks(275..<294), hasPeaks(370..<379) { return }
+            }
+            throw AudioEditError.unreadableAudio
+        }
+        editor.select(0..<editor.clip.frameCount)
+        try await waitForSamples()
+        try captureQualityWindow(window, name: "waveform", appearance: .aqua)
+        editor.select(96_000..<192_000)
+        editor.seek(to: 124_000)
+        await Task.yield()
+        try captureQualityWindow(window, name: "editor-overview", appearance: .aqua)
+        editor.setVisibleRange(72_000..<230_000)
+        try await waitForSamples()
+        try captureQualityWindow(window, name: "waveform-navigation", appearance: .darkAqua)
+        editor.setPreviewRange(161_000..<224_000)
+        await Task.yield()
+        try captureQualityWindow(window, name: "preview-range", appearance: .aqua)
     }
 }

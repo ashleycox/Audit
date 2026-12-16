@@ -378,3 +378,35 @@ extension CaptionAnalysisTests {
         #expect(loud.samples(channel: 0, in: 0..<1) == [0.5])
     }
 }
+
+extension CaptionAnalysisTests {
+    @Test func dropFrameOmitsLabelsWithoutDroppingAnyAudioFrames() throws {
+        let rate = ProgrammeTimecode.Rate.ntscDrop
+        #expect(rate.string(1799) == "00:00:59;29")
+        #expect(rate.string(1800) == "00:01:00;02")
+        #expect(rate.string(17982) == "00:10:00;00")
+        #expect(try rate.parse("01:00:00;00") == 107892)
+        #expect(throws: ToolFailure.self) { try rate.parse("00:01:00;01") }
+        #expect(throws: ToolFailure.self) { try rate.parse("01:00:00:00") }
+        #expect(ProgrammeTimecode.Rate.sixtyDrop.string(3600) == "00:01:00;04")
+        #expect(ProgrammeTimecode.Rate.sixtyDrop.string(35964) == "00:10:00;00")
+    }
+
+    @Test func exactFractionalFrameSeeksAndMidnightRollover() throws {
+        for rate in ProgrammeTimecode.Rate.allCases {
+            let clock = ProgrammeTimecode(rate: rate, origin: rate.day - 1, videoOrigin: rate.day - 1)
+            for sampleRate in [44_100.0, 48_000, 96_000] {
+                for picture in [0, 1, 2, 999, 17_982, 107_892, rate.day - 1] {
+                    let sample = try rate.firstSample(picture, rate: sampleRate)
+                    let label = try clock.string(sample: sample, clock: sampleRate)
+                    #expect(try clock.sample(label, clock: sampleRate) == sample)
+                    #expect(try rate.index(sample: sample, rate: sampleRate) == picture)
+                    if sample > 0 { #expect(try rate.index(sample: sample - 1, rate: sampleRate) == picture - 1) }
+                }
+            }
+        }
+        let offset = ProgrammeTimecode(rate: .pal, origin: 100, videoOrigin: 125)
+        #expect(offset.movieTime(sample: 24000, clock: 48000) == -0.5)
+        #expect(offset.movieTime(sample: 96000, clock: 48000) == 1)
+    }
+}

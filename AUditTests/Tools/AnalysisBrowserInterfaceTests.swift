@@ -391,3 +391,37 @@ extension AnalysisBrowserInterfaceTests {
         #expect(try macroTarget().title.contains(entry.name))
     }
 }
+
+extension AnalysisBrowserInterfaceTests {
+    @Test func timecodeWindowStepsPictureFramesAndUsesAudioBrackets() async throws {
+        let browser = try Browser()
+        defer { browser.close() }
+        let source = browser.model.source
+        browser.editor.seek(to: 0)
+        let view = TimecodeView(source: source).background(Color(nsColor: .windowBackgroundColor))
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        panel.title = TimecodeView.title
+        panel.isReleasedWhenClosed = false
+        panel.setContentSize(.init(width: 590, height: 287))
+        defer { panel.close() }
+        await Task.yield()
+        func controls() -> [InterfaceShortcuts.Action] {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            return InterfaceShortcuts().controls(in: panel)
+        }
+        let actions = Set(controls().map(\.target))
+        #expect(TimecodeView.targets.isSubset(of: actions), "\(TimecodeView.targets.subtracting(actions).map(\.title))")
+        for id in ["save", "forward", "start", "forward", "finish"] {
+            let control = try #require(controls().first {
+                ShortcutTarget(id: $0.target.id)?.title.hasSuffix(" › picture." + id + " — Activate") == true
+            })
+            try #require(control.enabled && control.perform())
+            await Task.yield()
+        }
+        #expect(browser.editor.selection == 320..<640)
+        #expect(browser.editor.programmeClock?.rate == .pal)
+        try captureQualityWindow(panel, name: "timecode", appearance: .aqua)
+        panel.setContentSize(.init(width: 810, height: 340))
+        try captureQualityWindow(panel, name: "timecode-dark", appearance: .darkAqua)
+    }
+}

@@ -176,8 +176,8 @@ import Testing
     }
 
     private func source() throws -> AudioClip {
-        let left = (0..<8_000).map { Float(sin(Double($0) * 0.025) * 1.12) }
-        let right = (0..<8_000).map { Float(sin(Double($0) * 0.006) * 0.76) }
+        let left = (0..<8_000).map { Float(sin(Double($0) * 0.025 + sin(Double($0) * 0.003)) * 1.12) }
+        let right = (0..<8_000).map { Float(sin(Double($0) * 0.006 + sin(Double($0) * 0.001)) * 0.76) }
         return try AudioClip(samples: [left, right], sampleRate: 8_000)
     }
 

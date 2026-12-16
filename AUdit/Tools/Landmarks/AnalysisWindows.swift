@@ -285,6 +285,7 @@ import SwiftUI
     }
 
     static func close(_ document: NSDocument) {
+        TimecodeWindows.close(document)
         let id = ObjectIdentifier(document)
         document.analysisPresentation?.pane = nil
         document.analysisPresentation?.findingsLane = nil

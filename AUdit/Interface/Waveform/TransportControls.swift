@@ -16,22 +16,22 @@ struct TransportControls: View {
         Group {
             if vertical {
                 VStack(alignment: .leading, spacing: 8) {
-                    controls
+                    buttons(.adaptive)
                     indicators
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        controlRow
+                        buttons(.single)
                         if showsPosition { readout }
                         meter()
                     }.fixedSize(horizontal: true, vertical: false)
                     HStack(spacing: 12) {
-                        twoRowControls
+                        buttons(.double)
                         indicators
                     }.fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 8) {
-                        controls
+                        buttons(.adaptive)
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 12) {
                                 if showsPosition { readout }
@@ -49,40 +49,9 @@ struct TransportControls: View {
         .accessibilityIdentifier("editor.transportControls")
     }
 
-    private var controls: some View {
-        ViewThatFits(in: .horizontal) {
-            controlRow.fixedSize()
-            twoRowControls.fixedSize()
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { windButton(.rewind); playButton }
-                HStack(spacing: 4) { button(.stop, symbol: "stop.fill"); windButton(.fastForward) }
-                recordButton
-            }
-        }
-    }
-
-    private var twoRowControls: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) { windButton(.rewind); playButton; button(.stop, symbol: "stop.fill") }
-            HStack(spacing: 4) { windButton(.fastForward); recordButton }
-        }
-    }
-
-    private var controlRow: some View {
-        HStack(spacing: 4) {
-            windButton(.rewind)
-            playButton
-            button(.stop, symbol: "stop.fill")
-            windButton(.fastForward)
-            recordButton
-        }
-    }
-
-    private var playButton: some View {
-        // Winding shares the playback state that offers Pause. The control still invokes the
-        // same play/pause command under either label.
-        let isPlaying = ["Playing", "Rewinding", "Fast-forwarding"].contains(session.transportLabel)
-        return button(.playPause, symbol: isPlaying ? "pause.fill" : "play.fill", title: isPlaying ? "Pause" : "Play")
+    private func buttons(_ layout: EditorTransportLayout) -> some View {
+        EditorTransportButtons(target: .waveform(session), layout: layout,
+                               showsLabels: showsLabels, compact: compact) { recordButton }
     }
 
     private var recordButton: some View {
@@ -124,20 +93,6 @@ struct TransportControls: View {
         }
     }
 
-    private func windButton(_ command: EditorCommand) -> some View {
-        WindingButton(command, paused: session.transportLabel == "Paused", winding: session.pausedWinding, showsTitle: showsLabels,
-                      perform: { session.perform(command, inputEvent: $0) }).disabled(!session.canPerform(command))
-    }
-
-    private func button(_ command: EditorCommand, symbol: String, title: String? = nil) -> some View {
-        Button(title ?? command.title, systemImage: symbol) { session.perform(command) }
-            .labelStyle(EditorTransportLabel(showTitle: showsLabels))
-            .accessibilityLabel(command.title)
-            .accessibilityIdentifier(command == .playPause ? "play.fill" : symbol)
-            .accessibilityInputLabels(command == .playPause ? ["Play or Pause", "Play", "Pause"] : [command.title])
-            .helpTag(command.helpTagText)
-            .disabled(!session.canPerform(command))
-    }
 }
 
 private struct SourceMeter: View {

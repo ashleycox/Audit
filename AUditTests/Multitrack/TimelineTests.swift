@@ -187,3 +187,15 @@ struct TimelineTests {
         #expect(changes == 2)
     }
 }
+
+extension TimelineTests {
+    @Test func projectStoresPictureClockWithoutLinkingAPrivateMoviePath() throws {
+        var project = try fixture()
+        project.programmeClock = .init(rate: .ntscDrop, origin: 107892, videoOrigin: 108012)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try TimelineArchive.write(project, to: folder)
+        let reopened = try TimelineArchive.read(from: folder)
+        #expect(reopened.programmeClock == project.programmeClock)
+    }
+}

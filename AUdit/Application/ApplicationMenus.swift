@@ -132,6 +132,12 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
              .overwriteClipboard, .replaceClipboard], to: clipboard)
 
         let view = menu("View")
+        _ = item("Timecode and Video Reference…", in: view, action: #selector(timecode(_:)), target: self)
+        _ = item("Read SMPTE Timecode", in: view, action: #selector(timecode(_:)), target: self)
+        InterfaceShortcuts.shared.register(TimecodeView.targets.union([
+            ShortcutTarget(kind: "menu", context: "View", name: "Timecode and Video Reference…", action: "Choose"),
+            ShortcutTarget(kind: "menu", context: "View", name: "Read SMPTE Timecode", action: "Choose")
+        ]))
         add([.toggleSelectionControls, .toggleTransportControls, .toggleTimelineTrackHeaders,
              .configureTimelineTrackHeaders, .toggleTimelineRulerScrub], to: view)
         view.addItem(.separator())
@@ -418,6 +424,10 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(timecode(_:)) {
+            guard let doc = keyWindow()?.windowController?.document as? NSDocument else { return false }
+            return AnalysisSource(document: doc).ready && keyWindow()?.attachedSheet == nil && text == nil
+        }
         if item.action == #selector(automation(_:)) {
             guard let timeline, timeline.editingAvailable, timeline.selectedTracks.count == 1,
                   let track = timeline.selectedTrack, !track.locked,
@@ -782,5 +792,17 @@ extension ApplicationMenus {
             if let sheet { sheet.sheetParent?.endSheet(sheet) }
         })
         parent.beginSheet(sheet)
+    }
+}
+
+extension ApplicationMenus {
+    @objc private func timecode(_ item: NSMenuItem) {
+        guard validateMenuItem(item), let document = keyWindow()?.windowController?.document as? NSDocument else { return }
+        if item.title == "Read SMPTE Timecode" {
+            let source = AnalysisSource(document: document)
+            if let label = try? source.clock.string(sample: source.pictureFrame, clock: source.rate) {
+                source.readTimecode(label)
+            }
+        } else { TimecodeWindows.show(document) }
     }
 }
