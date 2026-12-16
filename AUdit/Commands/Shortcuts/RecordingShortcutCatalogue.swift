@@ -4,6 +4,8 @@ import Foundation
 /// title changes (for example while a loopback test is running).
 @MainActor enum RecordingShortcutCatalogue {
     private static let fields: [(String, String, String)] = [
+        ("generator.speech.example", "Sample text", "Focus"),
+        ("generator.speech.listen", "Preview or stop voice", "Activate"),
         ("meter.example", "Meter example", "Activate"),
         ("recording.warningType", "Recording type", "Activate"),
         ("equipment.expand", "Equipment roles", "Activate"),
@@ -29,7 +31,9 @@ import Foundation
     ]
 
     static func isStable(_ id: String) -> Bool {
-        id == "meter.example" || id.hasPrefix("storage.") || ["history.restore", "history.archive", "history.reveal", "recording.reviewTake"].contains(id) ||
+        ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
+         "generator.length", "generator.toneChannels", "generator.relativePhase"].contains(id) ||
+            id == "meter.example" || id.hasPrefix("storage.") || ["history.restore", "history.archive", "history.reveal", "recording.reviewTake"].contains(id) ||
             id.hasPrefix("recordPath.") || id == "recording.warningType" || id.hasPrefix("equipment.") || id.hasPrefix("calibration.") ||
             id.hasPrefix("quickRecording.suggest") || id == "quickRecording.loadTrigger"
     }
@@ -61,6 +65,16 @@ import Foundation
         }
         for (id, title) in [("clear", "Clear Waveform Cache"), ("refresh", "Refresh"), ("done", "Done")] {
             result.insert(.init(kind: "control", context: "Local Storage", name: "storage." + id, action: "Activate", label: title))
+        }
+        for (id, label) in [("generator.speech.language", "Voice language"), (SpeechVoicePlan.key, "Use on this Mac")] {
+            result.insert(.init(kind: "control", context: "Generate Text to Speech", name: id, action: "Activate", label: label))
+        }
+        for scope in ["Generate Tone", "Generate Noise", "Insert Silence at Playhead"] {
+            result.insert(.init(kind: "control", context: scope, name: "generator.length", action: "Activate", label: "Insertion length"))
+        }
+        for scope in ["Generate Tone", "Replace Selection with Tone"] {
+            result.insert(.init(kind: "control", context: scope, name: "generator.toneChannels", action: "Activate", label: "Channel signals"))
+            result.insert(.init(kind: "control", context: scope, name: "generator.relativePhase", action: "Focus", label: "Phase per channel (degrees)"))
         }
         return result
     }

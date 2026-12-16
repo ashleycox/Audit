@@ -5,14 +5,15 @@ enum SignalGeneratorKind: String {
 
     var parameters: [SignalGeneratorParameter] {
         switch self {
-        case .tone: [.duration, .wave, .pulseWidth, .harmonics, .sweep, .frequency, .endFrequency, .phase, .level]
-        case .noise: [.duration, .color, .spectrum, .distribution, .lowCut, .highCut, .seed, .independentChannels, .level]
-        case .silence: [.duration]
+        case .tone: [.length, .duration, .wave, .pulseWidth, .harmonics, .sweep, .frequency, .endFrequency, .phase, .toneChannels, .relativePhase, .level]
+        case .noise: [.length, .duration, .color, .spectrum, .distribution, .lowCut, .highCut, .seed, .independentChannels, .level]
+        case .silence: [.length, .duration]
         }
     }
 }
 
 enum SignalGeneratorParameter: String {
+    case length, toneChannels, relativePhase
     case duration, wave, pulseWidth, harmonics, sweep, frequency, endFrequency, phase, level
     case color, spectrum, distribution, lowCut, highCut, seed, independentChannels
 
@@ -20,6 +21,9 @@ enum SignalGeneratorParameter: String {
 
     func label(in kind: SignalGeneratorKind) -> String {
         switch self {
+        case .length: "Insertion length"
+        case .toneChannels: "Channel signals"
+        case .relativePhase: "Phase per channel (degrees)"
         case .duration: "Duration (seconds)"
         case .wave: "Waveform"
         case .pulseWidth: "Pulse width (%)"
@@ -44,6 +48,9 @@ enum SignalGeneratorParameter: String {
         let format = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "en_US_POSIX"))
             .grouping(.never).precision(.significantDigits(1...12))
         switch self {
+        case .length: return "Duration"
+        case .toneChannels: return "Identical"
+        case .relativePhase: return "90"
         case .duration: return "1"
         case .wave: return ToneGenerator.Wave.sine.rawValue
         case .frequency: return min(440, rate / 4).formatted(format)
@@ -64,6 +71,8 @@ enum SignalGeneratorParameter: String {
 
     var choices: [String]? {
         switch self {
+        case .length: ["Duration", "Selection when marked"]
+        case .toneChannels: ["Identical", "Phase offset"]
         case .wave: ToneGenerator.Wave.allCases.map(\.rawValue)
         case .sweep: ToneGenerator.Sweep.allCases.map(\.rawValue)
         case .color: NoiseGenerator.Color.allCases.map(\.rawValue)
@@ -100,6 +109,7 @@ struct SignalGeneratorValues: Equatable {
 
     func shows(_ parameter: SignalGeneratorParameter) -> Bool {
         switch parameter {
+        case .relativePhase: self[.toneChannels] == "Phase offset"
         case .pulseWidth: self[.wave] == ToneGenerator.Wave.pulse.rawValue
         case .harmonics: self[.wave] == ToneGenerator.Wave.harmonics.rawValue
         case .endFrequency: self[.sweep] != ToneGenerator.Sweep.fixed.rawValue
@@ -118,11 +128,21 @@ struct SignalGeneratorValues: Equatable {
 
     var duration: Double { number(.duration) }
 
+    func usesSelection(_ selection: Range<Int>) -> Bool {
+        !selection.isEmpty && self[.length] == "Selection when marked"
+    }
+
+    func insertionFrames(rate: Double, selection: Range<Int>) -> Int {
+        if usesSelection(selection) { return selection.count }
+        return Int(exactly: (duration * rate).rounded()) ?? 0
+    }
+
     var tone: ToneGenerator {
         ToneGenerator(wave: ToneGenerator.Wave(rawValue: self[.wave]) ?? .sine,
                       sweep: ToneGenerator.Sweep(rawValue: self[.sweep]) ?? .fixed,
                       frequency: number(.frequency), endFrequency: number(.endFrequency),
-                      phaseDegrees: number(.phase), dutyPercent: number(.pulseWidth),
+                      phaseDegrees: number(.phase), phaseStep: shows(.relativePhase) ? number(.relativePhase) : 0,
+                      dutyPercent: number(.pulseWidth),
                       harmonics: ToneGenerator.Harmonic.parse(normalized(.harmonics)) ?? [], amplitudeDB: number(.level))
     }
 

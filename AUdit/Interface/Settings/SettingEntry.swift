@@ -270,6 +270,7 @@ import Foundation
         items += waveformEntries(in: defaults)
         items += recordingEntries(in: defaults)
         items += trackEntries(in: defaults)
+        items += ComparisonOptions.entries
         return items
     }
 }

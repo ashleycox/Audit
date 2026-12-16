@@ -53,6 +53,14 @@ import Testing
             content.cacheDisplay(in: content.bounds, to: bitmap)
             try bitmap.representation(using: .png, properties: [:])?.write(to: URL(filePath: folder).appending(path: "speech-typing.png"))
         }
+        if ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil {
+            window.setContentSize(.init(width: 500, height: 680))
+            try captureQualityWindow(window, name: "speech-generator", appearance: .aqua)
+            window.setContentSize(.init(width: 360, height: 300))
+            try captureQualityWindow(window, name: "speech-generator-compact", appearance: .darkAqua)
+            window.setContentSize(.init(width: 460, height: 468))
+            content.layoutSubtreeIfNeeded()
+        }
         let store = ShortcutStore(defaults: defaults)
         let insert = try action("Insert", "Activate", in: window)
         let chord = ShortcutChord("i", [.command, .shift])

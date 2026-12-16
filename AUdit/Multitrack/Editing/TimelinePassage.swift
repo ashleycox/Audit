@@ -103,7 +103,7 @@ struct TimelinePassage: Sendable {
                              transform: @Sendable (AudioClip) async throws -> AudioClip) async throws -> AudioClip {
         let processed = original ? (project: project, selected: range) : try await applying(name: name, transform: transform)
         var candidate = processed.project
-        let portion = options.range(count: processed.selected.count, rate: project.sampleRate, playhead: playhead)
+        let portion = options.outputRange(input: range.count, output: processed.selected.count, rate: project.sampleRate, playhead: playhead)
         let start = processed.selected.lowerBound + portion.lowerBound
         let end = min(candidate.duration, processed.selected.lowerBound + portion.upperBound)
         guard start < end else { throw TimelineFailure.invalid("The processed passage contains no audio to preview.") }

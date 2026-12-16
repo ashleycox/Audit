@@ -5,12 +5,21 @@ import Observation
 @Observable
 final class EffectAudition {
     enum Mode { case original, processed, alternateNoiseOutput }
-    var inContext = false
-    var matchLoudness = false
+    var listening: ComparisonOptions
+    private(set) var status = ComparisonStatus()
+    var inContext: Bool {
+        get { listening.context }
+        set { listening.context = newValue }
+    }
+    var matchLoudness: Bool {
+        get { listening.match }
+        set { listening.match = newValue }
+    }
     private struct Rendered: Sendable {
         let audio: AudioClip
         let input: AudioClip
         let output: AudioClip
+        var gain = "No match"
     }
     // Cache renditions by listening mode. Control changes invalidate the cache, and only the
     // active render should replace playing audio.
@@ -22,7 +31,10 @@ final class EffectAudition {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let playback: AuditionPlayback
     private var player: any WaveformPlayback { playback.player }
-    init(player: any WaveformPlayback = AudioTransport()) { playback = AuditionPlayback(player) }
+    init(player: any WaveformPlayback = AudioTransport(), defaults: UserDefaults = .standard) {
+        playback = AuditionPlayback(player)
+        listening = ComparisonOptions(defaults: defaults)
+    }
 
     func stop() {
         invalidate()
@@ -30,15 +42,16 @@ final class EffectAudition {
         task = nil
         player.stop()
         mode = nil
+        status = ComparisonStatus()
         channelGains = []
     }
 
     // Capture preview inputs before returning measurement work. The measurement view can run
     // its closure after the form's controls change.
-    func comparison(editor: EditorSession, needsFullSelection: Bool,
+    func comparison(editor: EditorSession, needsFullSelection: Bool, hasTail: Bool = false,
                     render: @escaping @Sendable (AudioClip) async throws -> AudioClip) -> PreviewMeasurementView.Work {
         let clip = editor.clip, selection = editor.selection, channels = editor.selectedChannels
-        let options = EffectPreviewOptions(defaults: editor.defaults)
+        let options = previewOptions(editor.defaults, hasTail: hasTail)
         let offset = (editor.projectTarget?.session?.position ?? editor.position) - selection.lowerBound
         let passage = editor.projectTarget?.passage, context = inContext
         let loudness = editor.defaults.object(forKey: PreviewMeasurements.loudnessKey) as? Bool ?? true
@@ -61,9 +74,16 @@ final class EffectAudition {
         }
     }
 
+    private func previewOptions(_ defaults: UserDefaults, hasTail: Bool) -> EffectPreviewOptions {
+        var options = EffectPreviewOptions(defaults: defaults)
+        if hasTail { options.tail = listening.tail }
+        return options
+    }
+
     /// Keep playing the previous result during a short burst of parameter
     /// changes. Only the most recent render may replace it or report an error.
     func play(_ mode: Mode, editor: EditorSession, needsFullSelection: Bool, refreshing: Bool = false, measureGain: Bool = false,
+              hasTail: Bool = false, version: String? = nil,
               render: @escaping @Sendable (AudioClip) async throws -> AudioClip) {
         // The effect sheet can be opened during playback. Do not let a
         // preview overlap the document or its originating project.
@@ -72,13 +92,16 @@ final class EffectAudition {
             editor.projectTarget?.session?.halt()
         }
         let continuing = self.mode != nil
+        let label = version ?? (mode == .original ? "Original" : mode == .processed ? "Processed" : "Difference")
+        let preferences = listening
         let switchTime = playback.position
         if continuing { task?.cancel() } else { stop() }
         if refreshing { invalidate() }
         self.mode = mode
+        status.preparing = label
         error = nil
         let clip = editor.clip, selection = editor.selection, channels = editor.selectedChannels, count = clip.channelCount
-        let options = EffectPreviewOptions(defaults: editor.defaults)
+        let options = previewOptions(editor.defaults, hasTail: hasTail)
         let offset = (editor.projectTarget?.session?.position ?? editor.position) - selection.lowerBound
         let portion = options.range(count: selection.count, rate: clip.sampleRate, playhead: offset)
         let sampleRange = (selection.lowerBound + portion.lowerBound)..<(selection.lowerBound + portion.upperBound)
@@ -91,8 +114,10 @@ final class EffectAudition {
                 if refreshing { try await Task.sleep(for: .milliseconds(160)) }
                 let selected: AudioClip, result: AudioClip
                 var preview: AudioClip
+                var gain = mode == .original ? "Reference" : "No match"
                 if let cached = cache[mode] {
                     preview = cached.audio
+                    gain = cached.gain
                     selected = cached.input
                     result = cached.output
                 } else {
@@ -116,7 +141,7 @@ final class EffectAudition {
                     // Match only the processed version and use a reference prepared with the
                     // same excerpt and mix context. Removed material remains directly
                     // audible at its own level.
-                    if mode == .processed, matchLoudness {
+                    if mode == .processed, preferences.match {
                         let reference: AudioClip
                         if let a = cache[.original] { reference = a.audio }
                         else if let passage {
@@ -126,13 +151,14 @@ final class EffectAudition {
                             reference = try await ChannelEditing.audition(ChannelEditing.selected(portion, channels: channels), channels: channels,
                                                                          sourceCount: count, alongside: context ? portion : nil)
                         }
-                        preview = try await AuditionPlayback.match(preview, to: reference)
+                        (preview, gain) = try await AuditionPlayback.matching(preview, to: reference, basis: preferences.basis)
                     }
                     try Task.checkCancellation()
-                    cache[mode] = Rendered(audio: preview, input: selected, output: result)
+                    cache[mode] = Rendered(audio: preview, input: selected, output: result, gain: gain)
                 }
                 try Task.checkCancellation()
-                try playback.start(preview, continuing: continuing, loop: options.loop, fallbackTime: switchTime)
+                try playback.start(preview, continuing: continuing && (preferences.follow || refreshing), loop: options.loop, fallbackTime: switchTime)
+                status.started(label, range: sampleRange, gain: gain, count: preview.frameCount)
                 while player.isRunning {
                     if measureGain {
                         let gains = await Self.measuredGains(input: selected, output: result, frame: player.currentFrame)
@@ -143,11 +169,13 @@ final class EffectAudition {
                 }
                 guard !Task.isCancelled else { return }
                 self.mode = nil
+                status = ComparisonStatus()
             } catch {
                 guard !Task.isCancelled else { return }
                 player.stop()
                 self.error = error.localizedDescription
                 self.mode = nil
+                status = ComparisonStatus()
             }
         }
     }
@@ -169,7 +197,7 @@ final class EffectAudition {
             let position = (Double(max(0, playhead)) / input.sampleRate * result.sampleRate).rounded()
             outputPlayhead = Int(exactly: position) ?? result.frameCount
         }
-        let range = needsFullSelection ? options.range(count: result.frameCount, rate: result.sampleRate, playhead: outputPlayhead)
+        let range = needsFullSelection ? options.outputRange(input: input.frameCount, output: result.frameCount, rate: result.sampleRate, playhead: outputPlayhead)
             : options.limit(count: result.frameCount, rate: result.sampleRate)
         let output = result.sliced(range)
         var bed: AudioClip?

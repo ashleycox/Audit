@@ -55,6 +55,7 @@ enum VSTWorker {
     }
 
     static func edit(_ insert: PluginInsert, vendor: Bool) async throws -> PluginInsert {
+        try await PluginHealth.shared.require(insert.descriptor)
         guard let path = insert.descriptor.vstPath, let id = insert.descriptor.vstClass else { throw PluginError.unavailable(insert.descriptor.name) }
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

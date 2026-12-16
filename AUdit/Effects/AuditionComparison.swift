@@ -26,15 +26,28 @@ import SwiftUI
     }
 
     @concurrent static func match(_ output: AudioClip, to original: AudioClip) async throws -> AudioClip {
-        guard original.frameCount > 0, output.frameCount > 0 else { return output }
+        try await matching(output, to: original, basis: .integrated).audio
+    }
+
+    @concurrent static func matching(_ output: AudioClip, to original: AudioClip,
+                                     basis: ComparisonOptions.Basis) async throws -> (audio: AudioClip, gain: String) {
+        let unchanged = (output, "Match unavailable")
+        guard original.frameCount > 0, output.frameCount > 0 else { return unchanged }
+        func adjusted(_ gain: Double, peak: Double, by unit: ComparisonOptions.Basis) throws -> (AudioClip, String) {
+            guard gain.isFinite, peak.isFinite, peak > 0 else { return unchanged }
+            let limited = min(gain, -20 * log10(peak))
+            let level = limited.formatted(.number.precision(.fractionLength(1)))
+            let suffix = limited < gain ? " dB (peak limit)" : " dB"
+            return (try AudioEffects.gain(output, decibels: limited), "\(unit.rawValue) \(level)" + suffix)
+        }
         // A BS.1770 reading requires at least one complete 400 ms block above the loudness gate.
-        if [output, original].allSatisfy({ clip in
+        if basis == .integrated && [output, original].allSatisfy({ clip in
             (4_000...768_000).contains(clip.sampleRate) && clip.channelCount <= 8 && Double(clip.frameCount) / clip.sampleRate >= 0.4
         }) {
             let a = try LevelAnalysis.measure(original, loudness: true)
             let b = try LevelAnalysis.measure(output, loudness: true)
             if let target = a.level, let level = b.level, b.peak > 0 {
-                return try AudioEffects.gain(output, decibels: min(target - level, -20 * log10(b.peak)))
+                return try adjusted(target - level, peak: b.peak, by: .integrated)
             }
         }
         // Ungated RMS works for short selections, quiet microphone inputs and discrete channel layouts.
@@ -44,14 +57,17 @@ import SwiftUI
             return (sqrt(energy / Double(channels.count)), channels.map(\.peak).max() ?? 0)
         }
         let a = try await rms(original), b = try await rms(output)
-        guard a.level > 0, b.level > 0, b.peak > 0 else { return output }
-        return try AudioEffects.gain(output, decibels: min(20 * log10(a.level / b.level), -20 * log10(b.peak)))
+        let left = basis == .peak ? a.peak : a.level
+        let right = basis == .peak ? b.peak : b.level
+        guard left > 0, right > 0 else { return unchanged }
+        return try adjusted(20 * log10(left / right), peak: b.peak, by: basis == .peak ? .peak : .rms)
     }
 }
 
 struct AuditionComparisonControls: View {
     let mode: EffectAudition.Mode?
-    @Binding var match: Bool
+    @Binding var options: ComparisonOptions
+    let detail: ComparisonStatus
     let available: Bool
     var processedLabel = "Processed"
     var alternateLabel = "Removed Noise"
@@ -71,9 +87,14 @@ struct AuditionComparisonControls: View {
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { controls }
-            VStack(alignment: .leading) { controls }
+        VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack { controls }
+                VStack(alignment: .leading) { controls }
+            }
+            if let description = detail.text {
+                Text(description).font(.callout).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+            }
         }
         .sheet(isPresented: Binding(get: { work != nil }, set: { if !$0 { work = nil } })) {
             if let work { PreviewMeasurementView(title: "A/B Measurements", work: work) }
@@ -83,15 +104,12 @@ struct AuditionComparisonControls: View {
     @ViewBuilder private var controls: some View {
             Button("Switch A/B", action: toggle).disabled(!available)
                 .accessibilityIdentifier("audition.switchAB")
-                .accessibilityValue(status)
-                .helpTag("Switch between the original and processed audio at the current playback position.")
-            if mode != nil {
-                Text(status).font(.callout)
-                    .foregroundStyle(.secondary).accessibilityHidden(true)
-            }
-            Toggle("Match preview loudness", isOn: $match)
+                .accessibilityValue(detail.text ?? status)
+                .helpTag("Switch between original and processed audio. Listening Options controls where playback resumes.")
+            Toggle("Match preview loudness", isOn: $options.match)
                 .accessibilityIdentifier("audition.matchLoudness")
-                .helpTag("Adjust the listening level for comparison.")
+                .helpTag("Adjust the listening level only. Applying the effect keeps its unadjusted level.")
+            ComparisonMenu(options: $options)
             if showMeasurements, let measurement {
                 Button("Measure A/B") { work = measurement() }.disabled(!available || !canMeasure)
                     .accessibilityIdentifier("audition.measureAB")

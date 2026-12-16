@@ -36,6 +36,7 @@ struct ToneGenerator: Sendable {
     var frequency = 440.0
     var endFrequency = 880.0
     var phaseDegrees = 0.0
+    var phaseStep = 0.0
     var dutyPercent = 50.0
     var harmonics = [Harmonic(weight: 1, phaseDegrees: 0)]
     var amplitudeDB = -12.0
@@ -48,6 +49,7 @@ struct ToneGenerator: Sendable {
         }
         guard (-180...0).contains(amplitudeDB) else { return "Enter an amplitude from −180 to 0 dBFS." }
         guard phaseDegrees.isFinite else { return "Enter a starting phase in degrees." }
+        guard phaseStep.isFinite else { return "Enter the phase offset between successive channels in degrees." }
         if wave == .pulse && !(dutyPercent > 0 && dutyPercent < 100) { return "Enter a pulse width between 0 and 100 percent." }
         if wave == .harmonics {
             let total = harmonics.reduce(0) { $0 + abs($1.weight) }
@@ -77,6 +79,33 @@ struct ToneGenerator: Sendable {
         // changes the phase increment.
         var phase = (phaseDegrees.truncatingRemainder(dividingBy: 360) / 360 + 1).truncatingRemainder(dividingBy: 1)
 
+        // Offset each successive selected channel in cycles before synthesis.
+        // Sharing a phase accumulator keeps every channel locked to the same
+        // sweep across processing blocks, even at non-integer frequencies.
+        let shift = phaseStep.truncatingRemainder(dividingBy: 360) / 360
+        let linked = shift == 0 || bed.channelCount == 1
+        let shifts = (0..<bed.channelCount).map { Double($0) * shift }
+        func sample(_ phase: Double, step: Double, hz: Double) -> Double {
+            switch wave {
+            case .sine: return sin(phase * 2 * .pi)
+            case .triangle:
+                let trough = (phase + 0.25).truncatingRemainder(dividingBy: 1)
+                let crest = (phase + 0.75).truncatingRemainder(dividingBy: 1)
+                return 1 - 4 * abs(trough - 0.5) + 4 * (Self.corner(trough, step) - Self.corner(crest, step))
+            case .saw: return 2 * phase - 1 - Self.edge(phase, step)
+            case .square, .pulse:
+                let falling = (phase - duty + 1).truncatingRemainder(dividingBy: 1)
+                return (phase < duty ? 1 : -1) + Self.edge(phase, step) - Self.edge(falling, step)
+            case .harmonics:
+                var sum = 0.0
+                for (multiple, weight, rotation) in partials {
+                    if multiple * hz >= rate / 2 { break }
+                    sum += weight * sin(2 * .pi * multiple * phase + rotation)
+                }
+                return sum
+            }
+        }
+
         return try bed.processing { samples, start in
             for offset in stride(from: 0, to: samples.count, by: bed.channelCount) {
                 let progress = Double(start + offset / bed.channelCount) / duration
@@ -86,26 +115,15 @@ struct ToneGenerator: Sendable {
                 case .logarithmic: exp(logStart + logSpan * progress)
                 }
                 let step = hz / rate
-                let value: Double
-                switch wave {
-                case .sine: value = sin(phase * 2 * .pi)
-                case .triangle:
-                    let trough = (phase + 0.25).truncatingRemainder(dividingBy: 1)
-                    let crest = (phase + 0.75).truncatingRemainder(dividingBy: 1)
-                    value = 1 - 4 * abs(trough - 0.5) + 4 * (Self.corner(trough, step) - Self.corner(crest, step))
-                case .saw: value = 2 * phase - 1 - Self.edge(phase, step)
-                case .square, .pulse:
-                    let falling = (phase - duty + 1).truncatingRemainder(dividingBy: 1)
-                    value = (phase < duty ? 1 : -1) + Self.edge(phase, step) - Self.edge(falling, step)
-                case .harmonics:
-                    var sum = 0.0
-                    for (multiple, weight, rotation) in partials {
-                        if multiple * hz >= rate / 2 { break }
-                        sum += weight * sin(2 * .pi * multiple * phase + rotation)
+                if linked {
+                    let value = sample(phase, step: step, hz: hz) * amplitude
+                    for channel in 0..<bed.channelCount { samples[offset + channel] = value }
+                } else {
+                    for channel in 0..<bed.channelCount {
+                        let local = phase + shifts[channel]
+                        samples[offset + channel] = sample(local - floor(local), step: step, hz: hz) * amplitude
                     }
-                    value = sum
                 }
-                for channel in 0..<bed.channelCount { samples[offset + channel] = value * amplitude }
                 phase += step
                 phase -= floor(phase)
             }

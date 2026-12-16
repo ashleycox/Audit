@@ -3,6 +3,8 @@ import Foundation
 
 struct SpeechGeneratorOptions: Codable, Equatable, Sendable {
     var voiceIdentifier = ""
+    var language: String?
+    var intendedName: String?
     var rate = Double(AVSpeechUtteranceDefaultSpeechRate)
     var pitch = 1.0
     var intonation = SpeechIntonation.natural
@@ -50,6 +52,8 @@ struct SpeechGeneratorOptions: Codable, Equatable, Sendable {
             return value
         }
         options.voiceIdentifier = defaults.string(forKey: "generator.speech.voice") ?? ""
+        options.language = defaults.string(forKey: "generator.speech.language")
+        options.intendedName = defaults.string(forKey: "generator.speech.intendedName")
         options.rate = number("generator.speech.rate", range: rateRange, fallback: options.rate)
         options.pitch = number("generator.speech.pitch", range: pitchRange, fallback: options.pitch)
         options.intonation = defaults.string(forKey: "generator.speech.intonation").flatMap(SpeechIntonation.init(rawValue:)) ?? .natural
@@ -66,6 +70,8 @@ struct SpeechGeneratorOptions: Codable, Equatable, Sendable {
 
     func save(defaults: UserDefaults) {
         defaults.set(voiceIdentifier, forKey: "generator.speech.voice")
+        defaults.set(language, forKey: "generator.speech.language")
+        defaults.set(intendedName, forKey: "generator.speech.intendedName")
         defaults.set(rate, forKey: "generator.speech.rate")
         defaults.set(pitch, forKey: "generator.speech.pitch")
         defaults.set(intonation.rawValue, forKey: "generator.speech.intonation")

@@ -4,7 +4,15 @@ import Foundation
 
 enum PluginRenderer {
     static func instantiate(_ insert: PluginInsert) async throws -> AVAudioUnit {
-        let unit = try await AVAudioUnit.instantiate(with: insert.descriptor.component, options: [.loadOutOfProcess])
+        try await PluginHealth.shared.require(insert.descriptor)
+        let unit: AVAudioUnit
+        do {
+            unit = try await AVAudioUnit.instantiate(with: insert.descriptor.component, options: [.loadOutOfProcess])
+        } catch {
+            try Task.checkCancellation()
+            await PluginHealth.shared.failure(insert.descriptor, message: error.localizedDescription)
+            throw error
+        }
         if let bytes = insert.state,
            let state = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any] {
             unit.auAudioUnit.fullStateForDocument = state
@@ -97,6 +105,7 @@ enum PluginRenderer {
             do {
                 let next: AudioBlockReader
                 if insert.descriptor.vstPath != nil {
+                    try await PluginHealth.shared.require(insert.descriptor)
                     let effect = try await VSTOfflineReader.open(insert: insert, rate: rate, channels: channels,
                                                                  includeTail: includeTails, source: input)
                     workers.append(effect.cancellation)

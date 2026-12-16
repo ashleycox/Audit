@@ -4,6 +4,7 @@ struct EffectPreviewOptions: Sendable {
     let seconds: Double
     let position: String
     let loop: Bool
+    var tail: ComparisonOptions.Tail = .limit
 
     init(defaults: UserDefaults = .standard) {
         seconds = TransportPreferences.seconds("effectPreviewSeconds", fallback: 8, defaults: defaults)
@@ -21,6 +22,15 @@ struct EffectPreviewOptions: Sendable {
         default: 0
         }
         return start..<(start + min(length, count - start))
+    }
+
+    /// A tail is extra output from a delay or reverb, never a tempo
+    /// change. Only include the decay if the excerpt reaches the join.
+    func outputRange(input: Int, output: Int, rate: Double, playhead: Int) -> Range<Int> {
+        let regular = range(count: output, rate: rate, playhead: playhead)
+        guard output > input, tail != .limit else { return regular }
+        let dry = range(count: input, rate: rate, playhead: playhead)
+        return tail == .include && dry.upperBound == input ? dry.lowerBound..<output : dry
     }
 
     func limit(count: Int, rate: Double, maximumSeconds: Double? = nil) -> Range<Int> {
@@ -57,7 +67,8 @@ enum EffectPreferences {
     }
 
     static func vendorEditor(_ descriptor: PluginDescriptor, defaults: UserDefaults = .standard) -> Bool {
-        let choice = defaults.string(forKey: "plugin.editor." + descriptor.id) ?? "default"
+        let choice = defaults.string(forKey: "plugin.editor." + descriptor.editorID)
+            ?? defaults.string(forKey: "plugin.editor." + descriptor.id) ?? "default"
         return choice == "default" ? (defaults.string(forKey: "pluginEditor") ?? "vendor") == "vendor" : choice == "vendor"
     }
 }

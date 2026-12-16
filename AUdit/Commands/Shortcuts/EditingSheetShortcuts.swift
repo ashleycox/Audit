@@ -63,7 +63,17 @@ enum EditingSheetShortcuts {
                  fields: ["Frame", "Sample", "Minimum jump", "Repair frames"])
         controls("Effects Rack", ["Bypass rack", "Freeze", "Add Effect", "Add Plug-ins…", "Channels", "Insertion range", "Step channels", "Move Up",
                                   "Move Down", "Remove", "Bypass step", "Use Selection", "Use Entire Clip", "Edit Plug-in…",
-                                  "Play Original", "Play Rack", "Stop", "Match loudness", "Cancel", "Apply"])
+                                  "Play Original", "Play Rack", "Stop", "Match loudness", "Render to Audio", "Cancel", "Apply"])
+        for scope in ["Effects Rack", "Effect Chain", "Selection Plug-in Chain"] + EffectDefinition.all.map(\.title) {
+            all.insert(.init(kind: "control", context: scope, name: "Listening Options", action: "Activate", label: "Listening Options"))
+        }
+        for (id, label) in [("plugin.changed", "Rescan Changed"), ("plugin.retry", "Retry or Enable Plug-in"),
+                            ("plugin.disable", "Disable on This Mac")] {
+            all.insert(.init(kind: "control", context: "AUdit Settings", name: id, action: "Activate", label: label))
+        }
+        for (id, title) in [("rack.locate", "Locate Original…"), ("rack.copy", "New Rendered Copy")] {
+            all.insert(.init(kind: "control", context: "File Information", name: id, action: "Activate", label: title))
+        }
         let timing = ["Add", "Update", "Remove", "Clear", "Play Original", "Play Corrected", "Stop", "Cancel", "Apply", "Channel", "Undo", "Redo", "Review", "Previous Suspect", "Next Suspect", "Find Nearest Point", "Previous Page", "Next Page", "Loop at point", "Keep Manual Changes and Merge", "Replace All Points"]
         controls("Align Recording", timing + ["Reference", "Choose File…", "Reference channel", "Match Audio", "Play Reference", "Invert polarity", "Lead-in", "Use"],
                  fields: ["Source frame", "Reference frame", "Interval (s)", "Search ± (s)", "Minimum confidence"])

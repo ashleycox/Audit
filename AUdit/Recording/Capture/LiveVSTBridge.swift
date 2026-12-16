@@ -25,6 +25,7 @@ final class LiveVSTBridge: @unchecked Sendable {
     private let stateURL: URL
 
     @concurrent static func open(_ insert: PluginInsert, rate: Double) async throws -> LiveVSTBridge {
+        try await PluginHealth.shared.require(insert.descriptor)
         guard let executable = Bundle.main.url(forAuxiliaryExecutable: "AUditPlugInHost") else {
             throw PluginError.unavailable("VST3 host")
         }

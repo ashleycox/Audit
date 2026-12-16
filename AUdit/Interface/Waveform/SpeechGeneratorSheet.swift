@@ -7,7 +7,7 @@ struct SpeechGeneratorSheet: View {
     @State private var textFocusRequest = 0
     @State private var text = ""
     @State private var options: SpeechGeneratorOptions
-    @State private var voiceAvailable: Bool
+    @State private var effectiveVoice: String?
     @State private var choosingFile = false
     @State private var pendingText: String?
     @State private var loading = false
@@ -21,11 +21,11 @@ struct SpeechGeneratorSheet: View {
         self.session = session
         let options = SpeechGeneratorOptions.load(defaults: session.defaults)
         _options = State(initialValue: options)
-        _voiceAvailable = State(initialValue: options.voiceIdentifier.isEmpty)
+        _effectiveVoice = State(initialValue: SpeechVoicePlan(options, voices: nil).resolved(in: session.defaults))
         _player = State(initialValue: previewPlayer ?? AudioTransport(defaults: session.defaults))
     }
 
-    private var canGenerate: Bool { voiceAvailable && !locked && text.contains { !$0.isWhitespace } }
+    private var canGenerate: Bool { effectiveVoice != nil && !locked && text.contains { !$0.isWhitespace } }
     private var locked: Bool { loading || inserting || previewing || session.isBusy }
 
     var body: some View {
@@ -49,7 +49,7 @@ struct SpeechGeneratorSheet: View {
                             .border(.separator)
                         Form {
                             SpeechGeneratorFields(options: $options, defaults: session.defaults) {
-                                voiceAvailable = $0
+                                effectiveVoice = $0
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -107,6 +107,13 @@ struct SpeechGeneratorSheet: View {
         }
     }
 
+    private var resolvedOptions: SpeechGeneratorOptions? {
+        guard let effectiveVoice else { return nil }
+        var resolved = options
+        resolved.voiceIdentifier = effectiveVoice
+        return resolved
+    }
+
     private func open(_ url: URL) {
         // A file-opening request can arrive while the sheet is already loading, generating
         // or confirming a replacement. Preserve the active operation.
@@ -132,7 +139,8 @@ struct SpeechGeneratorSheet: View {
     // does not insert audio.
     private func preview() {
         guard canGenerate else { return }
-        let script = text, settings = options
+        guard let settings = resolvedOptions else { return }
+        let script = text
         let limit = SpeechPreviewLength.value(in: session.defaults)
         errorMessage = nil
         previewing = true
@@ -162,7 +170,8 @@ struct SpeechGeneratorSheet: View {
 
     private func insert() {
         guard canGenerate else { return }
-        let settings = options, words = text
+        guard let settings = resolvedOptions else { return }
+        let words = text
         errorMessage = nil
         inserting = true
         // Hand the captured settings and script to the editor's commit path. The sheet

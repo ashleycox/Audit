@@ -7,6 +7,7 @@ struct SpeechVoiceChoice: Identifiable, Sendable {
     let id: String
     let name: String
     let label: String
+    var language = ""
 }
 
 enum SpeechVoiceCatalog {
@@ -91,7 +92,9 @@ enum SpeechVoiceCatalog {
         // distinction in the identifiers returned by availableVoices.
         if identifier.hasSuffix(".premium") { parts.append("Premium") }
         if identifier.hasSuffix(".enhanced") { parts.append("Enhanced") }
-        return SpeechVoiceChoice(id: appKitPrefix + identifier, name: name, label: parts.joined(separator: " · "))
+        let code = info["language"] ?? ""
+        return SpeechVoiceChoice(id: appKitPrefix + identifier, name: name, label: parts.joined(separator: " · "),
+                                 language: code.replacingOccurrences(of: "_", with: "-"))
     }
 
     private static func choice(_ voice: AVSpeechSynthesisVoice) -> SpeechVoiceChoice {
@@ -101,7 +104,8 @@ enum SpeechVoiceCatalog {
         case .premium: parts.append("Premium")
         default: break
         }
-        return SpeechVoiceChoice(id: voice.identifier, name: voice.name, label: parts.joined(separator: " · "))
+        return SpeechVoiceChoice(id: voice.identifier, name: voice.name, label: parts.joined(separator: " · "),
+                                 language: voice.language.replacingOccurrences(of: "_", with: "-"))
     }
 
     private static func languageName(_ code: String) -> String {

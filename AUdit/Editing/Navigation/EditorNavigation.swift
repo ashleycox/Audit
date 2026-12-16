@@ -296,8 +296,14 @@ enum PlaybackRegion: String, CaseIterable {
 extension EditorSession {
     func insertSilence(seconds: Double) {
         guard !isBusy, seconds.isFinite, seconds > 0, seconds <= 86_400 else { return }
-        let frames = Int((seconds * clip.sampleRate).rounded())
-        guard frames > 0 else { return }
+        guard let frames = Int(exactly: (seconds * clip.sampleRate).rounded()) else { return }
+        insertSilence(frames: frames)
+    }
+
+    // Selection-based insertion already has exact frame coordinates, even
+    // for ranges longer than the duration field accepts.
+    func insertSilence(frames: Int) {
+        guard !isBusy, frames > 0, frames <= Int.max - clip.frameCount else { return }
         do {
             let silence = try AudioClip.silence(frames: frames, sampleRate: clip.sampleRate, channels: clip.channelCount)
             let result = try clip.replacing(position..<position, with: silence)

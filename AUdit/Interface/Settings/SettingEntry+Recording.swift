@@ -3,7 +3,7 @@ import Foundation
 @MainActor extension SettingEntry {
     static var recordingSharedKeys: Set<String> {
         ["recordingOffsets", "recordingCalibration.v1", "deviceBindings.v1",
-         "waveformCacheMiB", "sessionRetention", "eventRetention", "analysisRetention"]
+         "waveformCacheMiB", "sessionRetention", "eventRetention", "analysisRetention", SpeechVoicePlan.key]
     }
 
     static func recordingEntries(in defaults: UserDefaults) -> [Self] {
@@ -53,6 +53,9 @@ import Foundation
         add(.storage, "eventRetention", "Keep recorded levels and warnings", 0, "local retention history")
         add(.storage, "analysisRetention", "Keep recorded captions and sound analysis", 0, "local retention transcripts")
         add(.storage, "keepRecordingHistory", "Save recording history with new takes", true, "local speech warnings")
+        add(.generators, "generator.speech.language", "Text to Speech · Voice language", "", "locale")
+        add(.generators, "generator.speech.intendedName", "Text to Speech · Intended voice name", "", "narrator")
+        add(.generators, SpeechVoicePlan.key, "Text to Speech · Use on this Mac", nil, "voice replacement")
         return entries
     }
 }

@@ -254,6 +254,7 @@ struct GeneratorSettingsTests {
         #expect(actions.contains { ShortcutTarget(id: $0.target.id)?.title.contains(settingKey) == true })
         #expect(!window.isVisible)
         try await capture(window, name: "generators-" + tab.rawValue)
+        try captureQualityWindow(window, name: "settings-generator-" + tab.rawValue, appearance: .aqua)
     }
 
     private func checkVisible(_ identifier: String, in window: NSWindow) throws {
@@ -288,5 +289,93 @@ struct GeneratorSettingsTests {
             let data = try #require(bitmap.representation(using: .png, properties: [:]))
             try data.write(to: URL(filePath: path).appending(path: name + "-" + label + ".png"))
         }
+    }
+}
+
+extension GeneratorSettingsTests {
+    @Test(arguments: [44_100.0, 96_000.0])
+    func insertingSelectionLengthPreservesTheMarkedAudioAndUsesExactFrames(rate: Double) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        for kind: SignalGeneratorKind in [.tone, .silence, .noise] {
+            var values = SignalGeneratorValues(kind, defaults: defaults)
+            values[.length] = "Selection when marked"
+            if kind == .tone { values[.toneChannels] = "Phase offset"; values[.relativePhase] = "90" }
+            if kind == .noise { values[.seed] = "182" }
+            values.save(in: defaults)
+            let audio = try AudioClip(samples: Array(repeating: [Float](repeating: 0.5, count: 1100), count: 2), sampleRate: rate)
+            let editor = EditorSession(clip: audio, displayName: "Demo", speech: speech, defaults: defaults)
+            defer { editor.close() }
+            editor.select(3..<1000)
+            let view: AnyView = switch kind {
+            case .tone: AnyView(GeneratorSheet(session: editor, action: .insertTone))
+            case .silence: AnyView(SoundSearchSheet(session: editor, mode: .silence))
+            case .noise: AnyView(GeneratorSheet(session: editor, action: .insertNoise))
+            }
+            let host = ShortcutSurface.hosting(view)
+            let window = NSWindow(contentViewController: host)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.setContentSize(host.view.fittingSize)
+            try captureQualityWindow(window, name: "generator-" + kind.rawValue + (rate == 44_100 ? "" : "-dark"),
+                                     appearance: rate == 44_100 ? .aqua : .darkAqua)
+            try #require(action("Insert —", in: window).perform())
+            let deadline = ContinuousClock.now + .seconds(4)
+            while editor.isBusy && ContinuousClock.now < deadline { await Task.yield() }
+            #expect(editor.clip.frameCount == 2097)
+            #expect(editor.selection.count == 997)
+            let end = editor.clip.frameCount
+            #expect(editor.clip.interleaved((end - 100)..<end) == Array(repeating: 0.5, count: 200))
+        }
+    }
+
+    @Test func aSeedReproducesBothIndependentNoiseChannelsAndTheToneOffsetCrossesBlocks() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bed = try AudioClip.silence(frames: 65_537, sampleRate: 48_000, channels: 2)
+        var values = SignalGeneratorValues(.noise, defaults: defaults)
+        values[.seed] = "18446744073709551615"
+        values.save(in: defaults)
+        let first = try values.noise.render(into: bed)
+        let second = try SignalGeneratorValues(.noise, defaults: defaults).noise.render(into: bed)
+        let range = 0..<bed.frameCount
+        #expect(first.interleaved(range) == second.interleaved(range))
+        #expect(first.samples(channel: 0, in: range) != first.samples(channel: 1, in: range))
+        let tone = try ToneGenerator(frequency: 12_000, phaseStep: 90, amplitudeDB: 0).render(into: bed)
+        for frame in [0, 4, 32_768, 65_536] {
+            let pair = tone.interleaved(frame..<(frame + 1))
+            #expect(abs(pair[0]) < 1e-9 && abs(pair[1] - 1) < 1e-9)
+        }
+    }
+
+    @Test func missingNarratorNeedsAnExplicitLocalReplacementAndReturnsWhenReinstalled() throws {
+        let project = UUID().uuidString, machine = UUID().uuidString
+        let saved = try #require(UserDefaults(suiteName: project))
+        let local = try #require(UserDefaults(suiteName: machine))
+        defer { saved.removePersistentDomain(forName: project); local.removePersistentDomain(forName: machine) }
+        let intended = SpeechVoiceChoice(id: "original", name: "Original", label: "Original · English", language: "en-GB")
+        let other = SpeechVoiceChoice(id: "local", name: "Local", label: "Local · English", language: "en-GB")
+        let options = SpeechGeneratorOptions(voiceIdentifier: intended.id, language: intended.language, intendedName: intended.name)
+        options.save(defaults: saved)
+        let plan = SpeechVoicePlan(SpeechGeneratorOptions.load(defaults: saved), voices: [other])
+        #expect(!plan.matches && plan.resolved(in: local) == nil)
+        plan.replace(with: other.id, in: local)
+        #expect(plan.resolved(in: local) == other.id && plan.resolved(in: saved) == nil)
+        #expect(SpeechGeneratorOptions.load(defaults: saved) == options)
+        #expect(SpeechVoicePlan(options, voices: [intended, other]).resolved(in: local) == intended.id)
+        #expect(SpeechVoicePlan(options, voices: []).resolved(in: local) == nil)
+        let fields = SpeechGeneratorFields(options: .constant(options), defaults: local, inventory: [other])
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(Form { fields }.formStyle(.grouped)))
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        for (width, appearance) in [(540, NSAppearance.Name.aqua), (425, .darkAqua)] {
+            panel.setContentSize(.init(width: width, height: 605))
+            try captureQualityWindow(panel, name: "speech-replacement-" + appearance.rawValue, appearance: appearance)
+        }
+        plan.replace(with: "", in: local)
+        #expect(plan.resolved(in: local) == nil)
     }
 }

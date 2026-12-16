@@ -17,6 +17,10 @@ extension PluginCatalog {
 
         for descriptor in descriptors {
             try Task.checkCancellation()
+            if await PluginHealth.shared.blocked(descriptor) {
+                missing.insert(descriptor)
+                continue
+            }
             guard let path = descriptor.vstPath else {
                 var component = descriptor.component
                 if component.componentType == 0 || component.componentSubType == 0 || component.componentManufacturer == 0

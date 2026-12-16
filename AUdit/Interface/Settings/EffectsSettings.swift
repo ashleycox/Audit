@@ -12,9 +12,9 @@ struct EffectsSettings: View {
     // independently.
     @AppStorage("pluginEditor") private var editor = "vendor"
     @State private var effectTitle = WaveEffect.gain.rawValue
-    @State private var entries: [PluginDescriptor] = []
+    @State private var entries: [PluginHealth.Record] = []
     @State private var plugin = ""
-    @State private var scan = UUID()
+    @State private var scanning = false
     @State private var scanError: String?
 
     var body: some View {
@@ -33,6 +33,7 @@ struct EffectsSettings: View {
                 Toggle("Include integrated loudness", isOn: $includeLoudness).accessibilityIdentifier(PreviewMeasurements.loudnessKey)
                     .helpTag("Measure integrated loudness for supported preview and cut passages.")
             }
+            ComparisonSettings()
             Section("Starting values") {
                 Picker("Effect", selection: $effectTitle) {
                     ForEach(EffectDefinition.all, id: \.title) { Text($0.title).tag($0.title) }
@@ -47,15 +48,30 @@ struct EffectsSettings: View {
                     Text("Labelled parameters").tag("parameters")
                 }
                 SharedSetting("Plug-in folders and scanning on this Mac", pane: .effects, key: "plugin.folders") {
-                    VSTCatalogFolders { entries = $0 }.id(scan)
-                    Button("Rescan Plug-ins") { scan = UUID() }
+                    VSTCatalogFolders { update($0) }
+                    HStack {
+                        Button("Rescan Changed") { scan(.changed) }.accessibilityIdentifier("plugin.changed")
+                        Button("Rescan Plug-ins") { scan(.all) }
+                        if scanning { ProgressView().controlSize(.small).accessibilityLabel("Checking plug-ins") }
+                    }.disabled(scanning)
                 }
                 if let scanError { Text(scanError).foregroundStyle(.secondary) }
                 Picker("Scan results", selection: $plugin) {
                     Text("Choose a plug-in (\(entries.count) found)").tag("")
-                    ForEach(entries) { Text("\($0.name) · \($0.formatName)").tag($0.id) }
+                    ForEach(entries) { item in
+                        Text("\(item.descriptor.name) · \(item.descriptor.formatName) · \(item.state.rawValue)").tag(item.id)
+                    }
+                }.disabled(scanning)
+                if let item = entries.first(where: { $0.id == plugin }) {
+                    PluginStatusControls(item: item, local: navigation?.project == nil, retry: {
+                        scan(.retry(item))
+                    }, exclude: {
+                        scan(.changed, excluding: item)
+                    }).disabled(scanning)
+                    if item.descriptor.vstPath == nil || item.descriptor.vstClass != nil {
+                        PluginEditorPicker(id: item.descriptor.editorID).id(item.id)
+                    }
                 }
-                if !plugin.isEmpty { PluginEditorPicker(id: plugin).id(plugin) }
             }
         }.formStyle(.grouped)
         .task {
@@ -63,14 +79,61 @@ struct EffectsSettings: View {
             // settings can change the list of folders searched on this Mac.
             guard navigation?.project != nil else { return }
             do {
-                let catalogue = try await PluginCatalog.discover()
+                let catalogue = try await PluginHealth.shared.scan()
                 try Task.checkCancellation()
-                entries = catalogue
+                update(catalogue)
             } catch is CancellationError {} catch { scanError = error.localizedDescription }
         }
         .onSettingsReveal { key in
             if key.hasPrefix("effect.start.") { effectTitle = String(key.dropFirst("effect.start.".count)) }
-            if key.hasPrefix("plugin.editor.") { plugin = String(key.dropFirst("plugin.editor.".count)) }
+            if key.hasPrefix("plugin.editor.") {
+                let id = String(key.dropFirst("plugin.editor.".count))
+                plugin = entries.first { $0.descriptor.editorID == id }?.id ?? id
+            }
+        }
+    }
+
+    private func update(_ list: [PluginHealth.Record]) {
+        let bundle = entries.first { $0.id == plugin }?.descriptor.bundleID
+        entries = list
+        // Saved inserts that have never been installed on this Mac are
+        // absent from the scan. List them without trusting their paths.
+        let open = NSDocumentController.shared.documents.compactMap(\.activeTimeline)
+        var known = Set(list.map(\.id))
+        for item in open.flatMap({ $0.unavailablePlugins }) where known.insert(item.id).inserted {
+            entries.append(.init(descriptor: item, version: "Unknown", stamp: "", state: .unavailable))
+        }
+        if !plugin.isEmpty, !entries.contains(where: { $0.id == plugin }) {
+            plugin = entries.first { $0.descriptor.editorID == plugin || $0.descriptor.bundleID == bundle }?.id ?? ""
+        }
+        if navigation?.project == nil {
+            // Retain an existing editor choice while replacing its old
+            // path-based key with an installation-independent class ID.
+            for item in list where item.descriptor.vstClass != nil {
+                let old = "plugin.editor." + item.id
+                let key = "plugin.editor." + item.descriptor.editorID
+                if let choice = defaults.string(forKey: old), defaults.object(forKey: key) == nil {
+                    defaults.set(choice, forKey: key)
+                }
+            }
+        }
+    }
+
+    private func scan(_ mode: PluginHealth.Scan, excluding: PluginHealth.Record? = nil) {
+        guard !scanning, navigation?.project == nil else { return }
+        scanning = true
+        scanError = nil
+        Task {
+            defer { scanning = false }
+            do {
+                if let excluding {
+                    await PluginHealth.shared.exclude(excluding)
+                    update(await PluginHealth.shared.list())
+                } else { update(try await PluginHealth.shared.scan(mode)) }
+                for document in NSDocumentController.shared.documents {
+                    document.activeTimeline?.checkPlugins(force: true)
+                }
+            } catch { scanError = error.localizedDescription }
         }
     }
 }

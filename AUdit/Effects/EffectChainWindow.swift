@@ -51,14 +51,20 @@ struct ChainForm: View {
     @State private var selected: UUID?
     @State private var name = ""
     @State private var presets = [String: [BuiltInStep]]()
-    @State private var audition = EffectAudition()
+    @State private var audition: EffectAudition
+
+    init(editor: EditorSession, dismiss: @escaping () -> Void) {
+        self.editor = editor
+        self.dismiss = dismiss
+        _audition = State(initialValue: EffectAudition(defaults: editor.defaults))
+    }
     private var index: Int? { steps.firstIndex { $0.id == selected } }
     // A project passage may include tracks with different channel counts. The chain must be
     // valid for every target layout before any stage can be applied.
     private var targetChannelCounts: Set<Int> { editor.projectTarget?.channelCounts ?? [editor.selectedChannels.count] }
     private var active: Bool {
         let enabled = steps.filter { !$0.bypassed }
-        return !enabled.isEmpty && enabled.allSatisfy { step in
+        return !editor.isBusy && !editor.selection.isEmpty && !enabled.isEmpty && enabled.allSatisfy { step in
             guard let definition = EffectDefinition(title: step.title) else { return false }
             return !definition.changesFormat && targetChannelCounts.allSatisfy { definition.accepts(step.values, channels: $0) } &&
                 definition.filterFormatIssue(step.values, rate: editor.clip.sampleRate) == nil &&
@@ -124,9 +130,9 @@ struct ChainForm: View {
             HStack {
                 Button("Move Up") { if let index, index > 0 { steps.swapAt(index, index - 1) } }.disabled((index ?? 0) < 1)
                 Button("Move Down") { if let index, index + 1 < steps.count { steps.swapAt(index, index + 1) } }.disabled(index == nil || index == steps.count-1)
-                Button("Remove") { if let index { steps.remove(at: index); selected = steps.first?.id } }.disabled(index == nil)
+                Button("Remove") { if let index { steps.remove(at: index); selected = steps.isEmpty ? nil : steps[min(index, steps.count - 1)].id } }.disabled(index == nil)
             }
-            AuditionComparisonControls(mode: audition.mode, match: $audition.matchLoudness, available: active, measurement: measureComparison) {
+            AuditionComparisonControls(mode: audition.mode, options: $audition.listening, detail: audition.status, available: active, processedLabel: "Chain", measurement: measureComparison) {
                 listen(original: audition.mode == .processed)
             }
             if let problem = audition.error { Text(problem).foregroundStyle(.red) }
@@ -136,7 +142,7 @@ struct ChainForm: View {
                 }.accessibilityIdentifier("effectChain.preview").disabled(!active && audition.mode == nil)
                 Spacer()
                 Button("Cancel") { audition.stop(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Apply Chain") {
+                Button("Apply Chain to Audio") {
                     let copy = steps, noise = clipboardForChain
                     let channels = editor.selectedChannels, count = editor.clip.channelCount
                     audition.stop()
@@ -145,7 +151,7 @@ struct ChainForm: View {
                         return try await EffectChainWindow.render(source, chain: copy, clipboard: profile)
                     }
                     dismiss()
-                }.disabled(!active).keyboardShortcut(.defaultAction)
+                }.accessibilityIdentifier("Apply Chain").disabled(!active).keyboardShortcut(.defaultAction)
             }
         }.padding(20).frame(minWidth: 570)
         .onAppear {
@@ -153,8 +159,8 @@ struct ChainForm: View {
         }.onChange(of: steps) { _, _ in
             guard audition.mode != nil else { return }
             if active { listen(original: audition.mode == .original, refreshing: true) } else { audition.stop() }
-        }.onChange(of: audition.matchLoudness) { _, _ in if let mode = audition.mode { listen(original: mode == .original, refreshing: true) } }
-        .onChange(of: audition.inContext) { _, _ in if let mode = audition.mode { listen(original: mode == .original, refreshing: true) } }.onDisappear { audition.stop() }
+        }.onChange(of: audition.listening) { _, _ in if let mode = audition.mode { listen(original: mode == .original, refreshing: true) } }
+        .onDisappear { audition.stop() }
     }
 
     private var clipboardForChain: AudioClip? {
@@ -165,7 +171,7 @@ struct ChainForm: View {
     private func measureComparison() -> PreviewMeasurementView.Work {
         let chain = steps, noise = clipboardForChain, channels = editor.selectedChannels, count = editor.clip.channelCount
         let whole = chain.contains { !$0.bypassed && EffectDefinition(title: $0.title)?.needsFullSelectionForPreview($0.values) == true }
-        return audition.comparison(editor: editor, needsFullSelection: whole) { selected in
+        return audition.comparison(editor: editor, needsFullSelection: whole, hasTail: chain.contains { !$0.bypassed && $0.values["tail"] == 1 }) { selected in
             let profile = try await ChannelEditing.profile(noise, channels: channels, sourceCount: count)
             return try await EffectChainWindow.render(selected, chain: chain, clipboard: profile)
         }
@@ -174,7 +180,9 @@ struct ChainForm: View {
     private func listen(original: Bool = false, refreshing: Bool = false) {
         let chain = steps, noise = clipboardForChain, channels = editor.selectedChannels, count = editor.clip.channelCount
         let whole = chain.contains { !$0.bypassed && EffectDefinition(title: $0.title)?.needsFullSelectionForPreview($0.values) == true }
-        audition.play(original ? .original : .processed, editor: editor, needsFullSelection: !original && whole, refreshing: refreshing) { selected in
+        audition.play(original ? .original : .processed, editor: editor, needsFullSelection: !original && whole, refreshing: refreshing,
+                      hasTail: !original && chain.contains { !$0.bypassed && $0.values["tail"] == 1 },
+                      version: original ? "Original" : "Chain") { selected in
             if original { return selected }
             let profile = try await ChannelEditing.profile(noise, channels: channels, sourceCount: count)
             return try await EffectChainWindow.render(selected, chain: chain, clipboard: profile)

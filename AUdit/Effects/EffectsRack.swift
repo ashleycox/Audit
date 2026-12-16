@@ -92,20 +92,6 @@ struct RackPlan: Codable, Sendable, Equatable {
         output.rack = RackSnapshot(plan: self, dry: dry)
         return output
     }
-
-    /// Lower only the louder preview. For very short or ungated passages
-    /// without an integrated reading, use RMS for both sides.
-    @concurrent static func matched(_ first: AudioClip, _ second: AudioClip, original: Bool) async throws -> AudioClip {
-        var a = try LevelAnalysis.measure(first, loudness: first.channelCount <= 8).level
-        var b = try LevelAnalysis.measure(second, loudness: second.channelCount <= 8).level
-        if a == nil || b == nil {
-            a = try LevelAnalysis.measure(first, loudness: false).level
-            b = try LevelAnalysis.measure(second, loudness: false).level
-        }
-        let clip = original ? first : second
-        guard let a, let b, a.isFinite, b.isFinite else { return clip }
-        return try AudioEffects.gain(clip, decibels: min(0, original ? b - a : a - b))
-    }
 }
 
 /// The dry clip never contains a rack. History shares its immutable pages,

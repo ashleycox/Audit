@@ -12,6 +12,7 @@ struct GeneratorSettings: View {
     @AppStorage private var tab: Tab
     @State private var speech: SpeechGeneratorOptions
     @State private var speechFieldToReveal: String?
+    @State private var voice: String?
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -33,7 +34,8 @@ struct GeneratorSettings: View {
             } else {
                 ScrollViewReader { reader in
                     Form {
-                        SpeechGeneratorFields(options: $speech, defaults: defaults)
+                        SpeechGeneratorFields(options: $speech, defaults: defaults) { voice = $0 }
+                        SpeechVoiceExample(defaults: defaults, options: speech, voice: voice)
                         SpeechPreviewLengthField(defaults: defaults)
                             .id(SpeechPreviewLength.key)
                     }.formStyle(.grouped)
@@ -60,7 +62,9 @@ struct GeneratorSettings: View {
                 tab = .textToSpeech
                 // Some speech controls are conditional on punctuation mode. Route a search
                 // result to the mode control if its desired field is absent.
-                if (key == "generator.speech.punctuationPhrasing" && speech.punctuation == .none) ||
+                if key == "generator.speech.intendedName" || key == SpeechVoicePlan.key {
+                    speechFieldToReveal = "generator.speech.voice"
+                } else if (key == "generator.speech.punctuationPhrasing" && speech.punctuation == .none) ||
                     (key == "generator.speech.list" && speech.punctuation != .some) {
                     speechFieldToReveal = "generator.speech.punctuation"
                 } else { speechFieldToReveal = key }
@@ -119,5 +123,59 @@ private struct SignalGeneratorSettings: View {
             }
         }.formStyle(.grouped)
         .onChange(of: values) { _, values in values.save(in: defaults) }
+    }
+}
+
+/// Preview the resolved local voice before changing any document. A new
+/// selection cancels synthesis as well as playback of the previous example.
+private struct SpeechVoiceExample: View {
+    let defaults: UserDefaults
+    let options: SpeechGeneratorOptions
+    let voice: String?
+    @State private var text = "This is a voice test."
+    @State private var player: AudioTransport?
+    @State private var task: Task<Void, Never>?
+    @State private var issue: String?
+
+    var body: some View {
+        TextField("Sample text", text: $text).accessibilityIdentifier("generator.speech.example")
+        Button(task == nil ? "Preview Voice" : "Stop Preview") {
+            if task != nil { stop() } else { start() }
+        }
+        .accessibilityIdentifier("generator.speech.listen")
+        .disabled(task == nil && (voice == nil || !text.contains { !$0.isWhitespace }))
+        .onChange(of: voice) { stop() }
+        .onChange(of: options) { stop() }
+        .onDisappear { stop() }
+        if let issue { Text(issue).font(.callout).textSelection(.enabled) }
+    }
+
+    private func start() {
+        guard let voice else { return }
+        var settings = options
+        settings.voiceIdentifier = voice
+        let limit = SpeechPreviewLength.value(in: defaults)
+        issue = nil
+        task = Task {
+            do {
+                let clip = try await settings.synthesize(text, previewLength: limit)
+                try Task.checkCancellation()
+                let audio = AudioTransport(defaults: defaults)
+                try audio.start(clip, at: 0, rate: 1, until: clip.frameCount)
+                player = audio
+                while audio.isRunning { try await Task.sleep(for: .milliseconds(100)) }
+                if audio.interrupted { throw ToolFailure.problem("Preview playback was interrupted.") }
+            } catch {
+                if !Task.isCancelled { issue = error.localizedDescription }
+            }
+            if !Task.isCancelled { stop() }
+        }
+    }
+
+    private func stop() {
+        task?.cancel()
+        task = nil
+        player?.stop()
+        player = nil
     }
 }

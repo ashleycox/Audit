@@ -1,30 +1,32 @@
 import SwiftUI
 
 @MainActor @Observable final class RackEditor {
-    private let editor: EditorSession?
-    private let target: ClipEditTarget?
+    let editor: EditorSession?
+    let target: ClipEditTarget?
     private let revision: UInt64?
     let audio: AudioClip
     let defaults: UserDefaults
     let bounds: Range<Int>
     let selection: Range<Int>
-    let preview: EditPreviewPlayer
+    let preview: RackPlayback
+    @ObservationIgnored var cache: (plan: RackPlan, audio: AudioClip)?
     var plan: RackPlan
     var selected: UUID?
     var channels: Set<Int>
     var insertEntire = false
-    var match = true
+    var listening: ComparisonOptions
     var task: Task<Void, Never>?
     var message = ""
     var index: Int? { plan.steps.firstIndex { $0.id == selected } }
 
-    init(audio: AudioClip, defaults: UserDefaults, editor: EditorSession? = nil, target: ClipEditTarget? = nil) {
+    init(audio: AudioClip, defaults: UserDefaults, editor: EditorSession? = nil, target: ClipEditTarget? = nil, player: (any WaveformPlayback)? = nil) {
         self.editor = editor
         self.target = target
         self.defaults = defaults
         self.audio = audio
         revision = editor?.waveformRevision
-        preview = EditPreviewPlayer(defaults: defaults)
+        preview = RackPlayback(player: player ?? AudioTransport(defaults: defaults))
+        listening = ComparisonOptions(defaults: defaults)
         let extent = target?.region.source ?? 0..<audio.frameCount
         bounds = extent
         if let target {
@@ -46,28 +48,22 @@ import SwiftUI
         }
     }
 
-    func perform(original: Bool = false, apply: Bool = false, dismiss: @escaping () -> Void) {
-        guard task == nil else { return }
+    func commit(flatten: Bool = false, dismiss: @escaping () -> Void) {
+        guard task == nil, flatten ? renderable : canSave else { return }
         preview.stop()
-        message = ""
+        message = flatten ? "Rendering audio…" : "Preparing rack…"
         let changes = plan
         task = WorkingFolders.task(in: defaults) { [self] in
             defer { task = nil }
             do {
-                let dry = (audio.rack?.dry ?? audio).sliced(selection)
-                if !apply && original && !match { preview.play(dry); return }
-                let rendered = try await changes.render(audio)
+                var rendered = try await materialized(changes)
                 try Task.checkCancellation()
-                if !apply {
-                    let wet = rendered.sliced(selection)
-                    let sample = match ? try await RackPlan.matched(dry, wet, original: original) : wet
-                    try Task.checkCancellation()
-                    preview.play(sample)
-                    return
-                }
+                guard plan == changes else { throw AudioEditError.invalidRange }
+                if flatten { rendered.rack = nil }
+                let action = flatten ? "Render Rack to Audio" : "Edit Effects Rack"
                 if let editor {
                     guard editor.waveformRevision == revision, !editor.isBusy else { throw AudioEditError.invalidRange }
-                    editor.change(to: rendered, playhead: editor.position, selected: editor.selection, name: "Edit Effects Rack")
+                    editor.change(to: rendered, playhead: editor.position, selected: editor.selection, name: action)
                 } else if let target {
                     // A shared source may be used by another region or take.
                     // Fork just this reference, retaining both trim handles.
@@ -80,7 +76,7 @@ import SwiftUI
                     let id = UUID()
                     project.assets[id] = rendered
                     project.tracks[t].regions[r].asset = id
-                    guard target.session.commit(project, action: "Edit Clip Effects Rack") else { throw AudioEditError.invalidRange }
+                    guard target.session.commit(project, action: action) else { throw AudioEditError.invalidRange }
                 }
                 dismiss()
             } catch is CancellationError {} catch { message = error.localizedDescription }
@@ -98,8 +94,8 @@ struct EffectsRackView: View {
                 HStack {
                     Text("Effects Rack").font(.title2.bold())
                     Spacer()
-                    Toggle("Bypass rack", isOn: $model.plan.bypassed).disabled(model.plan.frozen)
-                    Toggle("Freeze", isOn: $model.plan.frozen).disabled(model.plan.steps.isEmpty)
+                    Toggle("Bypass rack", isOn: $model.plan.bypassed).disabled(model.plan.frozen || model.plan.steps.isEmpty)
+                    Toggle("Freeze", isOn: $model.plan.frozen).disabled(model.plan.steps.isEmpty || (!model.plan.frozen && model.plan.bypassed))
                 }
                 HStack {
                     Text("Next step").font(.headline)
@@ -146,23 +142,44 @@ struct EffectsRackView: View {
                     Spacer()
                     if model.plan.frozen { Text("Uncheck Freeze to edit the rack.").foregroundStyle(.secondary) }
                 }.disabled(model.plan.frozen)
-                Divider()
-                HStack {
-                    Button("Play Original") { model.perform(original: true, dismiss: dismiss) }
-                    Button("Play Rack") { model.perform(dismiss: dismiss) }
-                    Button("Stop") { model.preview.stop() }
-                    Toggle("Match loudness", isOn: $model.match)
-                }
             }.disabled(model.task != nil)
+            Divider()
             HStack {
-                if model.task != nil { ProgressView().controlSize(.small) }
-                Text(model.preview.issue ?? model.message).foregroundStyle(.red).lineLimit(3)
+                Button("Play Original") { model.listen(original: true) }.disabled(model.task != nil || model.selection.isEmpty)
+                Button("Play Rack") { model.listen(original: false) }
+                    .disabled(model.task != nil || !model.active || !model.settingsValid)
+                Button("Stop") { model.stop() }.disabled(model.task == nil && model.preview.original == nil)
+                Toggle("Match loudness", isOn: $model.listening.match).disabled(model.task != nil || !model.active)
+                ComparisonMenu(options: $model.listening, fixedLength: true, context: model.contextLabel).disabled(model.task != nil)
                 Spacer()
-                Button("Cancel") { model.task?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Apply") { model.perform(apply: true, dismiss: dismiss) }
-                    .disabled(model.task != nil || model.plan == (model.audio.rack?.plan ?? RackPlan()))
+                if model.task != nil { ProgressView().controlSize(.small) }
             }
-        }.padding(18).onDisappear { model.task?.cancel(); model.preview.stop() }
+            Group {
+                if !model.message.isEmpty {
+                    Text(model.message).foregroundStyle(model.task == nil ? Color.red : Color.secondary)
+                } else if let description = model.preview.status.text {
+                    Text(description).monospacedDigit()
+                } else if model.plan.bypassed {
+                    Text("Rack bypassed. Saving keeps the settings and plays the original.")
+                } else {
+                    Text("Save Rack keeps the original. Render to Audio replaces the rack with its sound. Matching affects playback only.")
+                }
+            }.font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Render to Audio") { model.commit(flatten: true, dismiss: dismiss) }
+                    .disabled(model.task != nil || !model.renderable)
+                Spacer()
+                Button("Cancel") { model.stop(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button(model.commitTitle) { model.commit(dismiss: dismiss) }
+                    .accessibilityIdentifier("Apply")
+                    .disabled(!model.canSave)
+            }
+        }.padding(18)
+        .onChange(of: model.plan) { model.preview.stop() }
+        .onChange(of: model.listening) {
+            if let original = model.preview.original { model.listen(original: original) }
+        }
+        .onDisappear { model.stop() }
     }
 
     private func channelPicker(_ title: String, active: Set<Int>, change: @escaping (Set<Int>) -> Void) -> some View {

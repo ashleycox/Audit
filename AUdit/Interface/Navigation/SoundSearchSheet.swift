@@ -3,29 +3,35 @@ import SwiftUI
 struct SoundSearchSheet: View {
     let session: EditorSession
     let mode: NavigationDialog
-    @State private var seconds: Double
+    @State private var silence: SignalGeneratorValues
     @Environment(\.dismiss) private var dismiss
 
     init(session: EditorSession, mode: NavigationDialog) {
         self.session = session
         self.mode = mode
-        let duration = SignalGeneratorValues(.silence, defaults: session.defaults).duration
-        _seconds = State(initialValue: duration > 0 && duration <= 86_400 ? duration : 1)
+        _silence = State(initialValue: SignalGeneratorValues(.silence, defaults: session.defaults, sampleRate: session.clip.sampleRate))
     }
 
     var body: some View {
         if mode == .silence {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Insert Silence at Playhead").font(.headline)
-                Form { TextField("Duration in seconds", value: $seconds, format: .number) }
+                let followsSelection = silence.usesSelection(session.selection)
+                let validation = silence.validationError(sampleRate: session.clip.sampleRate, checkDuration: !followsSelection)
+                Form {
+                    if followsSelection { LabeledContent("Selection length", value: "\(session.selection.count.formatted()) frames") }
+                    SignalGeneratorFields(values: $silence, sampleRate: session.clip.sampleRate, showsDuration: !followsSelection)
+                }
+                if let validation { Text(validation).font(.callout).foregroundStyle(.secondary) }
                 HStack {
                     Spacer()
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Insert") { session.insertSilence(seconds: seconds); dismiss() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(session.isBusy || !seconds.isFinite || seconds * session.clip.sampleRate < 0.5 || seconds > 86_400)
+                    Button("Insert") {
+                        session.insertSilence(frames: silence.insertionFrames(rate: session.clip.sampleRate, selection: session.selection))
+                        dismiss()
+                    }.keyboardShortcut(.defaultAction).disabled(session.isBusy || validation != nil)
                 }
-            }.padding(20).frame(minWidth: 330).shortcutScope("Insert Silence at Playhead")
+            }.padding(20).frame(minWidth: 410).shortcutScope("Insert Silence at Playhead")
         } else {
             PassageSearchView(session: session, tool: mode == .autoCues ? .markers : .find)
         }

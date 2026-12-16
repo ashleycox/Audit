@@ -147,7 +147,7 @@ import Testing
                                                 timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "B",
                                                 charactersIgnoringModifiers: "B", isARepeat: false, keyCode: 11))
         try #require(router.handle(event, store: store, keyWindow: window))
-        let apply = try #require(actions.first { $0.target.title.hasSuffix("› Apply — Activate") })
+        let apply = try #require(actions.first { $0.target.title.hasSuffix("› Apply to Audio — Activate") })
         try #require(apply.perform())
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while editor.isBusy && ContinuousClock.now < deadline { await Task.yield() }
@@ -175,7 +175,7 @@ import Testing
         window.setContentSize(.init(width: 520, height: 540))
         window.contentView?.layoutSubtreeIfNeeded()
         let controls = InterfaceShortcuts().controls(in: window)
-        for title in ["Apply", "Preview"] {
+        for title in ["Apply to Audio", "Preview"] {
             let action = try #require(controls.first { $0.target.title.hasSuffix("› " + title + " — Activate") })
             #expect(!action.perform())
         }
@@ -232,7 +232,7 @@ import Testing
         try activate("Switch A/B")
         try await waitForStart(3)
         #expect(audition.mode == .original && player.currentFrame == 827)
-        try activate("Apply")
+        try activate("Apply to Audio")
         let until = ContinuousClock.now.advanced(by: .seconds(5))
         while editor.waveformRevision == 0 && ContinuousClock.now < until { await Task.yield() }
         #expect(abs(editor.clip.interleaved(0..<1)[0] - 0.125) < 1e-6)
@@ -382,5 +382,65 @@ import Testing
         let tiff = try #require(flattened.tiffRepresentation)
         let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
         try png.write(to: URL(filePath: folder).appending(path: name + ".png"))
+    }
+}
+
+extension AuditionComparisonTests {
+    @Test func comparisonOptionsControlOnlyTheListeningRangeAndLevel() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set("end", forKey: "effectPreviewPosition")
+        defaults.set(1.0, forKey: "effectPreviewSeconds")
+        var options = EffectPreviewOptions(defaults: defaults)
+        #expect(options.outputRange(input: 100, output: 220, rate: 80, playhead: 0) == 140..<220)
+        options.tail = .include
+        #expect(options.outputRange(input: 100, output: 220, rate: 80, playhead: 0) == 20..<220)
+        options.tail = .trim
+        #expect(options.outputRange(input: 100, output: 220, rate: 80, playhead: 0) == 20..<100)
+        let first = try AudioClip(samples: [[0.25, 0.25, 0.25, 0.25]], sampleRate: 48000)
+        let second = try AudioClip(samples: [[0.5, 0, 0, 0]], sampleRate: 48000)
+        let peak = try await AuditionPlayback.matching(second, to: first, basis: .peak)
+        let rms = try await AuditionPlayback.matching(second, to: first, basis: .rms)
+        #expect(abs(peak.audio.interleaved(0..<1)[0] - 0.25) < 1e-6)
+        #expect(rms.audio.interleaved(0..<4) == second.interleaved(0..<4))
+        defaults.removeObject(forKey: "effectPreviewPosition")
+        defaults.removeObject(forKey: "effectPreviewSeconds")
+        try inspectEditSheet(EffectsSettings(defaults: defaults).defaultAppStorage(defaults), "settings-effects", 680, 656)
+    }
+}
+
+extension AuditionComparisonTests {
+    @Test func effectSheetActionsStayVisibleWhenComparing() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = try AudioClip.silence(frames: 48000, sampleRate: 48000, channels: 2)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: source, displayName: "audit-demo.wav", speech: speech, defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        editor.select(0..<source.frameCount)
+        let sheets: [(String, EffectDefinition, CGFloat)] = [
+            ("change-volume", .basic(.gain), 360), ("fade-in", .basic(.fadeIn), 472),
+            ("pitch", .catalog(.pitch), 510), ("restoration", .catalog(.restoreGaps), 620),
+            ("equalizer", .catalog(.equalizer), 702)
+        ]
+        for (name, effect, height) in sheets {
+            let audition = EffectAudition(player: SilentPlayback(), defaults: defaults)
+            let panel = NSWindow(contentViewController: ShortcutSurface.hosting(
+                EffectEditor(effect: effect, editor: editor, named: nil, audition: audition) {}
+                    .defaultAppStorage(defaults), sizing: []))
+            panel.isReleasedWhenClosed = false
+            defer { panel.close() }
+            panel.title = effect.title
+            panel.setContentSize(.init(width: 620, height: height))
+            panel.contentView?.layoutSubtreeIfNeeded()
+            let actions = InterfaceShortcuts().controls(in: panel)
+            #expect(actions.contains { $0.target.title.contains("Listening Options") }, "\(actions.map(\.target.title))")
+            #expect(actions.contains { $0.target.title.contains("Apply to Audio") && $0.enabled })
+            try captureQualityWindow(panel, name: name, appearance: .aqua)
+            try captureQualityWindow(panel, name: name + "-dark", appearance: .darkAqua)
+        }
+        try inspectEditSheet(ChainForm(editor: editor) {}.defaultAppStorage(defaults), "effect-chain", 610, 510)
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct VSTCatalogFolders: View {
-    let result: ([PluginDescriptor]) -> Void
+    let result: ([PluginHealth.Record]) -> Void
     @State private var locations: [PluginFolders.Location] = []
     @State private var revision = UUID()
     @State private var scanning = false
@@ -26,7 +26,7 @@ struct VSTCatalogFolders: View {
             scanning = true
             locations = await PluginFolders.shared.locations()
             do {
-                let entries = try await PluginCatalog.discover()
+                let entries = try await PluginHealth.shared.scan()
                 try Task.checkCancellation()
                 result(entries)
                 scanning = false

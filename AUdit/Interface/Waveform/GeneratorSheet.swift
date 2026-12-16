@@ -23,11 +23,12 @@ struct GeneratorSheet: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Form {
-                if action.replacesSelection {
+                if action.replacesSelection || useSelectionLength {
                     LabeledContent("Selection length", value: "\(session.selection.count.formatted()) frames")
                 }
                 SignalGeneratorFields(values: $values, sampleRate: session.clip.sampleRate,
-                                      showsDuration: !action.replacesSelection, showsChannelSignals: session.selectedChannels.count > 1)
+                                      showsDuration: !action.replacesSelection && !useSelectionLength,
+                                      showsLengthRule: !action.replacesSelection, showsChannelSignals: session.selectedChannels.count > 1)
             }
             if let validationError {
                 Text(validationError).font(.callout).foregroundStyle(.secondary)
@@ -42,7 +43,7 @@ struct GeneratorSheet: View {
                     // initially allowed it to open.
                     guard validationError == nil, !session.isBusy else { return }
                     let signal: GeneratedSignal = action.isTone ? .tone(values.tone) : .noise(values.noise)
-                    let frames = Int(exactly: (values.duration * session.clip.sampleRate).rounded()) ?? 0
+                    let frames = values.insertionFrames(rate: session.clip.sampleRate, selection: session.selection)
                     session.generate(signal, action: action, insertionFrames: frames)
                     dismiss()
                 }
@@ -52,13 +53,15 @@ struct GeneratorSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 400)
+        .frame(width: 452)
         .fixedSize(horizontal: false, vertical: true)
         .shortcutScope(action.title)
     }
 
+    private var useSelectionLength: Bool { values.usesSelection(session.selection) }
+
     private var validationError: String? {
         if action.replacesSelection && session.selection.isEmpty { return "Select at least one sample frame." }
-        return values.validationError(sampleRate: session.clip.sampleRate, checkDuration: !action.replacesSelection)
+        return values.validationError(sampleRate: session.clip.sampleRate, checkDuration: !action.replacesSelection && !useSelectionLength)
     }
 }

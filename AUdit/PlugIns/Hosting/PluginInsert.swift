@@ -54,25 +54,6 @@ enum PluginCatalog {
     }
 
     @concurrent static func discover() async throws -> [PluginDescriptor] {
-        let manager = AVAudioUnitComponentManager.shared()
-        var result = [PluginDescriptor]()
-        for kind in [kAudioUnitType_Effect, kAudioUnitType_MusicEffect] {
-            let desc = AudioComponentDescription(componentType: kind, componentSubType: 0, componentManufacturer: 0,
-                                                 componentFlags: 0, componentFlagsMask: 0)
-            result += manager.components(matching: desc).compactMap {
-                let c = $0.audioComponentDescription
-                guard !LiveVSTAudioUnit.isMonitorComponent(c) else { return nil }
-                return PluginDescriptor(name: $0.name, manufacturer: $0.manufacturerName,
-                                        type: c.componentType, subtype: c.componentSubType, vendor: c.componentManufacturer)
-            }
-        }
-        for item in try await PluginFolders.shared.candidates() {
-            try Task.checkCancellation()
-            if let data = try? await VSTWorker.run(["scan", item.path], timeout: .seconds(8)),
-               let classes = try? JSONDecoder().decode([VSTWorker.Entry].self, from: data) {
-                result += classes.map { PluginDescriptor(name: $0.name, manufacturer: $0.vendor, vstPath: item.path, vstClass: $0.id) }
-            }
-        }
-        return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        try await PluginHealth.shared.scan().filter { $0.state == .enabled }.map(\.descriptor)
     }
 }

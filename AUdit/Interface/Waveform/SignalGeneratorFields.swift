@@ -4,13 +4,18 @@ struct SignalGeneratorFields: View {
     @Binding var values: SignalGeneratorValues
     var sampleRate: Double?
     var showsDuration = true
+    var showsLengthRule = true
     var showsChannelSignals = true
 
     var body: some View {
         ForEach(values.kind.parameters, id: \.self) { parameter in
             if values.shows(parameter), parameter != .duration || showsDuration,
-               parameter != .independentChannels || showsChannelSignals {
+               parameter != .length || showsLengthRule,
+               ![.independentChannels, .toneChannels, .relativePhase].contains(parameter) || showsChannelSignals {
                 field(parameter)
+                if parameter == .relativePhase {
+                    hint("Each selected channel starts this many degrees after the previous one.")
+                }
                 if parameter == .harmonics {
                     hint("Enter weights in harmonic order, separated by spaces. Add @degrees for phase, as in 0.5@90.")
                 }

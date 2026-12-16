@@ -73,8 +73,8 @@ struct EffectEditor: View {
     @State private var presetName = ""
     @State private var audition: EffectAudition
 
-    init(effect: EffectDefinition, editor: EditorSession, named: String?, audition: EffectAudition = EffectAudition(), dismiss: @escaping () -> Void) {
-        _audition = State(initialValue: audition)
+    init(effect: EffectDefinition, editor: EditorSession, named: String?, audition: EffectAudition? = nil, dismiss: @escaping () -> Void) {
+        _audition = State(initialValue: audition ?? EffectAudition(defaults: editor.defaults))
         self.effect = effect; self.editor = editor; self.dismiss = dismiss
         let user = EffectPresetStore.userPresets(for: effect, defaults: editor.defaults)
         let selected = named.flatMap { user[$0] ?? EffectPresetStore.factory(for: effect)[$0] }
@@ -100,7 +100,8 @@ struct EffectEditor: View {
     // Check every target channel count in a project, since tracks may have different
     // layouts. Clipboard and format constraints also gate application.
     private var valid: Bool {
-        effect.accepts(values, channels: editor.selectedChannels.count) &&
+        !editor.isBusy && !editor.selection.isEmpty &&
+            (editor.projectTarget?.channelCounts ?? [editor.selectedChannels.count]).allSatisfy { effect.accepts(values, channels: $0) } &&
             filterFormatIssue == nil &&
             (!effect.requiresClipboard(values) || (EditorSession.clipboard?.frameCount ?? 0) > 0)
     }
@@ -108,7 +109,7 @@ struct EffectEditor: View {
     private var filterFormatIssue: String? { effect.filterFormatIssue(values, rate: editor.clip.sampleRate) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             Text(effect.title).font(.title2.bold())
             EffectTargetReadout(editor: editor, audition: audition, identifier: "effect.previewContext")
             if case .basic(.gain) = effect, let decibels = values["value"], decibels.isFinite {
@@ -172,7 +173,7 @@ struct EffectEditor: View {
                 }.accessibilityIdentifier("effect.previewOriginal")
                 Spacer()
                 Button("Cancel") { audition.stop(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Apply") {
+                Button("Apply to Audio") {
                     audition.stop()
                     let settings = values, noise = effect.requiresClipboard(values) ? EditorSession.clipboard : nil, channels = editor.selectedChannels, sourceCount = editor.clip.channelCount
                     editor.defaults.set(settings, forKey: "effect.last." + effect.title)
@@ -181,27 +182,28 @@ struct EffectEditor: View {
                         return try await effect.render(input, values: settings, clipboard: profile)
                     }
                     dismiss()
-                }.keyboardShortcut(.defaultAction).disabled(!valid)
+                }.accessibilityIdentifier("Apply").keyboardShortcut(.defaultAction).disabled(!valid)
             }
         }.padding(24).frame(minWidth: 520)
         .onChange(of: values) { _, _ in
             audition.invalidate()
             guard let mode = audition.mode, mode != .original else { return }
             if valid { preview(mode, refreshing: true) } else { audition.stop() }
-        }.onChange(of: audition.matchLoudness) { _, _ in
+        }.onChange(of: audition.listening) { _, _ in
             audition.invalidate()
-            if let mode = audition.mode { preview(mode, refreshing: true) }
-        }.onChange(of: audition.inContext) { _, _ in
             if let mode = audition.mode { preview(mode, refreshing: true) }
         }.onDisappear { audition.stop() }
     }
 
+    private var processedLabel: String {
+        isRestoration ? (values["noiseOnly"] == 1 ? "Difference" : "Restored Audio") :
+            (isNoiseReduction ? (values["noiseOnly"] == 1 ? "Removed Noise" : "Reduced Audio") : "Processed")
+    }
+
     private var comparisonControls: some View {
         @Bindable var audition = audition
-        let label = isRestoration ? (values["noiseOnly"] == 1 ? "Difference" : "Restored Audio") :
-            (isNoiseReduction ? (values["noiseOnly"] == 1 ? "Removed Noise" : "Reduced Audio") : "Processed")
-        return AuditionComparisonControls(mode: audition.mode, match: $audition.matchLoudness,
-                                          available: valid || audition.mode == .processed, processedLabel: label,
+        return AuditionComparisonControls(mode: audition.mode, options: $audition.listening, detail: audition.status,
+                                          available: valid || audition.mode == .processed, processedLabel: processedLabel,
                                           alternateLabel: alternateNoiseLabel,
                                           measurement: { self.measureComparison() }, canMeasure: valid) {
             preview(audition.mode == .processed ? .original : .processed)
@@ -237,7 +239,12 @@ struct EffectEditor: View {
     private var parameterControls: some View {
         let parameters = effect.visibleParameters(for: editor.selectedChannels.count, values: values)
         let kind = effect.envelope(for: values)
-        let height = min(320, CGFloat(parameters.count * 36 + (showsSpectrum ? 40 : 0) + (kind == nil ? 10 : 240)))
+        // Reserve a row for the collapsed inspector so the last fade
+        // parameter stays visible at the sheet’s preferred size.
+        var extras = kind == nil ? 10 : 240
+        if case .basic(let operation) = effect, operation == .fadeIn || operation == .fadeOut { extras += 36 }
+        if showsSpectrum { extras += 40 }
+        let height = min(320, CGFloat(parameters.count * 36 + extras))
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if case .catalog(.offset) = effect { OffsetScanButton(editor: editor, settings: $values) }
@@ -304,7 +311,7 @@ struct EffectEditor: View {
     private func measureComparison() -> PreviewMeasurementView.Work {
         let settings = values, definition = effect, channels = editor.selectedChannels, count = editor.clip.channelCount
         let noise = definition.requiresClipboard(settings) ? EditorSession.clipboard : nil
-        return audition.comparison(editor: editor, needsFullSelection: definition.needsFullSelectionForPreview(settings)) { input in
+        return audition.comparison(editor: editor, needsFullSelection: definition.needsFullSelectionForPreview(settings), hasTail: settings["tail"] == 1) { input in
             let profile = try await ChannelEditing.profile(noise, channels: channels, sourceCount: count)
             return try await definition.render(input, values: settings, clipboard: profile)
         }
@@ -316,7 +323,9 @@ struct EffectEditor: View {
         let noise = processed && effect.requiresClipboard(settings) ? EditorSession.clipboard : nil
         let definition = effect
         audition.play(mode, editor: editor,
-                      needsFullSelection: processed && effect.needsFullSelectionForPreview(settings), refreshing: refreshing, measureGain: processed && effect.title == CatalogEffect.autoGain.rawValue) { input in
+                      needsFullSelection: processed && effect.needsFullSelectionForPreview(settings), refreshing: refreshing, measureGain: processed && effect.title == CatalogEffect.autoGain.rawValue,
+                      hasTail: processed && settings["tail"] == 1,
+                      version: mode == .original ? "Original" : mode == .processed ? processedLabel : alternateNoiseLabel) { input in
             guard processed else { return input }
             let profile = try await ChannelEditing.profile(noise, channels: channels, sourceCount: count)
             return try await definition.render(input, values: settings, clipboard: profile)

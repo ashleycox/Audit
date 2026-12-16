@@ -20,7 +20,7 @@ final class PluginWindows {
 
     func controller(for chain: [PluginInsert], title: String, preview: PluginAudition? = nil,
                     channelInserts: Bool = false, master: Bool = false, defaults: UserDefaults = .standard, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) -> NSWindowController {
-        let id = UUID(), model = ChainEditor(chain: chain, preview: preview, channelInserts: channelInserts)
+        let id = UUID(), model = ChainEditor(chain: chain, preview: preview, channelInserts: channelInserts, defaults: defaults)
         let panel = NSPanel()
         panel.title = title
         panel.styleMask = [.titled, .closable, .resizable, .utilityWindow]
@@ -55,15 +55,16 @@ private final class ChainEditor {
     var working = false
     let preview: PluginAudition?
     let channelInserts: Bool
-    var inContext = false
+    var listening: ComparisonOptions
+    var status = ComparisonStatus()
     var mode: EffectAudition.Mode?
-    var matchLoudness = false
     var previewing: Bool { mode != nil }
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private let playback = AuditionPlayback()
     @ObservationIgnored var units: [UUID: AVAudioUnit] = [:]
     @ObservationIgnored private var editors: [UUID: NSWindowController] = [:]
-    init(chain: [PluginInsert], preview: PluginAudition?, channelInserts: Bool) {
+    init(chain: [PluginInsert], preview: PluginAudition?, channelInserts: Bool, defaults: UserDefaults) {
+        listening = ComparisonOptions(defaults: defaults)
         self.channelInserts = channelInserts
         self.chain = chain
         self.preview = preview
@@ -74,6 +75,7 @@ private final class ChainEditor {
         previewTask?.cancel()
         playback.player.stop()
         mode = nil
+        status = ComparisonStatus()
     }
 
     func audition() {
@@ -83,30 +85,34 @@ private final class ChainEditor {
 
     func play(_ choice: EffectAudition.Mode) {
         guard let preview else { return }
-        let continuing = previewing
+        let continuing = previewing && listening.follow
         // Capture the current preview position before rebuilding the playback source. A dry or wet
         // switch can resume at the matching point in the passage.
         let switchTime = playback.position
         previewTask?.cancel()
-        let chain = savedChain(), context = inContext
+        let chain = savedChain(), context = listening.context, options = listening
         message = nil
         mode = choice
+        let name = choice == .original ? "Original" : "Plug-ins"
+        status.preparing = name
         previewTask = Task {
             do {
-                var output = try await preview.render(original: choice == .original, context: context, chain: chain)
-                if choice == .processed && matchLoudness {
+                var gain = choice == .original ? "Reference" : "No match"
+                var output = try await preview.render(original: choice == .original, context: context, chain: chain, tail: options.tail)
+                if choice == .processed && options.match {
                     let reference = try await preview.render(original: true, context: context, chain: chain)
-                    output = try await AuditionPlayback.match(output, to: reference)
+                    (output, gain) = try await AuditionPlayback.matching(output, to: reference, basis: options.basis)
                 }
                 try Task.checkCancellation()
                 try playback.start(output, continuing: continuing, loop: preview.options.loop, fallbackTime: switchTime)
+                let range = preview.options.range(count: preview.audio.frameCount, rate: preview.audio.sampleRate, playhead: preview.playhead)
+                status.started(name, range: range, gain: gain, count: output.frameCount)
                 while playback.player.isRunning { try await Task.sleep(for: .milliseconds(100)) }
-                if !Task.isCancelled { mode = nil }
+                if !Task.isCancelled { stopPreview() }
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
                 message = error.localizedDescription
-                playback.player.stop()
-                mode = nil
+                stopPreview()
             }
         }
     }
@@ -177,16 +183,18 @@ struct PluginAudition: Sendable {
     var playhead: Int = 0
     var options = EffectPreviewOptions()
 
-    @concurrent func render(original: Bool, context: Bool, chain: [PluginInsert]) async throws -> AudioClip {
+    @concurrent func render(original: Bool, context: Bool, chain: [PluginInsert], tail: ComparisonOptions.Tail = .limit) async throws -> AudioClip {
+        var options = options
+        options.tail = tail
         if let passage {
             return try await passage.preview(inContext: context, original: original, name: "Preview", options: options, playhead: playhead) {
-                try await PluginRenderer.render($0, inserts: chain)
+                try await PluginRenderer.render($0, inserts: chain, includeTails: tail == .include)
             }
         }
         let range = options.range(count: audio.frameCount, rate: audio.sampleRate, playhead: playhead)
         let slice = audio.sliced(range)
         let input = try await ChannelEditing.selected(slice, channels: channels)
-        let result = original ? input : try await PluginRenderer.render(input, inserts: chain)
+        let result = original ? input : try await PluginRenderer.render(input, inserts: chain, includeTails: tail == .include && range.upperBound == audio.frameCount)
         return try await ChannelEditing.audition(result, channels: channels, sourceCount: audio.channelCount, alongside: context ? slice : nil)
     }
 
@@ -210,9 +218,9 @@ private struct ChainView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let preview = model.preview {
                 LabeledContent("Apply to", value: preview.channelLabel).accessibilityElement(children: .combine)
-                AuditionComparisonControls(mode: model.mode, match: $model.matchLoudness,
+                AuditionComparisonControls(mode: model.mode, options: $model.listening, detail: model.status,
                     available: !model.working && model.chain.contains { !$0.bypassed }, measurement: {
-                        let context = model.inContext, chain = model.chain
+                        let context = model.listening.context, chain = model.chain
                         let loudness = defaults.object(forKey: PreviewMeasurements.loudnessKey) as? Bool ?? true
                         return {
                             let original = try await preview.render(original: true, context: context, chain: chain)
@@ -221,13 +229,10 @@ private struct ChainView: View {
                         }
                     }) {
                     model.play(model.mode == .processed ? .original : .processed)
-                }.onChange(of: model.matchLoudness) { if let mode = model.mode { model.play(mode) } }
+                }.onChange(of: model.listening) { if let mode = model.mode { model.play(mode) } }
                 if preview.passage != nil || preview.channels.count != preview.audio.channelCount {
-                    Toggle(preview.passage == nil ? "Preview with other channels" : "Preview with project mix", isOn: $model.inContext)
+                    Toggle(preview.passage == nil ? "Preview with other channels" : "Preview with project mix", isOn: $model.listening.context)
                         .accessibilityIdentifier("plugInChain.previewContext")
-                        .onChange(of: model.inContext) { _, _ in
-                            if let mode = model.mode { model.play(mode) }
-                        }
                 }
             }
             List(selection: $model.selected) {
@@ -244,7 +249,7 @@ private struct ChainView: View {
             HStack {
                 Button("Add Effect…", systemImage: "plus") { adding = true }
                 Button("Remove", systemImage: "minus") {
-                    if let index { model.chain.remove(at: index); model.selected = model.chain.first?.id }
+                    if let index { model.chain.remove(at: index); model.selected = model.chain.isEmpty ? nil : model.chain[min(index, model.chain.count - 1)].id }
                 }.disabled(index == nil)
                 Button("Move Up", systemImage: "chevron.up") { if let index, index > 0 { model.chain.swapAt(index, index - 1) } }
                     .disabled((index ?? 0) < 1).labelStyle(.iconOnly)
@@ -269,9 +274,12 @@ private struct ChainView: View {
                 if model.preview != nil {
                     Button(model.previewing ? "Stop Preview" : "Preview", action: model.audition)
                         .accessibilityIdentifier("plugInChain.preview")
+                        .disabled(!model.previewing && !model.chain.contains { !$0.bypassed })
                 }
                 Spacer()
-                Button("Apply", action: commit).keyboardShortcut(.defaultAction)
+                Button(model.preview == nil ? "Save Inserts" : "Apply to Audio", action: commit)
+                    .accessibilityIdentifier("Apply").keyboardShortcut(.defaultAction)
+                    .disabled(model.preview != nil && !model.chain.contains { !$0.bypassed })
             }.disabled(model.working)
             if let message = model.message { Text(message).foregroundStyle(.red).textSelection(.enabled) }
         }
