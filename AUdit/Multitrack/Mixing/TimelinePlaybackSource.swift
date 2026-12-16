@@ -28,6 +28,7 @@ struct TrackRenderIdentity: Equatable, Sendable {
     let regions: [Region]
     let inserts: [PluginInsert]
     let depth: Double
+    let automation: TrackAutomation?
 
     init(_ track: TimelineTrack, in project: TimelineProject) {
         rate = project.sampleRate
@@ -37,6 +38,7 @@ struct TrackRenderIdentity: Equatable, Sendable {
         }
         inserts = track.inserts.filter { !$0.bypassed }
         depth = track.depth
+        automation = track.automation
     }
 }
 
@@ -120,6 +122,9 @@ final class TimelinePlaybackSource: Sendable {
     let master: AudioClip?
     let frameCount: Int
     private let tracks: [TimelineTrack]
+    private let trackIDs: Set<UUID>
+    private let soloIDs: Set<UUID>
+    private let busIDs: Set<UUID>
     private let regionIndices: [UUID: TimelineRegionIndex]
     private let masterGain: Float
     private let blockSize: Int
@@ -130,6 +135,9 @@ final class TimelinePlaybackSource: Sendable {
         self.frozen = frozen
         self.master = master
         tracks = project.audibleTracks
+        trackIDs = Set(project.tracks.map(\.id))
+        busIDs = project.busIDs
+        soloIDs = Set(project.tracks.filter(\.solo).map(\.id))
         regionIndices = Dictionary(uniqueKeysWithValues: tracks.filter { frozen[$0.id] == nil }.map { ($0.id, TimelineRegionIndex($0.regions)) })
         frameCount = master?.frameCount ?? max(project.duration, frozen.values.map(\.audio.frameCount).max() ?? 0)
         masterGain = Float(pow(10, project.masterGainDB / 20))
@@ -141,7 +149,8 @@ final class TimelinePlaybackSource: Sendable {
         guard project.duration > 0 else { throw TimelineFailure.invalid("Add audio to the project before playing or exporting it.") }
         var frozen: [UUID: FrozenTrack] = [:]
         var pending: [(TimelineTrack, TrackRenderIdentity)] = []
-        for track in project.audibleTracks where !track.regions.isEmpty && (track.depth > 0 || track.inserts.contains { !$0.bypassed }) {
+        let buses = project.busIDs
+        for track in project.audibleTracks where !buses.contains(track.id) && !track.regions.isEmpty && (track.depth > 0 || track.inserts.contains { !$0.bypassed }) {
             let identity = TrackRenderIdentity(track, in: project)
             if let previous = old[track.id], previous.identity == identity { frozen[track.id] = previous }
             else { pending.append((track, identity)) }
@@ -164,16 +173,46 @@ final class TimelinePlaybackSource: Sendable {
                     }
                     let wet = try await TimelineMixer.process(dry, inserts: identity.inserts, owner: track.name)
                     guard wet.channelCount == 2, wet.sampleRate == project.sampleRate else { throw AudioEditError.incompatibleFormat }
-                    let audio = track.depth == 0 ? wet : try TrackDepth(distance: track.depth, rate: project.sampleRate).render(wet)
+                    let blended = try track.automation?.blend(dry: dry, processed: wet) ?? wet
+                    let audio = track.depth == 0 ? blended : try TrackDepth(distance: track.depth, rate: project.sampleRate).render(blended)
                     return (track.id, FrozenTrack(identity: identity, audio: audio))
                 }
             }
             for try await (id, track) in group { frozen[id] = track }
         }
 
+        // Buses are ordinary destinations. Sum post-fader group members
+        // and sends before running the bus inserts exactly once. A bus can
+        // also have clips of its own. Never reuse a return frozen against
+        // another set of source tracks, send levels or solo state.
+        if !buses.isEmpty {
+            let inputs = TimelinePlaybackSource(project, frozen: frozen)
+            for bus in project.audibleTracks where buses.contains(bus.id) {
+                try Task.checkCancellation()
+                let index = TimelineRegionIndex(bus.regions)
+                let dry = try AudioClip.make(frames: inputs.frameCount, sampleRate: project.sampleRate, channels: 2) { block in
+                    var audio = try inputs.planes(within: block, metering: false, destination: bus.id).audio
+                    let clips = index.overlapping(block)
+                    if !clips.isEmpty {
+                        let local = try TimelineMixer.renderTrack(bus, in: project, within: block, regions: clips)
+                        for channel in 0..<2 {
+                            for i in local[channel].indices { audio[channel][i] += local[channel][i] }
+                        }
+                    }
+                    return audio
+                }
+                let identity = TrackRenderIdentity(bus, in: project)
+                let processed = try await TimelineMixer.process(dry, inserts: identity.inserts, owner: bus.name)
+                let wet = try bus.automation?.blend(dry: dry, processed: processed) ?? processed
+                let result = bus.depth == 0 ? wet : try TrackDepth(distance: bus.depth, rate: project.sampleRate).render(wet)
+                guard result.channelCount == 2, result.sampleRate == project.sampleRate else { throw AudioEditError.incompatibleFormat }
+                frozen[bus.id] = FrozenTrack(identity: identity, audio: result)
+            }
+        }
+
         let source = TimelinePlaybackSource(project, frozen: frozen)
         guard project.masterInserts.contains(where: { !$0.bypassed }) else {
-            if let recent { source.reuse(recent) }
+            if let recent, !project.automatedMix { source.reuse(recent) }
             return source
         }
         // For random access with stateful master effects, render the track sum through the full
@@ -187,7 +226,8 @@ final class TimelinePlaybackSource: Sendable {
     }
 
     func matches(_ other: TimelineProject) -> Bool {
-        guard project.sampleRate == other.sampleRate, project.duration == other.duration, project.masterGainDB == other.masterGainDB,
+        guard soloIDs == Set(other.tracks.filter(\.solo).map(\.id)),
+              project.sampleRate == other.sampleRate, project.duration == other.duration, project.masterGainDB == other.masterGainDB,
               project.masterInserts.filter({ !$0.bypassed }) == other.masterInserts.filter({ !$0.bypassed }) else { return false }
         let newTracks = other.audibleTracks
         return tracks.count == newTracks.count && zip(tracks, newTracks).allSatisfy { old, new in
@@ -208,6 +248,7 @@ final class TimelinePlaybackSource: Sendable {
     // Retain at most the recent audio blocks, without keeping a previous project
     // or its media alive. A region edit outside a cached block need not discard it.
     func recentAudio() -> RecentAudio? {
+        guard !project.automatedMix else { return nil }
         guard master == nil else { return nil }
         let blocks = cache.withLock { value in value.order.compactMap { index in value.blocks[index].map { (index, $0) } } }
         guard !blocks.isEmpty else { return nil }
@@ -308,11 +349,17 @@ final class TimelinePlaybackSource: Sendable {
         return true
     }
 
-    func planes(within range: Range<Int>, metering: Bool) throws -> (audio: [[Float]], levels: Levels) {
+    func planes(within range: Range<Int>, metering: Bool, destination: UUID? = nil) throws -> (audio: [[Float]], levels: Levels) {
         var sum = Array(repeating: [Float](repeating: 0, count: range.count), count: 2)
         var peaks: [UUID: Float] = [:]
         for track in tracks {
             try Task.checkCancellation()
+            let route = track.automation?.output.flatMap { trackIDs.contains($0) ? $0 : nil }
+            let send = destination.flatMap { track.automation?.sends[$0] }
+            let soloed = soloIDs.isEmpty || track.solo || destination.map(soloIDs.contains) == true ||
+                (destination == nil && busIDs.contains(track.id))
+            let routed = soloed && (route == destination || send != nil)
+            guard routed || metering else { continue }
             let input: [[Float]]
             if let wet = frozen[track.id]?.audio {
                 let end = min(wet.frameCount, range.upperBound)
@@ -323,17 +370,27 @@ final class TimelinePlaybackSource: Sendable {
                 guard !regions.isEmpty else { if metering { peaks[track.id] = 0 }; continue }
                 input = try TimelineMixer.renderTrack(track, in: project, within: range, regions: regions)
             }
+            if track.automation?.gain.active == true || track.automation?.pan.active == true || send != nil {
+                let post = track.postFader(input, at: range.lowerBound, send: send)
+                if metering { peaks[track.id] = max(vDSP.maximumMagnitude(post[0]), vDSP.maximumMagnitude(post[1])) }
+                if routed && master == nil {
+                    for side in 0..<2 {
+                        for i in post[side].indices { sum[side][i] += post[side][i] }
+                    }
+                }
+                continue
+            }
             let pan = TrackPan(gainDB: track.gainDB, pan: track.pan, stereo: track.usesStereoPan)
             var peak: Float = 0
             if metering {
                 // Track peaks can still come from the individual post-fader signals when a frozen
                 // master supplies the audible sum.
-                pan.mix(input, into: &sum, adding: master == nil) { _, channel in peak = max(peak, vDSP.maximumMagnitude(channel)) }
-            } else { pan.mix(input, into: &sum, adding: master == nil) }
+                pan.mix(input, into: &sum, adding: routed && master == nil) { _, channel in peak = max(peak, vDSP.maximumMagnitude(channel)) }
+            } else { pan.mix(input, into: &sum, adding: routed && master == nil) }
             if metering { peaks[track.id] = peak }
         }
         if let master { sum = (0..<2).map { master.samples(channel: $0, in: range) } }
-        else if masterGain != 1 {
+        else if destination == nil && masterGain != 1 {
             var gain = masterGain
             for side in 0..<2 {
                 sum[side].withUnsafeMutableBufferPointer { values in

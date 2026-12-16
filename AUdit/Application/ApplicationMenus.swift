@@ -101,6 +101,10 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add([.previewCutAllTracks, .measureCutAllTracks, .cutAllTracks, .deleteAllTracks], to: allTracks)
         edit.addItem(.separator())
         let tracks = submenu("Tracks", in: edit)
+        _ = item("Mix Automation…", in: tracks, action: #selector(automation(_:)), target: self)
+        InterfaceShortcuts.shared.register(MixAutomationView.targets.union([
+            ShortcutTarget(kind: "menu", context: "Edit › Tracks", name: "Mix Automation…", action: "Choose")
+        ]))
         add([.previousTrack, .nextTrack, .extendTrackUp, .extendTrackDown, .toggleFocusedTrack, .selectOnlyFocusedTrack, .selectAllTracks], to: tracks)
         tracks.addItem(.separator())
         add([.trackSettings, .renameTrack, .muteTracks, .soloTracks, .armTracks], to: tracks)
@@ -414,6 +418,12 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(automation(_:)) {
+            guard let timeline, timeline.editingAvailable, timeline.selectedTracks.count == 1,
+                  let track = timeline.selectedTrack, !track.locked,
+                  keyWindow()?.windowController?.document is NSDocument else { return false }
+            return text == nil && keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil
+        }
         if item.action == #selector(editMacros(_:)) {
             return keyWindow()?.windowController?.document is NSDocument && keyWindow()?.attachedSheet == nil
         }
@@ -759,5 +769,18 @@ extension ApplicationMenus {
             if let panel { panel.sheetParent?.endSheet(panel) }
         })
         window.beginSheet(panel)
+    }
+}
+
+extension ApplicationMenus {
+    @objc private func automation(_ item: NSMenuItem) {
+        guard validateMenuItem(item), let parent = keyWindow(), let timeline, let track = timeline.selectedTrack else { return }
+        timeline.halt()
+        let sheet = NSPanel()
+        sheet.title = MixAutomationView.title
+        sheet.contentViewController = ShortcutSurface.hosting(MixAutomationView(session: timeline, track: track) { [weak sheet] in
+            if let sheet { sheet.sheetParent?.endSheet(sheet) }
+        })
+        parent.beginSheet(sheet)
     }
 }

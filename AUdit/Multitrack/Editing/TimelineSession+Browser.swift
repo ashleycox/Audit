@@ -142,6 +142,7 @@ extension TimelineSession {
             track.retainedEnd = 0
             track.muted = false
             track.solo = false
+            track.isolateOutput()
             snapshot.tracks = [track]
         } else {
             available = 0..<duration

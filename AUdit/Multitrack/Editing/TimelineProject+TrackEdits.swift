@@ -7,7 +7,9 @@ extension TimelineProject {
         var result = self
         let candidates = honourAudibility ? audibleTracks : tracks
         result.tracks = candidates.filter { ids.contains($0.id) }
+        let included = Set(result.tracks.map(\.id))
         for index in result.tracks.indices {
+            result.tracks[index].isolateOutput(among: included)
             result.tracks[index].muted = false
             result.tracks[index].solo = false
         }
@@ -72,8 +74,22 @@ extension TimelineProject {
         guard let first = sources.first, sources.count >= 2, sources.allSatisfy({ !$0.track.locked }) else {
             throw TimelineFailure.invalid("Select two or more unlocked tracks.")
         }
-        let render = trackMix(ids, honourAudibility: true)
-        guard !render.tracks.isEmpty, render.duration > 0 else {
+        guard routesContained(in: ids) else {
+            throw TimelineFailure.invalid("Select each bus and all tracks feeding it before combining.")
+        }
+        // Muted destinations still absorb their input. Omitting a muted
+        // bus entirely would send its members directly to the master.
+        var render = self
+        render.tracks.removeAll { !ids.contains($0.id) }
+        if !tracks.contains(where: { $0.solo && ids.contains($0.id) }) && tracks.contains(where: \.solo) {
+            let audible = Set(audibleTracks.map(\.id))
+            for index in render.tracks.indices where !audible.contains(render.tracks[index].id) {
+                render.tracks[index].muted = true
+            }
+        }
+        render.masterGainDB = 0
+        render.masterInserts = []
+        guard render.audibleTracks.contains(where: { !$0.regions.isEmpty }), render.duration > 0 else {
             throw TimelineFailure.invalid("At least one selected track must contribute audio to the mix.")
         }
         try render.requireExportPlugins(unavailable)
@@ -109,6 +125,9 @@ extension TimelineProject {
               let sources = tracks[index].combinedSources, !sources.isEmpty else {
             throw TimelineFailure.invalid("Select the unlocked combined track to restore its sources.")
         }
+        guard !busIDs.contains(id) else {
+            throw TimelineFailure.invalid("Redirect the tracks feeding this bus before restoring its sources.")
+        }
         var result = self
         for folder in tracks[index].combinedFolders ?? [] where !result.folders.contains(where: { $0.id == folder.id }) {
             result.folders.append(folder)
@@ -127,6 +146,9 @@ extension TimelineProject {
     @concurrent func splitting(_ id: UUID, into layout: TrackFormat, unavailable: Set<PluginDescriptor>) async throws -> (Self, Set<UUID>) {
         guard let index = tracks.firstIndex(where: { $0.id == id }), !tracks[index].locked,
               format(of: tracks[index]) == .stereo else { throw TimelineFailure.invalid("Select an unlocked stereo track.") }
+        guard !busIDs.contains(id) else {
+            throw TimelineFailure.invalid("Redirect the tracks feeding this bus before splitting it.")
+        }
         let original = tracks[index]
         let render = trackMix([id], honourAudibility: false)
         try render.requireExportPlugins(unavailable)
@@ -136,6 +158,7 @@ extension TimelineProject {
         // A plain stereo recording can be split at its stored precision, keeping
         // every region and fade. A processed strip needs the actual rack output.
         let hasProcessing = original.pan != 0 || original.depth != 0 || original.inserts.contains { !$0.bypassed }
+            || render.automatedMix
         if hasProcessing {
             let audio = try await TimelineMixer.render(render)
             let key = UUID()
@@ -149,6 +172,11 @@ extension TimelineProject {
             var child = TimelineTrack(name: name, retainedEnd: original.retainedEnd, gainDB: hasProcessing ? 0 : original.gainDB,
                                       pan: layout == .mono ? (side == 0 ? -1 : 1) : 0, muted: original.muted,
                                       solo: original.solo, folderID: original.folderID, format: layout)
+            // Gain, pan and effects are already printed when processed.
+            // The post-fader sends remain live on both child tracks.
+            if let route = original.automation {
+                child.automation = TrackAutomation(send: route.send, output: route.output, sends: route.sends)
+            }
             var assigned = [UUID: UUID]()
             for var region in regions {
                 if assigned[region.asset] == nil {

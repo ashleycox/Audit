@@ -36,10 +36,15 @@ struct TimelineAnalysisSpanMap {
         let masterInserts: [PluginInsert]
         let usesFullPrecision: Bool
         let identities: [TrackRenderIdentity]
+        let solos: Set<UUID>
 
         init?(_ project: TimelineProject, track id: UUID?) {
             if let id {
-                guard let track = project.tracks.first(where: { $0.id == id }) else { return nil }
+                guard var track = project.tracks.first(where: { $0.id == id }) else { return nil }
+                // AnalysisSource renders a selected track before its bus and
+                // ignores solo. Keep that projection identical here.
+                track.isolateOutput()
+                solos = []
                 tracks = [track]
                 stemFormat = project.format(of: track)
                 duration = track.duration
@@ -49,13 +54,17 @@ struct TimelineAnalysisSpanMap {
                 // A scoped stem omits the master chain and can include a muted track. The full mix projects only the
                 // audible tracks and includes master gain and inserts.
                 tracks = project.audibleTracks
+                // Soloing a return can leave the same strips in the graph
+                // but remove all their direct paths to the master.
+                solos = Set(project.tracks.filter(\.solo).map(\.id))
                 stemFormat = nil
                 duration = project.duration
                 masterGain = project.masterGainDB
                 masterInserts = project.masterInserts.filter { !$0.bypassed }
             }
             // TimelineMixer preserves Float64 for a plain mix and uses Float32 for its processing graph.
-            usesFullPrecision = masterGain == 0 && masterInserts.isEmpty && tracks.allSatisfy {
+            let automated = id == nil ? project.automatedMix : tracks.first?.automation?.active == true
+            usesFullPrecision = !automated && masterGain == 0 && masterInserts.isEmpty && tracks.allSatisfy {
                 $0.gainDB == 0 && $0.depth == 0 && $0.inserts.allSatisfy(\.bypassed)
                     && ($0.pan == 0 || (abs($0.pan) == 1 && project.format(of: $0) == .mono))
             }
@@ -64,12 +73,14 @@ struct TimelineAnalysisSpanMap {
 
         var needsWholeTrackContext: Bool {
             // A panned mono stem can change its output channel count when other regions become silent.
-            !masterInserts.isEmpty || identities.contains { !$0.inserts.isEmpty || $0.depth != 0 }
+            // Source identity alone cannot prove that a sample at a new
+            // position has the same envelope value or routing contribution.
+            !masterInserts.isEmpty || identities.contains { !$0.inserts.isEmpty || $0.depth != 0 || $0.automation?.active == true }
                 || (stemFormat == .mono && tracks.first?.pan != 0)
         }
 
         func sameRender(as other: Projection) -> Bool {
-            duration == other.duration && masterGain == other.masterGain && masterInserts == other.masterInserts
+            duration == other.duration && solos == other.solos && masterGain == other.masterGain && masterInserts == other.masterInserts
                 && identities == other.identities && tracks.elementsEqual(other.tracks) {
                     $0.id == $1.id && $0.gainDB == $1.gainDB && $0.pan == $1.pan && $0.usesStereoPan == $1.usesStereoPan
                 }

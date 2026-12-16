@@ -4,18 +4,19 @@ extension TimelineSession {
     private var singleTrack: TimelineTrack? { selectedTracks.count == 1 ? selectedTrack : nil }
 
     var canCombineSelectedTracks: Bool {
-        editingAvailable && selectedTracks.count > 1 &&
+        editingAvailable && selectedTracks.count > 1 && project.routesContained(in: selectedTracks) &&
         !project.tracks.contains { selectedTracks.contains($0.id) && $0.locked } &&
         project.audibleTracks.contains { selectedTracks.contains($0.id) && !$0.regions.isEmpty }
     }
 
     var canRestoreCombinedTracks: Bool {
-        editingAvailable && singleTrack?.locked == false && singleTrack?.combinedSources?.isEmpty == false
+        editingAvailable && singleTrack?.locked == false && singleTrack?.combinedSources?.isEmpty == false &&
+        project.busIDs.isDisjoint(with: selectedTracks)
     }
 
     var canSplitSelectedTrack: Bool {
         guard editingAvailable, let track = singleTrack else { return false }
-        return !track.locked && !track.regions.isEmpty && project.format(of: track) == .stereo
+        return !track.locked && !project.busIDs.contains(track.id) && !track.regions.isEmpty && project.format(of: track) == .stereo
     }
 
     func canConvertSelectedTrack(to format: TrackFormat) -> Bool {

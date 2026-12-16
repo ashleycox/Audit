@@ -424,6 +424,10 @@ final class TimelineSession {
         }
         var next = project
         next.tracks.removeAll { ids.contains($0.id) }
+        for index in next.tracks.indices {
+            if let id = next.tracks[index].automation?.output, ids.contains(id) { next.tracks[index].automation?.output = nil }
+            for id in ids { next.tracks[index].automation?.sends.removeValue(forKey: id) }
+        }
         commit(next, action: "Remove Tracks")
     }
 

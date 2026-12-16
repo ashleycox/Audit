@@ -153,6 +153,7 @@ struct TimelineTrack: Codable, Identifiable, Sendable {
         get { storedDepth ?? 0 }
         set { storedDepth = newValue }
     }
+    var automation: TrackAutomation?
     var combinedSources: [CombinedSource]?
     var combinedFolders: [TrackFolder]?
 
@@ -216,13 +217,21 @@ struct TimelineProject: Sendable {
     var duration: Int { tracks.map(\.duration).max() ?? 0 }
 
     var audibleTracks: [TimelineTrack] {
-        let soloing = tracks.contains(where: \.solo)
-        return tracks.filter { !$0.muted && (!soloing || $0.solo) }
+        let solos = Set(tracks.filter(\.solo).map(\.id))
+        if solos.isEmpty { return tracks.filter { !$0.muted } }
+        // A soloed source still passes through its returns. Soloing a bus
+        // includes its inputs without opening unrelated dry routes.
+        let destinations = Set(tracks.filter(\.solo).flatMap { $0.automation?.destinations ?? [] })
+        return tracks.filter { track in
+            !track.muted && (track.solo || destinations.contains(track.id) ||
+                !(track.automation?.destinations.isDisjoint(with: solos) ?? true))
+        }
     }
 
     var monitoredTracks: [TimelineTrack] { audibleTracks.filter { $0.armed && $0.monitorsInput } }
 
     func validate(allowMissingMedia: Bool = false) throws {
+        try validateRouting()
         guard allowMissingMedia || missingMedia.isEmpty else {
             throw TimelineFailure.invalid("Relink the missing project media first.")
         }
@@ -293,6 +302,10 @@ struct TimelineProject: Sendable {
         }
         for index in tracks.indices where trackIDs.contains(tracks[index].id) {
             let end = tracks[index].duration
+            if closeGap, var automation = tracks[index].automation {
+                for parameter in TrackAutomation.Parameter.allCases { automation[parameter].ripple(interval) }
+                tracks[index].automation = automation
+            }
             if !closeGap {
                 tracks[index].retainedEnd = end
             } else if tracks[index].retainedEnd > interval.lowerBound {

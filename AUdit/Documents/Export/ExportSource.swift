@@ -184,8 +184,17 @@ enum ExportSource: Sendable {
     // mix or a stem.
     func scopedMix(_ project: TimelineProject, ids: Set<UUID>, scope: ExportScope, item: Item) throws -> TimelineProject {
         var mix = project
-        if let track = item.track { mix = project.trackMix([track], honourAudibility: false) }
-        else { mix.tracks = project.audibleTracks.filter { scope != .selectedMix || ids.contains($0.id) } }
+        if let track = item.track {
+            mix.tracks = project.routedTracks([track], honourAudibility: false)
+            guard !mix.tracks.isEmpty else { throw AudioEditError.invalidRange }
+            mix.tracks[0].muted = false
+            mix.tracks[0].solo = false
+            mix.masterGainDB = 0
+            mix.masterInserts = []
+        } else {
+            let selected = scope == .selectedMix ? ids : Set(project.audibleTracks.map(\.id))
+            mix.tracks = project.routedTracks(selected, honourAudibility: true)
+        }
 
         // Combined tracks carry dormant originals used by Restore, never by the renderer.
         for i in mix.tracks.indices {

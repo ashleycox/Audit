@@ -19,6 +19,9 @@ final class TimelineForwardPlayback: Sendable {
     }
 
     @concurrent static func prepare(_ project: TimelineProject, metering: Bool = true) async throws -> TimelineForwardPlayback? {
+        // Automation and bus summing must use the same absolute frame
+        // clock on both sides of a seek, including stateful insert tails.
+        guard !project.automatedMix else { return nil }
         let tracks = project.audibleTracks
         let inserts = (tracks.flatMap(\.inserts) + project.masterInserts).filter { !$0.bypassed }
         // | tracks.contains(where: { $0.depth > 0 })|Allocate the stateful forward renderer only

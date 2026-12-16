@@ -22,7 +22,7 @@ enum TimelineMixer {
         let tracks = project.audibleTracks
         // A neutral master can qualify for a shortcut that avoids unnecessary mix processing. The
         // remaining checks ensure the track audio is also safe to reuse.
-        if project.masterGainDB == 0, project.masterInserts.allSatisfy(\.bypassed),
+        if !project.automatedMix, project.masterGainDB == 0, project.masterInserts.allSatisfy(\.bypassed),
            tracks.allSatisfy({ track in
                track.gainDB == 0 && track.depth == 0 && track.inserts.allSatisfy(\.bypassed)
                    && (track.pan == 0 || (abs(track.pan) == 1 && project.format(of: track) == .mono))

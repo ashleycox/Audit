@@ -256,3 +256,44 @@ import Testing
         }
     }
 }
+
+extension TrackHeaderInterfaceTests {
+    @Test func automationControlsWriteMoveAndCommitOneUndoableDraft() async throws {
+        let fixture = try Fixture(music: true)
+        let session = fixture.session
+        let manager = UndoManager()
+        session.undoManager = manager
+        let track = try #require(session.project.tracks.first)
+        let content = MixAutomationView(session: session, track: track, close: {}).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(content))
+        window.title = MixAutomationView.title
+        window.isReleasedWhenClosed = false
+        window.setContentSize(.init(width: 632, height: 512))
+        defer { window.close(); fixture.close() }
+        await Task.yield()
+        func controls() -> [InterfaceShortcuts.Action] {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return InterfaceShortcuts().controls(in: window)
+        }
+        let found = Set(controls().map(\.target))
+        #expect(MixAutomationView.targets.isSubset(of: found), "\(MixAutomationView.targets.subtracting(found).map(\.title))")
+        func press(_ id: String) async throws {
+            let action = try #require(controls().first {
+                ShortcutTarget(id: $0.target.id)?.title.hasSuffix(" › automation." + id + " — Activate") == true
+            })
+            try #require(action.enabled && action.perform())
+            await Task.yield()
+        }
+        let start = session.position
+        try await press("write")
+        try await press("later")
+        try await press("read")
+        try captureQualityWindow(window, name: "mix-automation", appearance: .aqua)
+        try captureQualityWindow(window, name: "mix-automation-dark", appearance: .darkAqua)
+        #expect(session.project.tracks.first?.automation == nil)
+        try await press("apply")
+        #expect(session.project.tracks.first?.automation?.gain.points.first?.frame == start + 1)
+        manager.undo()
+        #expect(session.project.tracks.first?.automation == nil)
+    }
+}

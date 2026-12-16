@@ -35,6 +35,7 @@ import AppKit
                 // A selected stem represents the track itself, including when the track is muted in the mix. Use a
                 // copy with the master chain removed so rendering the stem leaves the open project untouched.
                 track.muted = false
+                track.isolateOutput()
                 mix.tracks = [track]
                 mix.masterGainDB = 0
                 mix.masterInserts = []
