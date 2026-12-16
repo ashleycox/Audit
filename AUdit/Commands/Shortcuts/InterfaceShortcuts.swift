@@ -4,6 +4,7 @@ import Observation
 @MainActor @Observable
 final class InterfaceShortcuts: NSObject {
     static let shared = InterfaceShortcuts()
+    let explorer = ShortcutExplorer()
     private(set) var known: Set<ShortcutTarget> = []
     private final class MenuEquivalent {
         let key: String
@@ -21,6 +22,8 @@ final class InterfaceShortcuts: NSObject {
         let target: ShortcutTarget
         var previousTarget: ShortcutTarget?
         var legacyContextAlias = false
+        var enabled = true
+        var focused = false
         let perform: @MainActor () -> Bool
     }
 
@@ -54,6 +57,7 @@ final class InterfaceShortcuts: NSObject {
     @objc private func leavingApplication(_ notification: Notification) { cancelHeldKeys(in: NSApp.keyWindow) }
 
     private func cancelHeldKeys(in window: NSWindow?) {
+        explorer.lostFocus()
         if nudgeReceiver?.window === window {
             nudgeReceiver = nil
             nudgeKey = nil
@@ -118,6 +122,10 @@ final class InterfaceShortcuts: NSObject {
     func handle(_ event: NSEvent, store: ShortcutStore = .shared, keyWindow: NSWindow? = NSApp.keyWindow,
                 performCommand: ((EditorCommand) -> Bool)? = nil) -> Bool {
         let window = event.window ?? keyWindow
+        if explorer.active {
+            return explorer.handle(event, window: window?.attachedSheet ?? window, store: store, router: self,
+                                   menus: ApplicationActions.auxiliaryMenus)
+        }
         if event.type == .keyUp, nudgeKey == event.keyCode {
             defer { nudgeKey = nil; nudgeReceiver = nil }
             if let receiver = nudgeReceiver, receiver.window === window, window === keyWindow {
@@ -395,7 +403,11 @@ final class InterfaceShortcuts: NSObject {
                                                 label: stableScope == nil || label.isEmpty ? humanName : label)
                     // Check enabled state when invoking the action. Discovery keeps disabled
                     // controls in the shortcut catalogue.
-                    result.append(Action(target: target) { AUditControlEnabled(element) && perform() })
+                    let focused = element === window.firstResponder ||
+                        (AUditAttribute(element, "AXFocused") as? NSNumber)?.boolValue == true
+                    result.append(Action(target: target, enabled: AUditControlEnabled(element), focused: focused) {
+                        AUditControlEnabled(element) && perform()
+                    })
                 }
                 if canPress {
                     add("Activate") {
@@ -498,7 +510,7 @@ final class InterfaceShortcuts: NSObject {
         return false
     }
 
-    private func context(for window: NSWindow) -> String {
+    func context(for window: NSWindow) -> String {
         if (window.windowController?.document as? NSDocument)?.activeTimeline != nil { return "Multitrack" }
         if window.windowController?.document is SoundDocument { return "Waveform" }
         if window.windowController?.document is TimelineDocument { return "Multitrack" }

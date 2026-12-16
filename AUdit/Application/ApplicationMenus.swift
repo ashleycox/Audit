@@ -64,7 +64,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let app = menu("AUdit")
         item("About AUdit", in: app, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         if softwareUpdater != nil { add([.checkForUpdates, .toggleAutomaticUpdates], to: app) }
-        app.addItem(.separator()); add([.showSettings, .showShortcuts, .runCommand], to: app)
+        app.addItem(.separator()); add([.showSettings, .showShortcuts, .runCommand, .shortcutHelp, .assignFocusedShortcut, .shortcutPractice], to: app)
         let services = NSMenu(title: "Services")
         let servicesItem = app.addItem(withTitle: "Services", action: nil, keyEquivalent: ""); servicesItem.submenu = services
         NSApp.servicesMenu = services
@@ -377,6 +377,10 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
     // Give native text editing and history stepping priority before document commands. The
     // same command identifier can have different behavior according to the active responder.
     private func perform(_ cmd: EditorCommand, from item: NSMenuItem, inputEvent: NSEvent?) {
+        if [.shortcutHelp, .assignFocusedShortcut, .shortcutPractice].contains(cmd) {
+            if inputEvent?.isARepeat != true { _ = handle(cmd) }
+            return
+        }
         if cmd == .runCommand || cmd == .showEditStatus { _ = handle(cmd); return }
         if cmd.isUpdateCommand {
             // An assigned key can auto-repeat, which must never flip the preference again.
@@ -435,6 +439,11 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             }
             if let tool = cmd.soundTool { return SoundTools.canPerform(tool) }
             switch cmd {
+            case .shortcutHelp:
+                item.state = InterfaceShortcuts.shared.explorer.active ? .on : .off
+                return true
+            case .assignFocusedShortcut: return focusedShortcut != nil
+            case .shortcutPractice: return NSApp.modalWindow == nil && keyWindow()?.attachedSheet == nil
             case .runCommand: return keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil && NSApp.modalWindow == nil
             case .checkForUpdates: return canCheckForUpdates
             case .toggleAutomaticUpdates:
@@ -500,6 +509,22 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let url = URL(string: "https://www.paypal.com/donate/?hosted_button_id=WMLX4PLED9PRE") {
                 _ = openExternalURL(url)
             }
+            return true
+        }
+        if command == .shortcutHelp {
+            InterfaceShortcuts.shared.explorer.show(in: keyWindow(), speech: timeline?.speech ?? editor?.speech ?? EditorSpeech())
+            return true
+        }
+        if command == .shortcutPractice {
+            Task {
+                do { try ToolDocuments.open(await KeyboardPractice.sound(), name: "Keyboard Practice") }
+                catch { NSApp.presentError(error) }
+            }
+            return true
+        }
+        if command == .assignFocusedShortcut {
+            guard let target = focusedShortcut else { return false }
+            ShortcutPreferences.reveal(target)
             return true
         }
         if command == .runCommand { return CommandPalette.show(in: keyWindow(), menus: self) }
@@ -569,6 +594,47 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let context = ApplicationMenus(shortcuts: shortcuts, softwareUpdater: softwareUpdater,
                                        openExternalURL: openExternalURL, keyWindow: { window })
         return context.validateMenuItem(paletteItem(command))
+    }
+
+    private var focusedShortcut: ShortcutTarget? {
+        guard let window = keyWindow(), window.attachedSheet == nil, window.sheetParent == nil, NSApp.modalWindow == nil else { return nil }
+        return InterfaceShortcuts.shared.controls(in: window).first(where: \.focused)?.target
+    }
+
+    /// Validate through the same menu item as a key or click before choosing
+    /// an explanation. Never show an unavailable reason for an enabled action.
+    func unavailableReason(_ command: EditorCommand, in window: NSWindow?) -> String? {
+        guard !canRunPaletteCommand(command, in: window) else { return nil }
+        let context = ApplicationMenus(shortcuts: shortcuts, softwareUpdater: softwareUpdater,
+                                       openExternalURL: openExternalURL, keyWindow: { window })
+        if command == .assignFocusedShortcut { return "Move keyboard focus to a button, list or editable control." }
+        if window?.attachedSheet != nil || NSApp.modalWindow != nil { return "Finish the open dialog first." }
+        if let timeline = context.timeline {
+            if timeline.recording { return "Stop recording before editing the project." }
+            if !timeline.project.missingMedia.isEmpty { return "Relink the missing recordings first." }
+            if timeline.busy { return "Wait for project processing to finish." }
+            if let locked = timeline.project.tracks.first(where: { timeline.selectedTracks.contains($0.id) && $0.locked }) {
+                return "Unlock " + locked.name + " before editing this track."
+            }
+            if timeline.selectedTracks.isEmpty { return "Select a track in the project." }
+        } else if let editor = context.editor {
+            if editor.isBusy { return "Wait for audio processing to finish." }
+            if editor.clip.frameCount == 0 { return "Open, paste or record some audio first." }
+            if command == .crossfadeClipboard, editor.selectedChannels.count != editor.clip.channelCount {
+                return "Select all channels before crossfading."
+            }
+        } else { return "Open a sound or project and focus its editor." }
+        switch command {
+        case .reviewStagedEdits: return "Stage an edit from a selection, named range or finding first."
+        case .stageNamedCuts, .stageNamedGain: return "Name a range shorter than the document first."
+        case .stageFindingCut, .stageFindingRepair, .stageFindingRoomTone: return "Choose a compatible finding in Analysis."
+        case .paste, .pasteFileStart, .pasteFileEnd, .pasteFinish, .crossfadeClipboard: return "Copy compatible audio to the clipboard first."
+        case .undo: return "There is no earlier edit in this window."
+        case .redo: return "Undo a change before using Redo."
+        case .cut, .copy, .deleteSelection, .compareEdit, .trim, .stageMarkedCut, .stageMarkedGain:
+            return "Mark a nonempty passage with the brackets. Leave some sound outside a cut."
+        default: return "Unavailable in this window. " + command.helpTagText
+        }
     }
 
     func runPaletteCommand(_ command: EditorCommand, in window: NSWindow?) -> Bool {

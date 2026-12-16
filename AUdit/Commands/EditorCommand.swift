@@ -45,6 +45,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case playOne, playTwo, playThree, playFromPointer, playPointerRange, zoomPointerRange
     case setPreviewRange, markPreviewStart, markPreviewFinish, clearPreviewRange
     case selectionEnds, toggleFindingsLane, markFindingToReview, keepFinding, markFindingRepaired, repairClipping
+    case shortcutHelp, shortcutPractice, assignFocusedShortcut
     case showEditStatus, runCommand, measureCut, measureCutAllTracks
     case compareEdit, toggleSelectionControls, toggleTransportControls, togglePreviewRangeTool
     case toggleTimelineTrackHeaders, increaseTimelineTrackHeight, decreaseTimelineTrackHeight, resetTimelineTrackHeight
@@ -393,6 +394,9 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .markPreviewFinish: "Set Preview Finish"
         case .clearPreviewRange: "Clear Preview Range"
         case .showEditStatus: "Show Edit Status"
+        case .shortcutHelp: "Shortcut Help"
+        case .shortcutPractice: "Open Keyboard Practice Sound"
+        case .assignFocusedShortcut: "Assign Shortcut to Focused Control…"
         case .runCommand: "Run Command…"
         case .measureCut: "Measure Preview Cut…"
         case .measureCutAllTracks: "Measure Preview Cut in All Tracks…"

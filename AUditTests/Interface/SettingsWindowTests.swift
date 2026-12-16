@@ -36,6 +36,9 @@ struct SettingsWindowTests {
         defer { window.close() }
         window.setContentSize(.init(width: 500, height: 380))
         window.contentView?.layoutSubtreeIfNeeded()
+        window.contentView?.displayIfNeeded()
+        try captureQualityWindow(window, name: "keyboard-shortcuts", appearance: .aqua)
+        try captureQualityWindow(window, name: "keyboard-shortcuts-dark", appearance: .darkAqua)
         let commands = InterfaceShortcuts().controls(in: window)
         let target = ShortcutTarget(kind: "control", context: "Keyboard Shortcuts", name: "MenuButton (2) › D", action: "Choose")
         let removeD = try #require(commands.first { $0.target == target })

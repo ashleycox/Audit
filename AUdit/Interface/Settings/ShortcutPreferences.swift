@@ -5,6 +5,17 @@ struct ShortcutPreferences: View {
     let store: ShortcutStore
     init(store: ShortcutStore = .shared) { self.store = store }
 
+    private static let request = Notification.Name("RevealKeyboardShortcut")
+
+    static func reveal(_ target: ShortcutTarget) {
+        InterfaceShortcuts.shared.register([target])
+        _ = ApplicationActions.run(.showShortcuts)
+        // Wait for the hosting controller to subscribe on first presentation.
+        Task { @MainActor in
+            NotificationCenter.default.post(name: request, object: target)
+        }
+    }
+
     private struct Assignment: Identifiable {
         let id = UUID()
         let command: ShortcutTarget
@@ -68,20 +79,13 @@ struct ShortcutPreferences: View {
                 Button("Refresh Controls", systemImage: "arrow.clockwise") { InterfaceShortcuts.shared.discoverOpenWindows() }
                     .labelStyle(.iconOnly).helpTag("Find controls in open windows and sheets")
             }
-            List(commands, selection: $selected) { command in
+            ShortcutCatalogue(rows: commands.map { command in
                 let chords = store.shortcuts(for: command)
-                HStack {
-                    Text(command.title)
-                    Spacer(minLength: 12)
-                    Text(summary(chords, for: command, spoken: false))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isStaticText)
-                .accessibilityLabel(command.title + ", " + (chords.isEmpty ? "Unassigned" : summary(chords, for: command, spoken: true)))
-                .tag(command)
-            }.background { ShortcutCatalogueMarker() }
+                let spoken = chords.isEmpty ? "Unassigned" : summary(chords, for: command, spoken: true)
+                return .init(target: command, bindings: summary(chords, for: command, spoken: false),
+                             spoken: command.title + ", " + spoken)
+            }, selection: $selected)
+                .background { ShortcutCatalogueMarker() }
                 .border(.separator).accessibilityLabel("Commands and shortcuts").accessibilityIdentifier("shortcutCatalogue")
                 .onChange(of: commands) { _, commands in
                     if let selected, commands.contains(selected) { return }
@@ -102,6 +106,12 @@ struct ShortcutPreferences: View {
             }
         }
         .padding(16)
+        .onReceive(NotificationCenter.default.publisher(for: Self.request)) { note in
+            guard let target = note.object as? ShortcutTarget, store === ShortcutStore.shared else { return }
+            search = target.title
+            selected = target
+            editing = Assignment(command: target)
+        }
         .sheet(item: $editing) { ShortcutAssignment(command: $0.command, original: $0.original, store: store) }
         .sheet(item: $imported) { preset in
             VStack(alignment: .leading, spacing: 12) {

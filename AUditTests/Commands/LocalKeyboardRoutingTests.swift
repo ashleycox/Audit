@@ -309,3 +309,53 @@ import Testing
         }
     }
 }
+
+extension LocalKeyboardRoutingTests {
+    @Test func shortcutHelpExplainsHeldKeysWithoutDispatchingAnyCommand() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ShortcutStore(defaults: defaults)
+        let router = InterfaceShortcuts()
+        var spoken = [String]()
+        var dispatched = [EditorCommand]()
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 460, height: 126),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "Waveform"
+        defer { window.close() }
+        router.explorer.begin { spoken.append($0) }
+        func key(_ value: String, _ code: UInt16, flags: NSEvent.ModifierFlags = []) throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                                     windowNumber: window.windowNumber, context: nil, characters: value,
+                                                     charactersIgnoringModifiers: value, isARepeat: false, keyCode: code))
+            return router.handle(event, store: store, keyWindow: window) { dispatched.append($0); return true }
+        }
+        #expect(try key("k", 40))
+        let report = try #require(spoken.last)
+        #expect(report.contains("Waveform") && report.contains("Hold K and press J"))
+        window.contentViewController = ShortcutSurface.hosting(ShortcutHelpMessage(message: report))
+        window.setContentSize(.init(width: 460, height: 126))
+        try captureQualityWindow(window, name: "shortcut-help", appearance: .aqua)
+        try captureQualityWindow(window, name: "shortcut-help-dark", appearance: .darkAqua)
+        #expect(try key("j", 38))
+        #expect(spoken.last?.contains(EditorCommand.playSlowBackward.title) == true)
+        #expect(try !key("a", 0, flags: [.control, .option]))
+        // Use a standalone text surface. AppKit does not allow adding
+        // sibling responders inside a SwiftUI hosting controller's view.
+        let text = NSTextView(frame: window.contentView?.bounds ?? .zero)
+        window.contentViewController = nil
+        window.contentView = text
+        try #require(window.makeFirstResponder(text))
+        #expect(try !key("z", 6))
+        #expect(try key("\u{1b}", 53))
+        #expect(!router.explorer.active && dispatched.isEmpty)
+    }
+
+    @Test func practiceSoundHasEightMarkedNotesAndTwoNamedRanges() async throws {
+        let clip = try await KeyboardPractice.sound()
+        #expect(clip.frameCount == 384_000 && clip.channelCount == 2)
+        #expect(clip.namedRanges.map(\.frames) == [96_000..<144_000, 240_000..<288_000])
+        #expect(clip.cuePoints.count == 8)
+    }
+}

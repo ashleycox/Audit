@@ -27,7 +27,8 @@ final class CommandPalette: NSWindowController, NSWindowDelegate {
             available: { [weak owner] in menus.canRunPaletteCommand($0, in: owner) },
             execute: { command in
                 Self.current?.run(command, menus: menus)
-            }, close: { Self.current?.close() })
+            }, close: { Self.current?.close() },
+            reason: { [weak owner] command in menus.unavailableReason(command, in: owner) })
         let window = NSPanel(contentViewController: ShortcutSurface.hosting(content))
         window.styleMask = [.titled, .closable, .resizable, .utilityWindow]
         window.title = "Run Command"
@@ -73,6 +74,7 @@ struct CommandPaletteView: View {
     let available: (EditorCommand) -> Bool
     let execute: (EditorCommand) -> Void
     let close: () -> Void
+    var reason: (EditorCommand) -> String? = { _ in nil }
     @AppStorage(CommandPalette.showUnavailableKey) private var showUnavailable = true
     @AppStorage(CommandPalette.showKeysKey) private var showShortcuts = true
     @AppStorage("commandPalettePinned") private var pinned = ""
@@ -128,11 +130,22 @@ struct CommandPaletteView: View {
                     }
             }
             if rows.isEmpty { Text("No matching commands").foregroundStyle(.secondary) }
-            if let selected, !available(selected) { Text("This command is unavailable in the current editor state.").foregroundStyle(.secondary) }
+            if let selected, !available(selected) {
+                Text(reason(selected) ?? selected.helpTagText).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             HStack {
                 Button(selected.map { pins.contains($0.rawValue) } == true ? "Unpin" : "Pin", action: togglePin)
                     .accessibilityIdentifier("commandPalette.pin").disabled(selected == nil)
                     .helpTag("Put the selected command at the top of matching results.")
+                Button("Shortcut…") {
+                    guard let selected else { return }
+                    close()
+                    ShortcutPreferences.reveal(ShortcutTarget(selected))
+                }.accessibilityIdentifier("commandPalette.shortcut").disabled(selected == nil)
+                Button("Help") {
+                    guard let selected else { return }
+                    NSHelpManager.shared.find(selected.title.replacing("…", with: ""), inBook: "com.tbmw.audit.help")
+                }.accessibilityIdentifier("commandPalette.help").disabled(selected == nil)
                 Spacer()
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                 Button("Run", action: runSelected).keyboardShortcut(.defaultAction)
