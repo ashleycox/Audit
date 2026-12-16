@@ -193,7 +193,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
              .playSelection, .playBeforePlayhead, .playAfterPlayhead, .playAroundPlayhead, .previewCut, .previewStart, .previewFinish, .playFromFinish], to: playback)
         add([.setPreviewRange, .markPreviewStart, .markPreviewFinish, .clearPreviewRange], to: playback)
         command(.measureCut, in: playback)
-        add([.speedSlower, .speedNormal, .speedFaster], to: submenu("Playback Speed", in: control, previousPath: ["Control", "Playback Speed"]))
+        add([.speedSlower, .speedNormal, .speedFaster, .preserveSpeechPitch], to: submenu("Playback Speed", in: control, previousPath: ["Control", "Playback Speed"]))
         add([.playbackOutput, .showControl], to: control)
 
         let oldAnalysis = ["Tools", "Audio Analysis"]
@@ -421,6 +421,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if cmd == .togglePreviewRangeTool { item.state = editor?.navigation.isPreviewRangeToolActive == true ? .on : .off }
             if cmd == .toggleTimelineTrackHeaders { item.state = timeline?.trackHeadersVisible == true ? .on : .off }
             if cmd == .toggleTimelineRulerScrub { item.state = timeline?.rulerScrubEnabled == true ? .on : .off }
+            if cmd == .preserveSpeechPitch { item.state = editor?.navigation.preserveSpeechPitch == true ? .on : .off }
             if cmd == .toggleSpectrogram { item.state = editor?.navigation.showSpectrogram == true ? .on : .off }
             if cmd == .toggleFindingsLane { item.state = AnalysisWindows.findingsLaneModel(analysisDocument) == nil ? .off : .on }
             // An auxiliary analysis window can own a different document from the main editor

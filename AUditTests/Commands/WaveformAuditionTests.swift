@@ -264,3 +264,46 @@ import Testing
         #expect(!editor.canPerform(.stopAndReturn))
     }
 }
+
+extension WaveformAuditionTests {
+    @Test func speechSpeedSwitchKeepsTheSourceFrameAndWindBehaviour() {
+        defer { close() }
+        editor.play(rate: 1, from: 2)
+        playback.elapsedFrames = 3
+        editor.perform(.preserveSpeechPitch)
+        #expect(editor.navigation.preserveSpeechPitch)
+        #expect(playback.start == 5)
+        editor.perform(.speedFaster)
+        #expect(playback.rate == 1.25)
+        playback.elapsedFrames = 2
+        editor.perform(.markStart)
+        #expect(editor.selection.lowerBound == 7)
+        editor.perform(.stop)
+        for _ in 0..<12 { editor.perform(.speedFaster) }
+        #expect(editor.navigation.normalRate == 2)
+        for _ in 0..<18 { editor.perform(.speedSlower) }
+        #expect(editor.navigation.normalRate == 0.5)
+        editor.perform(.preserveSpeechPitch)
+        editor.perform(.speedSlower)
+        #expect(editor.navigation.normalRate == 0.4)
+    }
+
+    @Test(arguments: [0.5, 0.8, 1.25, 2.0])
+    func playbackCompensationPreservesThePitchOfATone(_ rate: Double) async throws {
+        // The live player's faster or slower sample clock changes 440 Hz by
+        // this exact factor. Exercise the same pitch unit offline and count
+        // crossings away from its startup and tail transients.
+        let cents = AudioTransport.correctionCents(for: rate)
+        let actual = try await Self.frequency(at: rate, correction: Double(cents) / 100)
+        #expect(abs(actual - 440) < 4)
+        #expect(AudioTransport.correctionCents(for: -rate) == 0)
+    }
+
+    @concurrent private static func frequency(at rate: Double, correction: Double) async throws -> Double {
+        let values = (0..<96_000).map { Float(0.2 * sin(2 * .pi * 440 * rate * Double($0) / 48_000)) }
+        let source = try AudioClip(samples: [values], sampleRate: 48_000)
+        let output = try TimePitchEffect.process(source, semitones: correction, speed: 1)
+        let middle = output.samples(channel: 0, in: 24_000..<72_000)
+        return Double(zip(middle, middle.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count)
+    }
+}

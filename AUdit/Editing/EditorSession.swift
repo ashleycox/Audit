@@ -191,6 +191,9 @@ final class EditorSession {
             return
         }
         do {
+            // Winding and held slow playback retain their original tape sound.
+            // The preference belongs to this editor, never to shared audition players.
+            (audio as? AudioTransport)?.preserveSpeechPitch = navigation.preserveSpeechPitch && motion == .normal
             try audio.start(source ?? clip, at: startFrame, rate: rate, until: boundary, selectedChannels: playbackChannelScope, sequence: sequence)
             playbackMotion = motion
             playbackOrigin = origin

@@ -38,6 +38,16 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         self.usesListeningMode = usesListeningMode
     }
     private var player: AVAudioPlayerNode?
+    var preserveSpeechPitch = false
+    private var correction: AVAudioUnitTimePitch?
+
+    /// The player still queues one frame per source frame at the chosen clock
+    /// rate. Only the pitch changes downstream. Using the unit's rate control
+    /// instead would separate event-time bracket positions from the queue clock.
+    nonisolated static func correctionCents(for rate: Double) -> Float {
+        guard (0.5...2).contains(rate), rate != 1 else { return 0 }
+        return Float(-1200 * log2(rate))
+    }
     private var anchor = 0
     private var boundary = 0
     private var direction = 1
@@ -134,11 +144,23 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         let player = AVAudioPlayerNode()
         engine.attach(player)
         do {
-            try engine.connectForProcessing(player, to: engine.mainMixerNode, format: format)
+            let cents = preserveSpeechPitch ? Self.correctionCents(for: rate) : 0
+            if cents == 0 {
+                try engine.connectForProcessing(player, to: engine.mainMixerNode, format: format)
+            } else {
+                let unit = AVAudioUnitTimePitch()
+                unit.pitch = cents
+                unit.rate = 1
+                engine.attach(unit)
+                correction = unit
+                try engine.connectForProcessing(player, to: unit, format: format)
+                try engine.connectForProcessing(unit, to: engine.mainMixerNode, format: format)
+            }
             engine.prepare()
             try engine.start()
         } catch {
             engine.detach(player)
+            if let correction { engine.detach(correction); self.correction = nil }
             throw error
         }
         let output = PlaybackOutput.shared
@@ -221,6 +243,7 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
             engine.stop()
             engine.detach(player)
         }
+        if let correction { engine.detach(correction); self.correction = nil }
         player = nil
         sequence = nil
         anchor = last

@@ -28,6 +28,7 @@ enum NavigationDialog: Hashable, Identifiable {
     var amplitudeScale = 1.0
     var activePlayCommand: EditorCommand?
     var normalRate = 1.0
+    var preserveSpeechPitch = false
     var lastMatch: (revision: UInt64, frame: Int)?
     var lastAddedMarker: Int?
     var searchNotice: String?
@@ -50,7 +51,7 @@ extension EditorCommand {
         .cueAtStart, .cueAtFinish, .startToNextCue, .startToPreviousCue, .finishToNextCue, .finishToPreviousCue, .nextCueRange,
         .zoomTenToOne, .zoomOneToOne, .zoomOneSecond, .zoomTenSeconds, .zoomOneMinute, .zoomOneHour,
         .previousZoom, .specifyZoom, .userZoom, .verticalZoomIn, .verticalZoomOut, .verticalZoomAll,
-        .speedSlower, .speedNormal, .speedFaster
+        .speedSlower, .speedNormal, .speedFaster, .preserveSpeechPitch
     ]
 }
 
@@ -168,9 +169,18 @@ extension EditorSession {
         case .verticalZoomAll: navigation.amplitudeScale = 1
         case .verticalZoomIn: navigation.amplitudeScale = min(64, navigation.amplitudeScale * 2)
         case .verticalZoomOut: navigation.amplitudeScale = max(1.0 / 64, navigation.amplitudeScale / 2)
+        case .preserveSpeechPitch:
+            navigation.preserveSpeechPitch.toggle()
+            if navigation.preserveSpeechPitch {
+                navigation.normalRate = min(2, max(0.5, navigation.normalRate))
+            }
+            if speechState == .playing, !isPlayingSlowly { resumePlayback(rate: navigation.normalRate) }
+            speech.speak(navigation.preserveSpeechPitch ? "Preserve speech pitch on." : "Preserve speech pitch off.")
         case .speedSlower, .speedNormal, .speedFaster:
             let current = navigation.normalRate
-            navigation.normalRate = command == .speedNormal ? 1 : (command == .speedSlower ? max(0.125, current / 1.25) : min(16, current * 1.25))
+            let limits = navigation.preserveSpeechPitch ? 0.5...2 : 0.125...16
+            let next = command == .speedSlower ? current / 1.25 : current * 1.25
+            navigation.normalRate = command == .speedNormal ? 1 : min(limits.upperBound, max(limits.lowerBound, next))
             if speechState == .playing, !isPlayingSlowly { resumePlayback(rate: navigation.normalRate) }
         default: return false
         }

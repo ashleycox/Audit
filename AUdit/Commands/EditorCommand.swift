@@ -77,7 +77,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case finishToPreviousCue, nextCueRange, zoomTenToOne, zoomOneToOne, zoomOneSecond
     case zoomTenSeconds, zoomOneMinute, zoomOneHour, previousZoom, specifyZoom
     case userZoom, verticalZoomIn, verticalZoomOut, verticalZoomAll, speedSlower
-    case speedNormal, speedFaster
+    case speedNormal, speedFaster, preserveSpeechPitch
     case browseWaveformMarkers, selectBetweenMarkers
     case previousMarker, nextMarker, renameLastMarker, auditionAroundMarker
     case saveNamedRange, browseNamedRanges
@@ -291,6 +291,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .verticalZoomOut: "Decrease Amplitude Scale"
         case .verticalZoomAll: "Reset Amplitude Scale"
         case .speedSlower: "Decrease Playback Speed"
+        case .preserveSpeechPitch: "Preserve Speech Pitch"
         case .speedNormal: "Normal Playback Speed"
         case .speedFaster: "Increase Playback Speed"
         case .allChannels: "Select All Channels"
