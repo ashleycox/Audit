@@ -4,6 +4,11 @@ import SwiftUI
 struct SpectralAttenuationSheet: View {
     static let title = "Attenuate Spectral Selection"
     static let shortcutTargets: Set<ShortcutTarget> = Set([
+        ("spectralAttenuation.harmonics", "Harmonics", "Focus"),
+        ("spectralAttenuation.follow", "Follow frequency drift", "Activate"),
+        ("spectralAttenuation.fill", "Reconstruct from nearby audio", "Activate"),
+        ("spectralAttenuation.solo", "Harmonic to audition", "Activate"),
+        ("spectralAttenuation.hear", "Hear Harmonic", "Activate"),
         ("spectralAttenuation.amount", "Attenuation (dB)", "Focus"),
         ("spectralAttenuation.original", "Original", "Activate"),
         ("spectralAttenuation.processed", "Processed", "Activate"),
@@ -27,6 +32,17 @@ struct SpectralAttenuationSheet: View {
     @FocusState private var focusAmount: Bool
     @State private var amount = SpectralSelectionSheet.frequencyText(SpectralAttenuation.defaultDecibels)
     @State private var player = SpectralAuditionPlayer()
+    @State private var harmonics = "1"
+    @State private var solo = 1
+    @State private var follow = false
+    @State private var fill = false
+
+    private var orders: [Int] {
+        let words = harmonics.split(whereSeparator: { $0.isWhitespace || $0 == "," })
+        let values = Set(words.compactMap { Int($0) })
+        guard values.count == words.count, values.allSatisfy({ (1...32).contains($0) }) else { return [] }
+        return values.sorted()
+    }
 
     init(session: EditorSession, selection: SpectralSelection) {
         self.session = session
@@ -42,7 +58,8 @@ struct SpectralAttenuationSheet: View {
 
     private var request: SpectralAttenuation? {
         guard let decibels = SpectralSelectionSheet.frequency(amount) else { return nil }
-        let work = SpectralAttenuation(selection: input.selection, channel: input.channel, decibels: decibels)
+        let work = SpectralAttenuation(selection: input.selection, channel: input.channel, decibels: decibels,
+                                       repair: SpectralRepair(reconstruct: fill, follow: follow, harmonics: Set(orders)))
         return work.isValid(in: input.source) ? work : nil
     }
 
@@ -59,9 +76,33 @@ struct SpectralAttenuationSheet: View {
                 TextField("Attenuation (dB)", text: $amount)
                     .focused($focusAmount)
                     .accessibilityIdentifier("spectralAttenuation.amount")
+                TextField("Harmonics", text: $harmonics)
+                    .accessibilityIdentifier("spectralAttenuation.harmonics")
+                    .helpTag("Enter harmonic numbers from 1 to 32 separated by spaces. 1 is the selected band.")
+                Toggle("Follow frequency drift", isOn: $follow)
+                    .accessibilityIdentifier("spectralAttenuation.follow")
+                Toggle("Reconstruct from nearby audio", isOn: $fill)
+                    .accessibilityIdentifier("spectralAttenuation.fill")
+            }
+            HStack {
+                Picker("Harmonic to audition", selection: $solo) {
+                    ForEach(orders.isEmpty ? [solo] : orders, id: \.self) { order in
+                        Text(String(order)).tag(order)
+                    }
+                }.accessibilityIdentifier("spectralAttenuation.solo")
+                Button("Hear Harmonic") {
+                    guard var one = request, orders.contains(solo), canUseSource else { return }
+                    one.repair.harmonics = [solo]
+                    one.repair.reconstruct = false
+                    one = SpectralAttenuation(selection: one.selection, channel: one.channel, decibels: 60, repair: one.repair)
+                    session.halt()
+                    player.play(.removed, request: one, clip: input.source, frames: input.previewFrames, loop: input.loopPreview)
+                }
+                .disabled(request == nil || !canUseSource || !orders.contains(solo))
+                .accessibilityIdentifier("spectralAttenuation.hear")
             }
             if request == nil {
-                Text("Enter an attenuation from 0.1 to 60 dB.").font(.callout).foregroundStyle(.secondary)
+                Text(validation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 forAudition(.original, identifier: "spectralAttenuation.original")
@@ -95,13 +136,20 @@ struct SpectralAttenuationSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 460)
         .shortcutScope(Self.title)
         .onAppear { focusAmount = true }
         .onDisappear { player.stop() }
         // A new amount or unavailable source invalidates the current audition. Stop it so
         // the sound cannot be mistaken for the new settings.
-        .onChange(of: amount) { _, _ in player.stop() }
+        .onChange(of: amount) { player.stop() }
+        .onChange(of: follow) { player.stop() }
+        .onChange(of: fill) { player.stop() }
+        .onChange(of: orders) {
+            if !orders.contains(solo) { solo = orders.first ?? 1 }
+            player.stop()
+        }
+        .onChange(of: solo) { player.stop() }
         .onChange(of: canUseSource) { _, available in if !available { player.stop() } }
     }
 
@@ -113,6 +161,17 @@ struct SpectralAttenuationSheet: View {
         }
         .disabled(request == nil || !canUseSource)
         .accessibilityIdentifier(identifier)
+    }
+
+    private var validation: String {
+        guard let value = SpectralSelectionSheet.frequency(amount), SpectralAttenuation.decibelLimits.contains(value) else {
+            return "Enter an attenuation from 0.1 to 60 dB."
+        }
+        guard SpectralRepair(harmonics: Set(orders)).valid(input.selection, in: input.source) else {
+            return "Enter distinct harmonics from 1 to 32 below half the sample rate. Separate them with spaces."
+        }
+        return "Reconstruction needs at least " + String(SpectralRepair.size(for: input.source.sampleRate))
+            + " clean frames before or after the selection."
     }
 
     private var summary: String {

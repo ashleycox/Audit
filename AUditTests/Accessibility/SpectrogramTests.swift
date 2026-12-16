@@ -387,14 +387,15 @@ import Testing
             #expect(targets.isSubset(of: discovered), "\(targets.subtracting(discovered).map(\.title))")
             #expect(!window.isVisible)
             try captureQualityWindow(window, name: name, appearance: .aqua)
+            try captureQualityWindow(window, name: name + "-dark", appearance: .darkAqua)
         }
 
         try inspect(SpectrogramChannelSheet(session: session), targets: SpectrogramChannelSheet.shortcutTargets,
                     name: "spectrogram-channel", size: NSSize(width: 360, height: 125))
         try inspect(SpectralSelectionSheet(session: session), targets: SpectralSelectionSheet.shortcutTargets,
-                    name: "spectral-selection", size: NSSize(width: 390, height: 205))
+                    name: "spectral-selection", size: NSSize(width: 390, height: 255))
         try inspect(SpectralAttenuationSheet(session: session, selection: selection), targets: SpectralAttenuationSheet.shortcutTargets,
-                    name: "spectral-attenuation", size: NSSize(width: 420, height: 195))
+                    name: "spectral-attenuation", size: NSSize(width: 460, height: 350))
     }
 
     @Test func inspectorExposesMeasurementAndStableShortcutTargets() async throws {
@@ -406,6 +407,7 @@ import Testing
         let surface = SpectrogramInspector(session: session).background(Color(nsColor: .windowBackgroundColor)).defaultAppStorage(defaults)
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(surface))
         window.isReleasedWhenClosed = false
+        window.setContentSize(.init(width: 390, height: 260))
         defer { window.close(); session.close(); defaults.removePersistentDomain(forName: name) }
         let content = try #require(window.contentView)
 
@@ -491,5 +493,96 @@ import Testing
             imaginary += Double(value) * sin(angle)
         }
         return 2 * hypot(real, imaginary) / Double(samples.count)
+    }
+}
+
+extension SpectrogramTests {
+    @Test func findToneReadsChosenChannelAndRejectsSilence() async throws {
+        let clip = try mixedTone()
+        let voice = try await TonalPeak.strongest(in: clip, channel: 1, at: 0)
+        #expect(abs(voice.frequency - 62.5) < 0.1)
+        #expect(abs(voice.level - 20 * log10(0.4)) < 0.1)
+        let other = try await TonalPeak.strongest(in: clip, channel: 0, at: clip.frameCount)
+        #expect(abs(other.frequency - 250) < 0.1)
+        let silence = try AudioClip.silence(frames: 4096, sampleRate: 8000, channels: 1)
+        await #expect(throws: TimelineFailure.self) {
+            try await TonalPeak.strongest(in: silence, channel: 0, at: 2000)
+        }
+    }
+
+    @Test func selectedHarmonicsSuppressTwoTonesAndPreserveTheOtherChannel() async throws {
+        let clip = try mixedTone()
+        var action = testAttenuation(channel: 1)
+        action.repair.harmonics = [1, 8]
+        let result = try await action.apply(to: clip)
+        let middle = 6000..<10000
+        #expect(amplitude(result, channel: 1, frames: middle, hz: 62.5) < 0.06)
+        #expect(amplitude(result, channel: 1, frames: middle, hz: 500) < 0.04)
+        #expect(result.samples(channel: 0, in: 0..<16000) == clip.samples(channel: 0, in: 0..<16000))
+        #expect(clip.cuePoints == result.cuePoints)
+        action.repair.harmonics = [0, 1]
+        #expect(!action.isValid(in: clip))
+    }
+
+    @Test func reconstructsAMissingToneFromTheTwoAdjacentWindows() async throws {
+        let start = 8192, end = 16384
+        let samples: [Float] = (0..<24576).map { frame in
+            (start..<end).contains(frame) ? 0 : Float(0.4 * sin(2 * Double.pi * Double(frame) / 16))
+        }
+        let clip = try AudioClip(samples: [samples], sampleRate: 8000)
+        let action = SpectralAttenuation(selection: .init(frames: start..<end, frequencies: 490...510),
+                                         channel: 0, decibels: 60, repair: .init(reconstruct: true))
+        let output = try await action.apply(to: clip)
+        #expect(amplitude(output, channel: 0, frames: 10240..<14336, hz: 500) > 0.28)
+        #expect(output.samples(channel: 0, in: 0..<start) == clip.samples(channel: 0, in: 0..<start))
+        let preview = try await action.audition(.processed, in: clip, frames: 10111..<12345)
+        #expect(preview.interleaved(0..<2234) == output.interleaved(10111..<12345))
+        #expect(!action.isValid(in: clip.sliced(start..<end)))
+    }
+
+    @Test func driftTrackingFollowsAChirpAndPreviewMatchesApply() async throws {
+        let data = (0..<40000).map { frame -> Float in
+            let time = Double(frame) / 8000
+            return Float(0.35 * sin(2 * Double.pi * (180 * time + 4 * time * time)))
+        }
+        let clip = try AudioClip(samples: [data], sampleRate: 8000)
+        let action = SpectralAttenuation(selection: .init(frames: 800..<39000, frequencies: 174...190),
+                                         channel: 0, decibels: 40, repair: .init(follow: true))
+        let output = try await action.apply(to: clip)
+        let preview = try await action.audition(.processed, in: clip, frames: 31020..<34000)
+        #expect(output.interleaved(31020..<34000) == preview.interleaved(0..<2980))
+        let residual = preview.interleaved(0..<2980).reduce(0) { $0 + $1 * $1 }
+        #expect(sqrt(residual / 2980) < 0.04)
+    }
+}
+
+extension SpectrogramTests {
+    @Test func toneCommandSetsTheFrequencyFieldsWithoutChangingTheMarkedTime() async throws {
+        let (defaults, name) = try preferences()
+        let session = editor(try mixedTone(), defaults: defaults)
+        session.perform(.toggleSpectrogram)
+        session.setSpectrogramChannel(1, for: session.clip.sampleIdentity)
+        session.select(4096..<12288)
+        let sheet = SpectralSelectionSheet(session: session).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(sheet))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(.init(width: 390, height: 290))
+        defer { window.close(); session.close(); defaults.removePersistentDomain(forName: name) }
+        func action(_ id: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return try #require(InterfaceShortcuts().controls(in: window).first {
+                ShortcutTarget(id: $0.target.id)?.title.hasSuffix(" › spectralSelection." + id + " — Activate") == true
+            })
+        }
+        try #require(try action("peak").perform())
+        let deadline = ContinuousClock.now + .seconds(3)
+        await Task.yield()
+        while try !action("set").enabled, ContinuousClock.now < deadline { await Task.yield() }
+        try captureQualityWindow(window, name: "spectral-tone", appearance: .aqua)
+        try #require(try action("set").perform())
+        let band = try #require(session.spectralSelection)
+        #expect(band.frames == 4096..<12288)
+        #expect(abs(band.frequencies.lowerBound - 58.59375) < 0.1)
+        #expect(abs(band.frequencies.upperBound - 66.40625) < 0.1)
     }
 }

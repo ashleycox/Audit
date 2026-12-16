@@ -56,6 +56,7 @@ struct SpectrogramChannelSheet: View {
 struct SpectralSelectionSheet: View {
     static let title = "Set Spectral Selection"
     static let shortcutTargets: Set<ShortcutTarget> = Set([
+        ("spectralSelection.peak", "Find Tone at Playhead", "Activate"),
         ("spectralSelection.start", "Start frame", "Focus"),
         ("spectralSelection.finish", "Finish frame", "Focus"),
         ("spectralSelection.low", "Low frequency (Hz)", "Focus"),
@@ -72,6 +73,35 @@ struct SpectralSelectionSheet: View {
     @State private var finish: String
     @State private var low: String
     @State private var high: String
+    @State private var analysis: Task<Void, Never>?
+    @State private var reading = ""
+
+    private func findPeak() {
+        let frame = session.position
+        let channel = session.spectrogramChannel
+        let duration = selection?.frames.count
+        reading = "Finding tone…"
+        analysis = Task {
+            defer { analysis = nil }
+            do {
+                let peak = try await TonalPeak.strongest(in: source, channel: channel, at: frame)
+                guard !Task.isCancelled, source.sampleIdentity == session.clip.sampleIdentity,
+                      session.spectrogramChannel == channel else { return }
+                low = Self.frequencyText((peak.band.lowerBound * 1000).rounded() / 1000)
+                high = Self.frequencyText((peak.band.upperBound * 1000).rounded() / 1000)
+                let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+                reading = peak.frequency.formatted(format) + " Hz, " + peak.level.formatted(format)
+                    + " dBFS, channel " + String(channel + 1)
+                if let duration {
+                    reading += ", " + EditorTime.spoken(duration, rate: source.sampleRate, units: "seconds")
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                reading = error.localizedDescription
+            }
+            session.speech.speak(reading)
+        }
+    }
 
     init(session: EditorSession) {
         self.session = session
@@ -110,6 +140,12 @@ struct SpectralSelectionSheet: View {
                 TextField("High frequency (Hz)", text: $high)
                     .accessibilityIdentifier("spectralSelection.high")
             }
+            Button("Find Tone at Playhead", action: findPeak)
+                .disabled(analysis != nil || session.clip.sampleIdentity != source.sampleIdentity || source.frameCount < 32)
+                .accessibilityIdentifier("spectralSelection.peak")
+            if !reading.isEmpty {
+                Text(reading).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             if selection == nil {
                 Text("Enter increasing frame and frequency bounds within the sound. The highest frequency is \((source.sampleRate / 2).formatted()) Hz.")
                     .font(.callout)
@@ -127,7 +163,7 @@ struct SpectralSelectionSheet: View {
                     guard let selection, session.selectSpectrum(selection, for: source.sampleIdentity) else { return }
                     dismiss()
                 }
-                .disabled(selection == nil || session.clip.sampleIdentity != source.sampleIdentity || !session.canPerform(.setSpectralSelection))
+                .disabled(analysis != nil || selection == nil || session.clip.sampleIdentity != source.sampleIdentity || !session.canPerform(.setSpectralSelection))
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("spectralSelection.set")
             }
@@ -136,6 +172,7 @@ struct SpectralSelectionSheet: View {
         .frame(width: 390)
         .shortcutScope(Self.title)
         .onAppear { focusStart = true }
+        .onDisappear { analysis?.cancel() }
     }
 
     static func frequencyText(_ value: Double) -> String {

@@ -24,10 +24,11 @@ struct SpectralAttenuation: Sendable {
     let selection: SpectralSelection
     let channel: Int
     let decibels: Double
+    var repair = SpectralRepair()
 
     func isValid(in source: AudioClip) -> Bool {
         selection.isValid(in: source) && selection.frames.count > 2 && (0..<source.channelCount).contains(channel)
-            && decibels.isFinite && Self.decibelLimits.contains(decibels)
+            && repair.valid(selection, in: source) && decibels.isFinite && Self.decibelLimits.contains(decibels)
     }
 
     @concurrent func apply(to source: AudioClip) async throws -> AudioClip {
@@ -74,16 +75,21 @@ struct SpectralAttenuation: Sendable {
     }
 
     private func render(_ source: AudioClip, frames: Range<Int>) throws -> AudioClip {
-        let power = min(14, max(10, Int(ceil(log2(max(1, source.sampleRate / 2))))))
-        let size = 1 << power
+        let size = SpectralRepair.size(for: source.sampleRate)
         let overlap = 4
         let hop = size / overlap
         // Anchor the FFT grid to the document so a preview excerpt agrees with Apply.
-        let first = max(0, frames.lowerBound - size) / hop * hop
+        let origin = repair.follow ? selection.frames.lowerBound : frames.lowerBound
+        let first = max(0, origin - size) / hop * hop
         let last = frames.upperBound + min(size, source.frameCount - frames.upperBound)
         let input = try source.sliced(first..<last).selectingChannels([channel])
         let filter = try SpectralProcessor(size: size, overlap: overlap)
-        let filtered = try filter.attenuate(input, frequencies: selection.frequencies, decibels: decibels)
+        let filtered: AudioClip
+        if repair == SpectralRepair() {
+            filtered = try filter.attenuate(input, frequencies: selection.frequencies, decibels: decibels)
+        } else {
+            filtered = try repair.render(input, source: source, first: first, request: self, processor: filter)
+        }
         let edited = filtered.sliced((frames.lowerBound - first)..<(frames.upperBound - first))
         let original = input.sliced((frames.lowerBound - first)..<(frames.upperBound - first))
         let fadeFrames = max(1, Int((source.sampleRate * 0.010).rounded()))

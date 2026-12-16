@@ -735,3 +735,30 @@ final class SpectralProcessor {
         return result
     }
 }
+
+extension SpectralProcessor {
+    /// Retain the phase as well as the magnitude of adjacent clean audio.
+    /// Keep these transforms on the same window and frequency grid as synthesis.
+    func components(_ clip: AudioClip, channel: Int, start: Int) throws -> (real: [Double], imaginary: [Double]) {
+        guard start >= 0, start <= clip.frameCount - size, (0..<clip.channelCount).contains(channel) else {
+            throw AudioEditError.invalidRange
+        }
+        var real = zero, imaginary = zero, work = zero
+        let input = clip.interleaved(start..<(start + size))
+        spectrum(input, channels: clip.channelCount, channel: channel, offset: 0,
+                 work: &work, real: &real, imaginary: &imaginary)
+        guard real.allSatisfy(\.isFinite), imaginary.allSatisfy(\.isFinite) else { throw AudioEditError.unreadableAudio }
+        return (real, imaginary)
+    }
+
+    /// Only a mono view of the affected channel reaches spectral repair. Each
+    /// edited positive-frequency bin must retain its conjugate partner.
+    func repairFrames(_ clip: AudioClip, edit: (Int, inout [Double], inout [Double]) -> Void) throws -> AudioClip {
+        let hop = size / overlap
+        var centre = hop - size / 2
+        return try transformFrames(clip) { real, imaginary in
+            edit(centre, &real[0], &imaginary[0])
+            centre += hop
+        }
+    }
+}
