@@ -342,6 +342,11 @@ final class EditorSession {
         // Record the event-time frame before dispatching so brackets and playback changes use one
         // position even while the ticker advances.
         if moving { position = frame }
+        if command == .effectsRack {
+            halt(at: frame)
+            RackEditor(audio: clip, defaults: defaults, editor: self).show()
+            return
+        }
         if command == .alignRecording || command == .restoreSpeed {
             halt(at: frame)
             TimingEditor(command: command, source: clip, defaults: defaults, waveform: self).show(defaults: defaults)

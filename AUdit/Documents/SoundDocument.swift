@@ -138,6 +138,9 @@ final class SoundDocument: ConcurrentDocument {
         }
         let original = OriginalAudioFile(url)
         var loaded = try AudioFiles.read(url)
+        // A rack is optional local editing data. A stale or damaged cache
+        // must never make the rendered sound unreadable.
+        loaded.rack = try? WaveformSession.readRack(for: url, audio: loaded)
         loaded.namedRanges = WaveformRangeMetadata.read(from: url, audio: loaded)
         let codec = try? AudioFiles.inferredEncoding(url, clip: loaded)
         let options = (try? EncoderSettings.source(at: url, clip: loaded)) ?? codec.map { EncoderSettings(encoding: $0) }
@@ -408,6 +411,13 @@ final class SoundDocument: ConcurrentDocument {
                 documentEncoder.withLock { $0 = options }
                 let saved = written.withLock { $0 }.map { SavedAudioRevision($0, clip: audio, settings: options) }
                 encodedSources.withLock { $0.saved = saved }
+                if let rack = audio.rack {
+                    Task {
+                        do { try await WaveformSession.saveRack(rack, for: url); handler(nil) }
+                        catch { handler(error) }
+                    }
+                    return
+                }
             }
             handler(error)
         }

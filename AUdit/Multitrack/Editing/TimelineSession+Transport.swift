@@ -424,6 +424,10 @@ extension TimelineSession {
         case .moveClipToTrack:
             guard let (track, clip) = selectedClipForTrackMove() else { return false }
             trackDialog = .moveClipToTrack(source: track.id, clip: clip)
+        case .effectsRack:
+            guard let target = ClipEditTarget(self, at: frame) else { return false }
+            halt()
+            RackEditor(audio: target.asset, defaults: defaults, target: target).show()
         case .alignRecording, .restoreSpeed:
             guard let target = ClipEditTarget(self, at: frame) else { return false }
             halt()

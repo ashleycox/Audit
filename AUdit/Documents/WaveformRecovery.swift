@@ -34,6 +34,7 @@ final class WaveformRecovery: Sendable {
         let namedRanges: [TimelineNamedRange]?
         let location: Location?
         let encodedFingerprint: Data?
+        let rack: RackPlan?
     }
 
     // Save a recovery snapshot independently of the document's normal encoder so autosaving
@@ -71,10 +72,13 @@ final class WaveformRecovery: Sendable {
                 if manager.fileExists(atPath: encoded.path) { try manager.removeItem(at: encoded) }
             }
         }
+        if let rack = audio.rack {
+            try LocalAudioPackage.write(rack.dry, to: staged.appending(path: "Original.caf"))
+        }
         let manifest = Manifest(documentType: snapshot.documentType, encoder: snapshot.encoder, frames: audio.frameCount,
                                 channels: audio.channelCount, rate: audio.sampleRate, format: audio.sourceFormat,
                                 cues: audio.cuePoints, namedRanges: audio.namedRanges.isEmpty ? nil : audio.namedRanges,
-                                location: snapshot.location, encodedFingerprint: fingerprint)
+                                location: snapshot.location, encodedFingerprint: fingerprint, rack: audio.rack?.plan)
         let meta = staged.appending(path: Self.manifestName)
         try PropertyListEncoder().encode(manifest).write(to: meta, options: .atomic)
         // Read and validate the staged manifest before replacing the older recovery package.
@@ -117,6 +121,9 @@ final class WaveformRecovery: Sendable {
         var audio = try LinearPCM.read(pcm)
         guard audio.frameCount == value.frames, audio.sampleRate == value.rate, audio.channelCount == value.channels,
               let bytes = TimelinePCM.archivedByteCount(pcm, for: audio) else { throw CocoaError(.fileReadCorruptFile) }
+        if let plan = value.rack {
+            audio.rack = try RackSnapshot.read(plan, from: package.appending(path: "Original.caf"), for: audio)
+        }
         audio.sourceFormat = value.format
         audio.cuePoints = value.cues
         audio.namedRanges = value.namedRanges ?? []

@@ -12,11 +12,12 @@ final class AudioSpool {
     private var frameCount = 0
     private var finished = false
 
-    init(sampleRate: Double, channels: Int, scratch: @escaping () throws -> URL = { WorkingFolders.scratch() }) throws {
+    init(sampleRate: Double, channels: Int, diskBacked: Bool = false, scratch: @escaping () throws -> URL = { WorkingFolders.scratch() }) throws {
         try AudioClip.validate(frames: 0, rate: sampleRate, channels: channels)
         self.sampleRate = sampleRate
         channelCount = channels
         self.scratch = scratch
+        if diskBacked { memory = nil }
     }
 
     deinit {

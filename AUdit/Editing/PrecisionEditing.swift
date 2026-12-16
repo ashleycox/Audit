@@ -157,22 +157,22 @@ struct SampleEditor: View {
                 Button("Previous") { frame -= 1 }.disabled(frame == 0)
                 Text("Frame")
                 TextField("Frame", value: Binding(get: { frame }, set: { frame = min(last, max(0, $0)) }),
-                          format: .number.grouping(.never)).frame(width: 118)
+                          format: .number.grouping(.never)).frame(width: 118).shortcutField("Frame")
                 Button("Next") { frame += 1 }.disabled(frame == last)
                 Spacer()
                 Text("Sample")
-                TextField("Sample", text: $input).frame(width: 175).onSubmit { enter() }
+                TextField("Sample", text: $input).frame(width: 175).shortcutField("Sample").onSubmit { enter() }
                 Button("Set Value") { enter() }.disabled(Double(input)?.isFinite != true)
             }
             HStack {
-                Stepper(length == 1 ? "Repair 1 frame" : "Repair \(length) frames", value: $length, in: 1...8192)
+                Stepper(length == 1 ? "Repair 1 frame" : "Repair \(length) frames", value: $length, in: 1...8192).accessibilityIdentifier("Repair length")
                 Button("Interpolate") {
                     patch.interpolate(frame..<(frame + length), channel: channel)
                     refresh()
                 }.disabled(frame == 0 || frame + length > last)
                 Spacer()
                 Text("Minimum jump")
-                TextField("Minimum jump", value: $threshold, format: .number).frame(width: 92)
+                TextField("Minimum jump", value: $threshold, format: .number).frame(width: 92).shortcutField("Minimum jump")
                 Button("Find Next Jump") { search() }.disabled(threshold <= 0 || !threshold.isFinite || frame == last)
             }
             Divider()

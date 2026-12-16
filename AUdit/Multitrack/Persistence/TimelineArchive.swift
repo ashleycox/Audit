@@ -6,6 +6,10 @@ struct TimelineMediaRequirement: Codable, Sendable {
     var problem: String?
     var cues: [AudioClip.Cue]?
     var speakerLayout: Data?
+    var rack: RackPlan?
+    var broadcast: Data?
+    var xmlReference: UInt64?
+    var clockOverflow: Bool?
 }
 
 enum TimelineArchive {
@@ -60,6 +64,17 @@ enum TimelineArchive {
                     // manifest. The archived CAF keeps sample bytes independently of layout and cue
                     // edits.
                     var clip = try AudioFiles.read(url)
+                    // The archived PCM owns its sample packing. Bring back only
+                    // the clock metadata not carried by that CAF payload.
+                    if let broadcast = requirement.broadcast { clip.sourceFormat?.containerTags["bext"] = broadcast }
+                    clip.sourceFormat?.xmlReference = requirement.xmlReference
+                    clip.sourceFormat?.clockOverflow = requirement.clockOverflow
+                    if let rack = requirement.rack {
+                        try rack.validate(for: clip)
+                        let dry = try LinearPCM.read(url.appendingPathExtension("dry.caf"))
+                        try check(dry, requirement: requirement, rate: project.sampleRate)
+                        clip.rack = RackSnapshot(plan: rack, dry: dry)
+                    }
                     if let layout = requirement.speakerLayout { clip.sourceFormat?.channelLayout = layout }
                     if let cues = requirement.cues { clip.cuePoints = cues }
                     try check(clip, requirement: requirement, rate: project.sampleRate)
@@ -123,6 +138,10 @@ enum TimelineArchive {
             try Task.checkCancellation()
             guard let clip = project.assets[id] else { throw TimelineFailure.invalid("A clip is missing its audio.") }
             let url = mediaURL(for: id, in: staged)
+            if let rack = clip.rack {
+                try rack.plan.validate(for: clip)
+                try LocalAudioPackage.write(rack.dry, to: url.appendingPathExtension("dry.caf"))
+            }
             let bytes: Int64
             // Reuse a checked archive revision when the clip still shares its samples. Newly
             // written media must be reopened and verified before publication.
@@ -145,7 +164,9 @@ enum TimelineArchive {
         // validate it before resolving regions.
         let media = project.assets.filter { ids.contains($0.key) }.mapValues {
             TimelineMediaRequirement(frames: $0.frameCount, channels: $0.channelCount, cues: $0.cuePoints.isEmpty ? nil : $0.cuePoints,
-                                     speakerLayout: $0.sourceFormat?.channelLayout)
+                                     speakerLayout: $0.sourceFormat?.channelLayout, rack: $0.rack?.plan,
+                                     broadcast: $0.sourceFormat?.containerTags["bext"], xmlReference: $0.sourceFormat?.xmlReference,
+                                     clockOverflow: $0.sourceFormat?.clockOverflow)
         }
         let manifest = Manifest(sampleRate: project.sampleRate, tracks: project.tracks,
                                 masterGainDB: project.masterGainDB, masterInserts: project.masterInserts,

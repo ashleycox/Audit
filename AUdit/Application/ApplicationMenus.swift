@@ -189,6 +189,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let cmd = EditorCommand.command(for: .catalog(value)) { command(cmd, in: category) }
         }
         effect.addItem(.separator())
+        command(.effectsRack, in: effect)
         command(.editEffectChain, in: effect)
         command(.editPluginChain, in: effect)
         add([.applySelectionPlugins, .readPluginDisplay, .copyNoiseProfile, .trackEffects, .editMasterChain], to: effect)

@@ -36,3 +36,29 @@ struct PrecisionEditingTests {
     window.setContentSize(.init(width: width + 220, height: height + 150))
     try captureQualityWindow(window, name: name + "-dark", appearance: .darkAqua)
 }
+
+extension PrecisionEditingTests {
+    @MainActor @Test func controlBindingsRespectTheFirstAndLastFrames() async throws {
+        let clip = try AudioClip(samples: [[0.2, 0.3]], sampleRate: 48000)
+        let editor = EditorSession(clip: clip, displayName: "audit-demo.wav", speech: EditorSpeech(post: { _, _ in }))
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(SampleEditor(editor: editor) {}.shortcutScope("Sample Editor")))
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        let keyboard = InterfaceShortcuts()
+        func action(_ title: String) throws -> InterfaceShortcuts.Action {
+            let target = ShortcutTarget(kind: "control", context: "Sample Editor", name: title, action: "Activate")
+            #expect(EditingSheetShortcuts.targets.contains(target))
+            return try #require(keyboard.controls(in: panel).first { $0.target == target })
+        }
+        panel.setContentSize(.init(width: 800, height: 470))
+        panel.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        #expect(try !action("Previous").enabled)
+        #expect(try action("Next").perform())
+        await Task.yield()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(try action("Previous").enabled)
+        #expect(try !action("Next").enabled)
+        #expect(try !action("Apply").enabled)
+    }
+}

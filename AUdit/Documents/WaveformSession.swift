@@ -136,6 +136,8 @@ struct WaveformSession: Sendable {
         let cues: [AudioClip.Cue]
         let ranges: [TimelineNamedRange]
         let spans: [Span]
+        let rack: RackPlan?
+        let original: UUID?
     }
 
     private struct Span: Codable {
@@ -156,6 +158,7 @@ struct WaveformSession: Sendable {
         let destination = Self.package(file, in: folder)
         try LocalAudioPackage.publish(at: destination) { staging in
             var saved: [SavedState] = []
+            var savedOriginals = Set<UUID>()
             var stored: [UUID: [(Range<Int>, UUID)]] = [:]
             for (index, state) in states.enumerated() {
                 let audio = state.audio
@@ -179,9 +182,16 @@ struct WaveformSession: Sendable {
                     }
                     if cursor < audio.frameCount { spans.append(.init(media: nil, range: cursor..<audio.frameCount)) }
                 }
+                // History states may have different effects over the same
+                // original recording. Archive that dry recording just once.
+                let rack = index == current ? nil : audio.rack
+                if let dry = rack?.dry, savedOriginals.insert(dry.sampleIdentity).inserted {
+                    try LocalAudioPackage.write(dry, to: staging.appending(path: dry.sampleIdentity.uuidString + ".dry.caf"))
+                }
                 saved.append(.init(name: state.name, date: state.date, position: state.position, selection: state.selection,
                                    rate: audio.sampleRate, channels: audio.channelCount, frames: audio.frameCount,
-                                   format: audio.sourceFormat, cues: audio.cuePoints, ranges: audio.namedRanges, spans: spans))
+                                   format: audio.sourceFormat, cues: audio.cuePoints, ranges: audio.namedRanges, spans: spans,
+                                   rack: rack?.plan, original: rack?.dry.sampleIdentity))
             }
             let manifest = Manifest(file: identity, states: saved, current: current, viewport: viewport, channels: channels,
                                     decisions: try decisions.map { try .init($0, waveform: true) }, selected: selected)
@@ -229,6 +239,10 @@ struct WaveformSession: Sendable {
                 joined.namedRanges = state.ranges
                 guard joined.cuePoints == state.cues, state.ranges.allSatisfy({ $0.frames.upperBound <= state.frames }),
                       Set(state.ranges.map(\.id)).count == state.ranges.count else { throw invalid }
+                if let rack = state.rack, let original = state.original {
+                    let url = package.appending(path: original.uuidString + ".dry.caf")
+                    joined.rack = try RackSnapshot.read(rack, from: url, for: joined)
+                }
                 clip = joined
             }
             guard clip.sampleRate == state.rate, clip.frameCount == state.frames, clip.channelCount == state.channels else { throw invalid }
@@ -245,5 +259,33 @@ struct WaveformSession: Sendable {
 
     @concurrent static func clear(in folder: URL = folder) async throws {
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+    }
+}
+
+extension WaveformSession {
+    /// Racks are explicitly opted into, independent of remembering the
+    /// entire undo history. Store only their dry media and editable recipe.
+    private struct SavedRack: Codable {
+        let identity: Identity
+        let plan: RackPlan
+    }
+
+    static let rackFolder = URL.applicationSupportDirectory.appending(path: "AUdit/Waveform Racks", directoryHint: .isDirectory)
+
+    @concurrent static func saveRack(_ rack: RackSnapshot, for file: URL, folder: URL = rackFolder) async throws {
+        let identity = try Identity(file)
+        try LocalAudioPackage.publish(at: package(file, in: folder)) { staging in
+            try LocalAudioPackage.write(rack.dry, to: staging.appending(path: "Original.caf"))
+            try LocalAudioPackage.save(SavedRack(identity: identity, plan: rack.plan), in: staging)
+            guard try Identity(file) == identity else { throw CocoaError(.fileWriteUnknown) }
+        }
+    }
+
+    static func readRack(for file: URL, audio: AudioClip, folder: URL = rackFolder) throws -> RackSnapshot? {
+        let path = package(file, in: folder)
+        guard FileManager.default.fileExists(atPath: path.path) else { return nil }
+        let record = try LocalAudioPackage.load(SavedRack.self, in: path)
+        guard try Identity(file) == record.identity else { return nil }
+        return try RackSnapshot.read(record.plan, from: path.appending(path: "Original.caf"), for: audio)
     }
 }

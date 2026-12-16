@@ -30,6 +30,7 @@ struct AudioClip: Sendable {
         }
     }
 
+    var rack: RackSnapshot?
     private var orderedCues: [Cue] = []
     var namedRanges: [TimelineNamedRange] = []
     /// At a shared frame, keep the first named cue, or an unnamed cue if neither has a name.
@@ -157,6 +158,7 @@ struct AudioClip: Sendable {
             return cue.moved(to: cue.frame - bounded.lowerBound)
         }
         result.namedRanges = namedRanges.compactMap { $0.sliced(to: bounded) }
+        result.rack = rack?.sliced(bounded)
         return result
     }
 
@@ -224,6 +226,7 @@ struct AudioClip: Sendable {
             cuePoints.filter { $0.frame >= range.upperBound }.map { $0.moved(to: $0.frame + shift) }
         result.cuePoints = prefix + suffix + inserted
         result.namedRanges = namedRanges.compactMap { $0.replacing(range, withFrameCount: other.frameCount) }
+        result.rack = try rack?.replacing(range, with: other)
         return result
     }
 
