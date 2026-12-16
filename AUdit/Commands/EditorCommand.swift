@@ -36,6 +36,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case processorInterpolate, processorOffset, processorSmoother, processorMatchVolume, processorLoudness
     case processorEqualizer, processorParametric, processorBandpass, processorBandstop, processorCompression
     case processorChannelMixer, processorFlanger, processorCensor, processorMechanize, processorPopClick
+    case adaptiveDenoise, humRemoval, reduceReverb, mouthClicks, restoreGaps
     case processorSilenceReduction, processorPitch, processorTime, processorResample
     case exportSound, exportSelection, editEffectChain, editPluginChain, editMasterChain, batchFiles, batchSplitFiles, mergeFiles, albumAssembly, compareFiles, soundStatistics, splitCues, readCD
     case allChannels, selectChannels, toggleLeft, toggleRight, editCue, previousCueRange, trimSilence, crossfadeClipboard
@@ -354,6 +355,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
              .processorFlanger,
              .processorCensor,
              .processorMechanize,
+             .adaptiveDenoise, .humRemoval, .reduceReverb, .mouthClicks, .restoreGaps,
              .processorPopClick,
              .processorSilenceReduction,
              .processorPitch,

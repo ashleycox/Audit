@@ -87,8 +87,15 @@ struct EffectEditor: View {
         switch effect { case .basic(.noise), .catalog(.spectrum), .catalog(.multiband), .catalog(.parametric): true; default: false }
     }
 
-    private var isNoiseReduction: Bool { if case .basic(.noise) = effect { true } else { false } }
-    private var alternateNoiseLabel: String { values["noiseOnly"] == 1 ? "Reduced Audio" : "Removed Noise" }
+    private var isRestoration: Bool {
+        if case .catalog(let tool) = effect { return tool.category == "Restoration" }
+        return false
+    }
+    private var isNoiseReduction: Bool { if case .basic(.noise) = effect { true } else { isRestoration } }
+    private var alternateNoiseLabel: String {
+        if isRestoration { return values["noiseOnly"] == 1 ? "Restored Audio" : "Difference" }
+        return values["noiseOnly"] == 1 ? "Reduced Audio" : "Removed Noise"
+    }
 
     // Check every target channel count in a project, since tracks may have different
     // layouts. Clipboard and format constraints also gate application.
@@ -181,7 +188,8 @@ struct EffectEditor: View {
 
     private var comparisonControls: some View {
         @Bindable var audition = audition
-        let label = isNoiseReduction ? (values["noiseOnly"] == 1 ? "Removed Noise" : "Reduced Audio") : "Processed"
+        let label = isRestoration ? (values["noiseOnly"] == 1 ? "Difference" : "Restored Audio") :
+            (isNoiseReduction ? (values["noiseOnly"] == 1 ? "Removed Noise" : "Reduced Audio") : "Processed")
         return AuditionComparisonControls(mode: audition.mode, match: $audition.matchLoudness,
                                           available: valid || audition.mode == .processed, processedLabel: label,
                                           alternateLabel: alternateNoiseLabel,

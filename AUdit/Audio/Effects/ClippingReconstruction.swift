@@ -20,6 +20,21 @@ enum ClippingReconstruction {
         // positive limit depends on the source format.
         let sign = input[2] < 0 ? -1.0 : 1.0
         let limit = sign < 0 ? 1.0 : clip.positiveFullScale
+        let estimated = try peak(input, level: limit)
+        return try clip.sliced(range).processing { samples, start in
+            for frame in 0..<(samples.count / clip.channelCount) {
+                samples[frame * clip.channelCount + channel] = estimated[start + frame]
+            }
+        }
+    }
+
+    /// The automatic restorer also recognises lower clipping thresholds on
+    /// recordings that were attenuated after the overload. Use the observed
+    /// plateau level, with the same clean-shoulder checks as a manual repair.
+    static func peak(_ input: [Double], level limit: Double) throws -> [Double] {
+        guard input.count >= 5, limit.isFinite, limit > 0 else { throw AudioEditError.invalidRange }
+        let count = input.count - 4
+        let sign = input[2] < 0 ? -1.0 : 1.0
         let left = sign * input[1], right = sign * input[input.count - 2]
         let rise = left - sign * input[0], fall = right - sign * input[input.count - 1]
         let flat = input[2..<(input.count - 2)]
@@ -28,9 +43,9 @@ enum ClippingReconstruction {
               rise > 0, fall > 0 else {
             throw ToolFailure.problem("This passage does not have a flat clipped peak with enough clean audio to estimate its shape.")
         }
-        let distance = Double(range.count + 1)
+        let distance = Double(count + 1)
         // Bound extrapolation to twice the clipping level for badly distorted inputs.
-        let estimated = (1...range.count).map { index in
+        let estimated = (1...count).map { index in
             let t = Double(index) / distance, u = 1 - t
             let value = u * u * ((1 + 2 * t) * left + t * distance * rise)
                 + t * t * ((3 - 2 * t) * right + u * distance * fall)
@@ -39,10 +54,6 @@ enum ClippingReconstruction {
         guard estimated.contains(where: { abs($0) > limit + 1e-7 }) else {
             throw ToolFailure.problem("The surrounding samples do not support a reconstructed peak here.")
         }
-        return try clip.sliced(range).processing { samples, start in
-            for frame in 0..<(samples.count / clip.channelCount) {
-                samples[frame * clip.channelCount + channel] = estimated[start + frame]
-            }
-        }
+        return estimated
     }
 }

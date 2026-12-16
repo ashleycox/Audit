@@ -55,6 +55,11 @@ enum EffectPresetStore {
                              "Stereo repeats": ["value": 320, "feedback": 55, "echoCount": 6, "pingPong": 1, "tail": 1]]
         case .basic(.reverb): ["Small room": ["value": 25, "decay": 0.35, "delayScale": 65],
                                "Long hall": ["value": 45, "decay": 3.4, "delayScale": 150]]
+        case .catalog(.adaptiveDenoise): ["Air conditioning": ["adapt": 2, "depth": 10], "Street noise": ["adapt": 0.35, "depth": 8]]
+        case .catalog(.humRemoval): ["50 Hz mains": ["fundamental": 50], "60 Hz mains": ["fundamental": 60]]
+        case .catalog(.reduceReverb): ["Spoken word": ["decayMS": 420, "depth": 10], "Large room": ["decayMS": 1250, "depth": 15]]
+        case .catalog(.mouthClicks): ["Light clicks": ["contrast": 5, "widthMS": 1], "Strong clicks": ["contrast": 12, "widthMS": 3]]
+        case .catalog(.restoreGaps): ["Short dropouts": ["repairType": 1], "Overloaded peaks": ["repairType": 2]]
         case .catalog(.shapeVolume): ["Centre dip": ["start": 0, "middle": -12, "end": 0, "position": 50]]
         case .catalog(.spectrum):
             ["Cut high frequencies": ["band_4000": -6, "band_8000": -12, "band_16000": -18]]

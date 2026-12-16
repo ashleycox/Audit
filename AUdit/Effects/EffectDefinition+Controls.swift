@@ -58,6 +58,10 @@ extension EffectDefinition {
     func visibleParameters(for channels: Int, values: [String: Double]) -> [EffectParameter] {
         allParameters(for: channels, values: values).filter { p in
             if envelope(for: values)?.replacesParameter(p.id) == true { return false }
+            if case .catalog(.restoreGaps) = self {
+                if p.id == "floorDB" { return values["repairType"] != 2 }
+                if p.id == "peakDB" { return values["repairType"] != 1 }
+            }
             if case .basic(.normalize) = self, channels == 1 && p.id == "independentChannels" { return false }
             if case .basic(.echo) = self {
                 if p.id == "value" { return values["echoTiming"] != 1 }

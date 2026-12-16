@@ -205,6 +205,10 @@ extension EffectDefinition {
         case .basic(.offset): (values["tracking"] ?? 0) == 0
         case .basic(.lowpass), .basic(.highpass): values["sweep"] == 1
         case .catalog(.bandpass), .catalog(.bandstop): values["rangeMode"] == 1 && values["sweep"] == 1
+        // Noise tracking, delay and prediction depend on the audio leading
+        // up to the preview range. Preview the same result as Apply.
+        case .catalog(.adaptiveDenoise), .catalog(.reduceReverb), .catalog(.humRemoval),
+             .catalog(.mouthClicks), .catalog(.restoreGaps): true
         case .catalog(.spectrum): values["dynamicSpectrum"] == 1
         case .catalog(.censor): values["censorSource"] == 4 || values["censorSource"] == 5 || (values["crossfade"] ?? 0) > 0
         case .catalog(.pitch): values["preserveTempo"] == 0

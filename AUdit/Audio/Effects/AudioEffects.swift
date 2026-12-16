@@ -512,7 +512,7 @@ final class SpectralProcessor {
 
     private static func linear(_ db: Double) -> Double { db <= -100 ? 0 : pow(10, db / 20) }
 
-    private func transform(_ clip: AudioClip, gain: (Int, Int, Double) -> Double) throws -> AudioClip {
+    func transform(_ clip: AudioClip, gain: (Int, Int, Double) -> Double) throws -> AudioClip {
         let half = size / 2
         return try transformFrames(clip) { real, imaginary in
             for channel in real.indices {

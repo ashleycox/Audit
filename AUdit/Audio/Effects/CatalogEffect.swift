@@ -27,6 +27,7 @@ extension EffectParameter {
             return ParametricFilterShape.allCases.map { (Double($0.rawValue), $0.label) }
         }
         return switch id {
+        case "repairType": [(0, "Dropouts and clipped peaks"), (1, "Dropouts"), (2, "Clipped peaks")]
         case "echoTiming": [(0, "Milliseconds"), (1, "Tempo")]
         case "echoNote": DelayEffects.echoNotes.enumerated().map { (Double($0.offset), $0.element.label) }
         case "fftSize": [256, 512, 1024, 2048, 4096, 8192, 16384].map { (Double($0), String($0)) }
@@ -38,7 +39,7 @@ extension EffectParameter {
         case "clipping": [(0, "Reduce gain to stay below ceiling"), (1, "Allow peaks above ceiling"), (2, "Abort if ceiling is exceeded")]
         case "edges": [(0, "Both"), (1, "Leading only"), (2, "Trailing only")]
         case "waveShape", "tremoloShape": [(0, "Sine"), (1, "Triangle")]
-        case "sections": (1...Int(range.upperBound)).map { (Double($0), String($0)) }
+        case "sections", "harmonics": (1...Int(range.upperBound)).map { (Double($0), String($0)) }
         case "compressMode": [(0, "Ratio above threshold"), (1, "Multiply loud audio"), (2, "Multiply quiet audio"), (3, "Sample peak limiter")]
         case "rmsGate": [(0, "All samples"), (1, "Exclude windows below −44 dBFS")]
         case "detector": [(0, "Peak"), (1, "RMS")]
@@ -90,6 +91,11 @@ enum CatalogEffect: String, CaseIterable, Identifiable, Sendable {
     case flanger = "Flanger"
     case censor = "Censor Tone"
     case mechanize = "Mechanize"
+    case adaptiveDenoise = "Adaptive Noise Reduction"
+    case humRemoval = "Remove Hum"
+    case reduceReverb = "Reduce Reverb"
+    case mouthClicks = "Remove Mouth Clicks"
+    case restoreGaps = "Reconstruct Damaged Audio"
     case popClick = "Pop/Click"
     case silenceReduction = "Silence Reduction"
     case trimSilence = "Trim Silence"
@@ -100,6 +106,7 @@ enum CatalogEffect: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     var category: String {
         switch self {
+        case .adaptiveDenoise, .humRemoval, .reduceReverb, .mouthClicks, .restoreGaps: "Restoration"
         case .matchVolume, .loudness, .autoGain, .shapeVolume: "Volume"
         case .equalizer, .parametric, .bandpass, .bandstop, .popClick, .silenceReduction, .spectrum, .smoother: "Filter"
         case .channelMixer, .maxMatch, .stereoCenter: "Stereo"
@@ -216,6 +223,8 @@ enum CatalogEffect: String, CaseIterable, Identifiable, Sendable {
                               .init("dryLevel", "Original level (dB)", -160...12, -160), .init("crossfade", "Transition (ms)", 0...500, 0)]
         case .mechanize: return [.init("modulator", "Modulating waveform", 0...3, 0), .init("frequency", "Modulation frequency (Hz)", 0.1...10_000, 40),
                                  .init("mix", "Modulation mix (%)", 0...100, 100)]
+        case .adaptiveDenoise, .humRemoval, .reduceReverb, .mouthClicks, .restoreGaps:
+            return RestorationSuite.parameters(for: self)
         case .popClick: return [.init("sensitivity", "Impulse threshold (dBFS)", -100 ... -3, -24), .init("tolerance", "Tolerance (%)", 100...10_000, 500)]
         case .silenceReduction:
             return [threshold, .init("minimum", "Minimum silence (s)", 0.001...30, 0.6),
@@ -300,6 +309,8 @@ enum CatalogEffect: String, CaseIterable, Identifiable, Sendable {
         case .channelMixer: return try FilterEffects.mix(clip, settings: settings)
         case .flanger: return try FilterEffects.flange(clip, settings: settings)
         case .censor, .mechanize: return try ModulationEffect.render(clip, censor: self == .censor, settings: settings, clipboard: clipboard)
+        case .adaptiveDenoise, .humRemoval, .reduceReverb, .mouthClicks, .restoreGaps:
+            return try RestorationSuite.render(self, clip: clip, settings: settings)
         case .popClick: return try RestorationEffects.removeImpulses(clip, threshold: settings["sensitivity"]!, tolerance: settings["tolerance"]!)
         case .silenceReduction, .trimSilence:
             return try RestorationEffects.reduceSilence(clip, trimEndsOnly: self == .trimSilence, settings: settings)
@@ -363,6 +374,7 @@ extension AudioClip {
         var result = try spool.finish()
         result.sourceFormat = sourceFormat
         result.cuePoints = cuePoints
+        result.namedRanges = namedRanges
         return result
     }
 }
