@@ -250,7 +250,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         tool.addItem(.separator())
         SoundTools.configure { [weak self] in self?.editor }
         add([.batchFiles, .batchSplitFiles, .mergeFiles, .albumAssembly, .compareFiles, .soundStatistics, .splitCues, .readCD,
-             .expressionEvaluator, .speechConverter, .transcribeAudio, .measureSpeed], to: tool)
+             .expressionEvaluator, .speechConverter, .transcribeAudio, .measureSpeed, .alignRecording, .restoreSpeed], to: tool)
         let read = submenu("Read Aloud", in: tool, previousPath: ["Tool", "Read Aloud"])
         add([.readPosition, .readStart, .readFinish, .readLength, .readChannels, .readLevels, .readTrack, .readClipAtPlayhead, .readEditTarget], to: read)
 

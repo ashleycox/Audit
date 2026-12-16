@@ -114,7 +114,7 @@ nonisolated enum SpeedMeasurement {
         }
     }
 
-    private struct Trace {
+    struct Trace {
         let frequencies: [Double]
         let frequency: Double
         let firstTime: Double
@@ -124,7 +124,7 @@ nonisolated enum SpeedMeasurement {
         let clipped: Int
     }
 
-    private static func track(_ samples: ArraySlice<Float>, sampleRate: Double, reference: Double) throws -> Trace {
+    static func track(_ samples: ArraySlice<Float>, sampleRate: Double, reference: Double) throws -> Trace {
         let carrier = try findCarrier(samples, sampleRate: sampleRate, reference: reference)
         guard carrier <= 0.48 * sampleRate else { throw Failure.noTone }
         // Downsample the demodulated trace by a whole number of input frames. Derive its exact rate
@@ -301,9 +301,9 @@ nonisolated enum SpeedMeasurement {
         }
     }
 
-    private static func transformSize(for count: Int) -> Int { 1 << (Int.bitWidth - (count - 1).leadingZeroBitCount) }
+    static func transformSize(for count: Int) -> Int { 1 << (Int.bitWidth - (count - 1).leadingZeroBitCount) }
 
-    private static func transform(_ values: [Double], imaginary: [Double]? = nil,
+    static func transform(_ values: [Double], imaginary: [Double]? = nil,
                                   direction: vDSP_DFT_Direction = .FORWARD) throws -> (real: [Double], imaginary: [Double]) {
         let size = values.count
         guard let setup = vDSP_DFT_zop_CreateSetupD(nil, vDSP_Length(size), direction) else { throw Failure.analysisUnavailable }

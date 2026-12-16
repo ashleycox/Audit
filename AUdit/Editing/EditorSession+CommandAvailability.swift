@@ -40,7 +40,7 @@ extension EditorSession {
         switch command {
         case .pause: return hasAudio && transportLabel != "Paused"
         case .stop: return hasAudio && transportLabel != "Stopped"
-        case .sampleEditor: return hasAudio && projectTarget == nil
+        case .alignRecording, .restoreSpeed, .sampleEditor: return hasAudio && projectTarget == nil
         case .findAudio: return position < clip.frameCount
         case .autoCue: return hasRange
         case .toggleSpectrogram: return hasAudio || navigation.showSpectrogram

@@ -424,6 +424,10 @@ extension TimelineSession {
         case .moveClipToTrack:
             guard let (track, clip) = selectedClipForTrackMove() else { return false }
             trackDialog = .moveClipToTrack(source: track.id, clip: clip)
+        case .alignRecording, .restoreSpeed:
+            guard let target = ClipEditTarget(self, at: frame) else { return false }
+            halt()
+            TimingEditor(command: command, source: target.clip, defaults: defaults, clip: target).show(defaults: defaults)
         case .projectSettings: showProjectSettings()
         case .importAudioIntoTrack: return chooseAudioForTrack(at: frame)
         case .crossfadeAtCut: return openCrossfade(at: frame)

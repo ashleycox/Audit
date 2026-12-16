@@ -342,6 +342,11 @@ final class EditorSession {
         // Record the event-time frame before dispatching so brackets and playback changes use one
         // position even while the ticker advances.
         if moving { position = frame }
+        if command == .alignRecording || command == .restoreSpeed {
+            halt(at: frame)
+            TimingEditor(command: command, source: clip, defaults: defaults, waveform: self).show(defaults: defaults)
+            return
+        }
         if command == .sampleEditor {
             halt(at: frame)
             AudioEditSheet.show("Sample Editor", size: .init(width: 800, height: 470), defaults: defaults) {
