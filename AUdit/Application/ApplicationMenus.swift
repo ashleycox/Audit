@@ -206,7 +206,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let findings = submenu("Findings", in: analysis, previousPath: oldAnalysis + ["Findings"])
         command(.toggleFindingsLane, in: findings)
         let stagedEdits = submenu("Staged Edits", in: findings)
-        add([.chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .reviewStagedEdits], to: stagedEdits)
+        add([.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain, .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .reviewStagedEdits], to: stagedEdits)
         add([.markFindingToReview, .keepFinding, .markFindingRepaired], to: submenu("Review Status", in: findings))
         findings.addItem(.separator())
         add([.nextFinding, .previousFinding, .auditionFinding, .auditionNextFinding, .stopFindingAudition], to: findings)

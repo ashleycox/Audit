@@ -201,6 +201,7 @@ struct AnalysisResults {
     }
 
     func synchronize() {
+        restoreReview()
         if let track, source.timeline?.project.tracks.contains(where: { $0.id == track }) != true {
             self.track = nil
             channel = nil

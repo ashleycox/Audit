@@ -4,30 +4,42 @@ import Observation
 struct StagedEdit: Identifiable, Sendable {
     enum Action: Sendable {
         case cut
+        case gain(Double)
         case roomTone(AudioClip)
         case repair(AnalysisClippingRepair.Target)
     }
 
-    struct ClipTarget: Sendable {
+    struct ClipTarget: Codable, Sendable {
         let region: UUID
         let offset: Int
     }
 
-    let id = UUID()
+    var id = UUID()
     let findingID: UUID
     let title: String
-    let revision: UUID
-    let range: Range<Int>
+    var revision: UUID
+    var range: Range<Int>
     let track: UUID?
     let target: String
     let channels: [Int]
     let clip: ClipTarget?
-    let action: Action
+    var action: Action
+    var linkedTracks = Set<UUID>()
+    var originalRange: Range<Int>?
+    var donor: Range<Int>?
+    var tracks: Set<UUID> { linkedTracks.union([track].compactMap { $0 }) }
+    var adjustable: Bool {
+        switch action {
+        case .cut, .gain: true
+        case .repair, .roomTone: false
+        }
+    }
     var included = true
 
     var operation: String {
         switch action {
         case .cut: "Cut and close gap"
+        case .gain(let level): "Gain " + level.formatted() + " dB"
         case .roomTone: "Replace with room tone"
         case .repair: "Repair clipping"
         }
@@ -40,7 +52,13 @@ struct StagedEdit: Identifiable, Sendable {
 
     static func conflict(in edits: [Self]) -> (Self, Self)? {
         for (index, first) in edits.enumerated() {
-            if let other = edits.dropFirst(index + 1).first(where: { $0.track == first.track && $0.range.overlaps(first.range) }) {
+            if let other = edits.dropFirst(index + 1).first(where: { edit in
+                guard edit.range.overlaps(first.range) else { return false }
+                if first.track == nil && edit.track == nil {
+                    return first.channels.isEmpty || edit.channels.isEmpty || !Set(first.channels).isDisjoint(with: edit.channels)
+                }
+                return !first.tracks.isDisjoint(with: edit.tracks)
+            }) {
                 return (first, other)
             }
         }
@@ -74,15 +92,22 @@ struct StagedEdit: Identifiable, Sendable {
     var receipts: [Receipt] = []
     var roomTone: RoomTone?
     var isReviewing = false
+    var loadedRevision: UUID?
+    var selectedID: UUID?
+    var gainDB = -5.0
 }
 
 enum StagedEditRender {
     @concurrent static func build(_ source: EditComparison.Candidate, applying edits: [StagedEdit]) async throws -> EditComparison.Candidate {
+        let edits = edits.filter(\.included)
         guard StagedEdit.conflict(in: edits) == nil else {
             throw ToolFailure.problem("Included edits overlap on the same source. Exclude one of them to continue.")
         }
         // Edits store coordinates from the original revision. Render later ranges first so closing a gap
         // cannot shift an earlier edit's source positions.
+        guard edits.allSatisfy({ !$0.range.isEmpty && $0.range.lowerBound >= 0 && $0.range.upperBound <= source.duration }) else {
+            throw AudioEditError.invalidRange
+        }
         let descending = edits.sorted { $0.range.lowerBound > $1.range.lowerBound }
         switch source {
         case .waveform(var clip):
@@ -92,6 +117,12 @@ enum StagedEditRender {
                 case .cut:
                     clip = try await ChannelEditing.edit(.deleteSelection, document: clip, channels: edit.channels, range: edit.range,
                                                          clipboard: nil, ripple: true).output
+                case .gain(let level):
+                    guard (-96...24).contains(level) else { throw AudioEditError.invalidParameter }
+                    let interval = clip.sliced(edit.range)
+                    let adjusted = try AudioEffects.gain(interval.selectingChannels(edit.channels), decibels: level)
+                    let audio = try interval.replacingChannels(edit.channels, with: adjusted)
+                    clip = try keepTiming(in: clip, range: edit.range, with: audio)
                 case .roomTone(let tone):
                     let replacement = try fittedTone(tone, replacing: clip, range: edit.range, channels: edit.channels)
                     clip = try keepTiming(in: clip, range: edit.range, with: replacement)
@@ -105,8 +136,18 @@ enum StagedEditRender {
             for edit in descending {
                 try Task.checkCancellation()
                 guard let trackID = edit.track else { throw AudioEditError.invalidRange }
+                let targets = edit.tracks
+                guard targets.isSubset(of: Set(project.tracks.map(\.id))) else { throw AudioEditError.invalidRange }
+                if let locked = project.tracks.first(where: { targets.contains($0.id) && $0.locked }) {
+                    throw TimelineFailure.invalid("Unlock " + locked.name + " before applying this edit.")
+                }
                 if case .cut = edit.action {
-                    try project.delete(edit.range, in: [trackID], closeGap: true, rippleNamedRanges: false)
+                    // One ripple updates markers and names exactly once when every track moves.
+                    try project.delete(edit.range, in: targets, closeGap: true)
+                    continue
+                }
+                if case .gain(let level) = edit.action {
+                    try project.adjustGain(level, in: edit.range, tracks: targets)
                     continue
                 }
                 guard let target = edit.clip,
@@ -121,20 +162,13 @@ enum StagedEditRender {
                 case .roomTone(let tone): audio = try fittedTone(tone, replacing: clip, range: range, channels: edit.channels)
                 case .repair(let repair):
                     audio = try ClippingReconstruction.replacement(in: repair.clip, channel: repair.channel, range: repair.range, extent: repair.extent)
-                case .cut: throw AudioEditError.invalidRange
+                case .cut, .gain: throw AudioEditError.invalidRange
                 }
                 // Write updated audio under a new asset ID before redirecting this clip. Other occurrences can still
                 // reference the original asset.
                 let asset = UUID()
                 project.assets[asset] = try keepTiming(in: clip, range: range, with: audio)
                 project.tracks[track].regions[region].asset = asset
-            }
-            // A one-track project loses time when its only track is cut.
-            // Transform project ranges together with project cues in that case.
-            if project.tracks.count == 1 {
-                for edit in descending where edit.shiftsAudio {
-                    project.namedRanges = project.namedRanges.compactMap { $0.removing(edit.range) }
-                }
             }
             try project.validate()
             let prepared = project.retainingReferencedMedia()
@@ -208,7 +242,10 @@ enum StagedEditRender {
 
 extension AnalysisWorkspace {
     func canStage(_ command: EditorCommand) -> Bool {
-        if command == .reviewStagedEdits { return !stagedEdits.entries.isEmpty || !stagedEdits.receipts.isEmpty }
+        if command == .reviewStagedEdits {
+            return source.ready && !busy && (!stagedEdits.entries.isEmpty || !stagedEdits.receipts.isEmpty ||
+                source.timeline?.project.reviewVersions.isEmpty == false)
+        }
         guard current, !busy, let selected, let revision = source.revision, !selected.range.isEmpty else { return false }
         if command == .chooseStagedRoomTone { return selected.kind == .roomTone }
         guard !stagedEdits.entries.contains(where: { $0.findingID == selected.id && $0.revision == revision }) else { return false }
@@ -222,6 +259,8 @@ extension AnalysisWorkspace {
             status = "Room tone selected from \(EditorTime.string(frame: selected.range.lowerBound, rate: source.rate))."
         } else if let entry = stagedEdit(command, finding: selected, revision: revision) {
             stagedEdits.entries.append(entry)
+            stagedEdits.selectedID = entry.id
+            saveReview()
             status = "\(entry.operation) staged."
         }
     }
@@ -281,7 +320,8 @@ extension AnalysisWorkspace {
             }
         } else { return nil }
         return .init(findingID: finding.id, title: finding.title, revision: revision, range: range, track: trackID,
-                     target: target, channels: channels, clip: clipTarget, action: action)
+                     target: target, channels: channels, clip: clipTarget, action: action,
+                     donor: command == .stageFindingRoomTone ? stagedEdits.roomTone?.finding.range : nil)
     }
 
     private func matchingTone(for finding: AnalysisFinding, revision: UUID) -> Range<Int>? {

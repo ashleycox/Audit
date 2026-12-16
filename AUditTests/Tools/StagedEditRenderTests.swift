@@ -53,3 +53,67 @@ struct StagedEditRenderTests {
               target: "Voice", channels: [0], clip: nil, action: .cut)
     }
 }
+
+extension StagedEditRenderTests {
+    @Test func joinSequenceSkipsUnchangedTimeAndUsesOriginalFrameCoordinates() async throws {
+        let input = try AudioClip(samples: [(0..<32).map { Float($0) / 32 }], sampleRate: 8_000)
+        let entries = [cut(21..<24), cut(4..<7)]
+        let source = EditComparison.Candidate.waveform(input)
+        let candidate = try await StagedEditRender.build(source, applying: entries)
+        let joins = try await StagedEditRender.sequence(original: source, proposed: candidate, edits: entries,
+                                                        removed: false, padding: 2, unavailable: [])
+        #expect(joins.samples(channel: 0, in: 0..<8) == [2, 3, 7, 8, 19, 20, 24, 25].map { Float($0) / 32 })
+        let removed = try await StagedEditRender.sequence(original: source, proposed: candidate, edits: entries,
+                                                          removed: true, padding: 2, unavailable: [])
+        #expect(removed.samples(channel: 0, in: 0..<6) == [4, 5, 6, 21, 22, 23].map { Float($0) / 32 })
+    }
+
+    @Test func linkedCutsPreserveTheMusicBedAndDetectCollisionsOnEitherMic() async throws {
+        let id = UUID()
+        let audio = try AudioClip.silence(frames: 100, sampleRate: 8_000, channels: 1)
+        let tracks = ["Host", "Guest", "Music"].map { TimelineTrack(name: $0, regions: [.init(asset: id, name: $0, start: 0, source: 0..<100)]) }
+        var project = TimelineProject(sampleRate: 8_000, tracks: tracks, assets: [id: audio])
+        project.projectCues = [.init(frame: 70, name: "Act two")]
+        var edit = cut(20..<40, track: tracks[0].id)
+        edit.linkedTracks = [tracks[1].id]
+        #expect(StagedEdit.conflict(in: [edit, cut(30..<50, track: tracks[1].id)]) != nil)
+        let result = try await StagedEditRender.build(.project(project), applying: [edit])
+        guard case .project(let output) = result else { throw AudioEditError.invalidRange }
+        #expect(output.tracks.map(\.duration) == [80, 80, 100])
+        #expect(output.projectCues.first?.frame == 70)
+        project.tracks[1].locked = true
+        let lockedProject = project
+        let linked = edit
+        await #expect(throws: TimelineFailure.self) {
+            try await StagedEditRender.build(.project(lockedProject), applying: [linked])
+        }
+    }
+
+    @Test func gainSplitsKeepMediaHandlesAndLeaveBypassedAudioAlone() async throws {
+        let asset = UUID()
+        let clip = try AudioClip(samples: [Array(repeating: 0.25, count: 100)], sampleRate: 8_000)
+        let voice = TimelineTrack(name: "Voice", regions: [.init(asset: asset, name: "Voice", start: 0, source: 0..<100)])
+        let project = TimelineProject(sampleRate: 8_000, tracks: [voice], assets: [asset: clip])
+        var gain = cut(10..<20, track: voice.id)
+        gain.action = .gain(-5)
+        let result = try await StagedEditRender.build(.project(project), applying: [gain])
+        guard case .project(let output) = result else { throw AudioEditError.invalidRange }
+        #expect(output.tracks.first?.regions.map(\.gainDB) == [0, -5, 0])
+        #expect(output.tracks.first?.regions.map(\.source) == [0..<10, 10..<20, 20..<100])
+        #expect(output.assets.count == 1)
+        #expect(output.assets[asset]?.sampleIdentity == clip.sampleIdentity)
+    }
+
+    @Test func nudgingRefusesToInvertOrLeaveTheSource() {
+        var entry = cut(1..<2)
+        let inverted = entry.nudge(start: true, by: 1, limit: 10)
+        #expect(!inverted)
+        let moved = entry.nudge(start: true, by: -1, limit: 10)
+        #expect(moved)
+        let pastStart = entry.nudge(start: true, by: -1, limit: 10)
+        #expect(!pastStart)
+        let pastEnd = entry.nudge(start: false, by: Int.max, limit: 10)
+        #expect(!pastEnd)
+        #expect(entry.originalRange == 1..<2 && entry.range == 0..<2)
+    }
+}

@@ -13,6 +13,8 @@ final class InterfaceShortcuts: NSObject {
 
     private let menuDefaults = NSMapTable<NSMenuItem, MenuEquivalent>.weakToStrongObjects()
     private let menuOwners = NSMapTable<NSMenu, NSString>.weakToStrongObjects()
+    @ObservationIgnored private weak var nudgeReceiver: ReviewNudgeSurface.Receiver?
+    @ObservationIgnored private var nudgeKey: UInt16?
     private weak var trackingMenu: NSMenu?
 
     struct Action {
@@ -52,6 +54,10 @@ final class InterfaceShortcuts: NSObject {
     @objc private func leavingApplication(_ notification: Notification) { cancelHeldKeys(in: NSApp.keyWindow) }
 
     private func cancelHeldKeys(in window: NSWindow?) {
+        if nudgeReceiver?.window === window {
+            nudgeReceiver = nil
+            nudgeKey = nil
+        }
         (window?.firstResponder as? any EditorKeyTarget)?.heldShortcutKeys.cancel()
     }
 
@@ -112,6 +118,13 @@ final class InterfaceShortcuts: NSObject {
     func handle(_ event: NSEvent, store: ShortcutStore = .shared, keyWindow: NSWindow? = NSApp.keyWindow,
                 performCommand: ((EditorCommand) -> Bool)? = nil) -> Bool {
         let window = event.window ?? keyWindow
+        if event.type == .keyUp, nudgeKey == event.keyCode {
+            defer { nudgeKey = nil; nudgeReceiver = nil }
+            if let receiver = nudgeReceiver, receiver.window === window, window === keyWindow {
+                receiver.replay?()
+            }
+            return true
+        }
         // Only the key editor can start a held playback gesture. A sheet, modal window or
         // tracked menu redirects keyboard input before it reaches the editor.
         if let editor = window?.firstResponder as? any EditorKeyTarget, window === keyWindow,
@@ -141,6 +154,15 @@ final class InterfaceShortcuts: NSObject {
         // there are no candidates in that sheet's scope.
         if let activeWindow = window?.attachedSheet ?? window,
            candidates.contains(where: { $0.routesInScope(context(for: activeWindow)) }) {
+            if event.type == .keyDown, activeWindow === keyWindow, trackingMenu == nil,
+               let command = ReviewNudge.allCases.first(where: { candidates.contains($0.target) }),
+               let receiver = ReviewNudgeSurface.Receiver.find(in: activeWindow.contentView) {
+                if receiver.step?(command) == true {
+                    nudgeKey = event.keyCode
+                    nudgeReceiver = receiver
+                }
+                return true
+            }
             actions += controls(in: activeWindow)
         }
         if candidates.contains(where: \.isMenuAction) {

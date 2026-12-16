@@ -172,6 +172,8 @@ struct TimelineProject: Sendable {
     var originalSound: LayeredSound.Source?
     var projectCues: [AudioClip.Cue] = []
     var namedRanges: [TimelineNamedRange] = []
+    var review: ProjectEditReview?
+    var reviewVersions: [ProjectEditReview.Version] = []
     let archivedMedia = ArchivedTimelineMedia()
 
     // Combined strips retain their original tracks for Restore Sources. The media inventory
@@ -179,7 +181,10 @@ struct TimelineProject: Sendable {
     var mediaTracks: [TimelineTrack] { tracks.flatMap(\.collectedSources) }
 
     var referencedMedia: Set<UUID> {
-        mediaTracks.reduce(into: Set<UUID>()) { ids, track in
+        // Hidden versions can reference a recording trimmed out of the active
+        // arrangement. Keep it alive without adding it to playback or mixing.
+        let history = reviewVersions.flatMap { $0.tracks.flatMap(\.collectedSources) }
+        return (mediaTracks + history).reduce(into: Set<UUID>()) { ids, track in
             ids.formUnion(track.regions.lazy.map(\.asset))
         }
     }

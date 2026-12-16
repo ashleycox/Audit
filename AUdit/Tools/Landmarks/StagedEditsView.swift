@@ -6,7 +6,7 @@ struct StagedEditsView: View {
         var id: Self { self }
     }
 
-    private enum Operation { case original, proposed, apply }
+    private enum Operation { case original, proposed, joins, removed, programme, apply }
 
     private struct Request: Identifiable {
         let id = UUID()
@@ -19,22 +19,44 @@ struct StagedEditsView: View {
         ("scope", "Audition Scope", "Activate"), ("list", "Staged Edits", "Focus"),
         ("include", "Include Selected Edit", "Activate"), ("remove", "Remove Selected Edit", "Activate"),
         ("original", "Play Original", "Activate"), ("proposed", "Play Proposed", "Activate"),
+        ("joins", "Play Joins", "Activate"), ("removed", "Play Removed", "Activate"),
+        ("programme", "Play Programme", "Activate"), ("next", "Next", "Activate"), ("previous", "Previous", "Activate"),
+        ("accept", "Accept and Next", "Activate"), ("skip", "Bypass and Next", "Activate"),
+        ("reset", "Reset Bounds", "Activate"), ("gain", "Gain in decibels", "Focus"),
+        ("setGain", "Set Gain", "Activate"), ("version", "Saved Version", "Activate"),
+        ("versionName", "Version name", "Focus"), ("saveVersion", "Save Version", "Activate"),
+        ("restore", "Restore Version", "Activate"), ("cycle", "Cycle Comparison", "Activate"),
         ("stop", "Stop", "Activate"), ("apply", "Apply Included Edits", "Activate"), ("close", "Close", "Activate")
-    ].map { ShortcutTarget(kind: "control", context: scope, name: "stagedEdits." + $0.0, action: $0.2, label: $0.1) })
+    ].map { ShortcutTarget(kind: "control", context: scope, name: "stagedEdits." + $0.0, action: $0.2, label: $0.1) }).union(ReviewNudge.allCases.map(\.target))
 
     let model: AnalysisWorkspace
     @State private var scope: Scope = .included
     @State private var selectedID: UUID?
+    @State private var versionName = ""
+    @State private var versionID: UUID?
+    @State private var comparison = Operation.original
+    @State private var nudgeDelta = 0
+    @State private var announcement = ""
     @State private var request: Request?
     @State private var status = ""
     @State private var working = false
     @State private var auditioning = false
-    @State private var player = AuditionPlayback()
+    @State private var player: AuditionPlayback
+
+    init(model: AnalysisWorkspace, player: AuditionPlayback = AuditionPlayback()) {
+        self.model = model
+        _player = State(initialValue: player)
+    }
 
     private var state: StagedEdits { model.stagedEdits }
     private var selected: StagedEdit? { state.entries.first(where: { $0.id == selectedID }) }
     private var included: [StagedEdit] { state.entries.filter(\.included) }
-    private var audition: [StagedEdit] { scope == .included ? included : selected.map { [$0] } ?? [] }
+    private var audition: [StagedEdit] {
+        if scope == .included { return included }
+        guard var entry = selected else { return [] }
+        entry.included = true
+        return [entry]
+    }
     private var conflict: (StagedEdit, StagedEdit)? { StagedEdit.conflict(in: included) }
 
     var body: some View {
@@ -43,7 +65,8 @@ struct StagedEditsView: View {
             List(selection: $selectedID) {
                 ForEach(state.entries) { edit in
                     VStack(alignment: .leading, spacing: 3) {
-                        Label(edit.title, systemImage: edit.included ? "checkmark.circle" : "circle").fontWeight(.medium)
+                        Label(edit.title, systemImage: edit.included ? "checkmark.circle" : "circle")
+                            .fontWeight(.medium).foregroundStyle(.primary)
                         Text(detail(edit)).font(.callout).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
@@ -59,7 +82,8 @@ struct StagedEditsView: View {
             }
             .accessibilityLabel("Staged Edits")
             .accessibilityIdentifier("stagedEdits.list")
-            .frame(minHeight: 155)
+            .frame(minHeight: 105, idealHeight: 170, maxHeight: 230)
+            navigation
             HStack {
                 Toggle("Include Selected Edit", isOn: Binding(get: { selected?.included == true }, set: { setIncluded($0) }))
                     .disabled(selected == nil || working)
@@ -68,6 +92,7 @@ struct StagedEditsView: View {
                     .disabled(selected == nil || working)
                     .accessibilityIdentifier("stagedEdits.remove")
             }.accessibilityElement(children: .contain).accessibilityLabel("Included edits")
+            adjustment
             if let (first, second) = conflict {
                 Label("\(first.title) and \(second.title) overlap on \(first.target). Exclude one to apply the group.",
                       systemImage: "exclamationmark.triangle")
@@ -82,6 +107,7 @@ struct StagedEditsView: View {
                     .foregroundStyle(.secondary)
             }
             GroupBox("Audition") {
+                VStack(alignment: .leading) {
                 HStack {
                     Picker("Audition Scope", selection: $scope) {
                         ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
@@ -98,7 +124,22 @@ struct StagedEditsView: View {
                         .disabled(!working && !auditioning)
                         .accessibilityIdentifier("stagedEdits.stop")
                 }
+                    HStack {
+                        Button("Play Joins") { launch(.joins, entries: audition) }
+                            .accessibilityIdentifier("stagedEdits.joins")
+                        Button("Play Removed") { launch(.removed, entries: audition) }
+                            .accessibilityIdentifier("stagedEdits.removed")
+                        Button("Cycle Comparison") {
+                            launch(comparison, entries: audition)
+                            comparison = comparison == .original ? .proposed : comparison == .proposed ? .removed : .original
+                        }.accessibilityIdentifier("stagedEdits.cycle")
+                        Button("Play Programme") { launch(.programme, entries: included) }
+                            .disabled(!canUse(included) || conflict != nil)
+                            .accessibilityIdentifier("stagedEdits.programme")
+                    }.disabled(working || !canUse(audition) || StagedEdit.conflict(in: audition) != nil)
+                }
             }
+            if let timeline = model.source.timeline { versions(timeline.project.reviewVersions) }
             if working { ProgressView("Preparing audio…").controlSize(.small) }
             if !status.isEmpty { Text(status).font(.callout).textSelection(.enabled) }
             Divider()
@@ -112,11 +153,26 @@ struct StagedEditsView: View {
             }
         }
         .padding(16)
-        .frame(width: 610)
-        .frame(minHeight: 360)
+        .frame(width: 650)
+        .background(ReviewNudgeSurface(step: step, replay: replay))
         .shortcutScope(Self.scope)
-        .onAppear { selectedID = state.entries.first?.id }
-        .onChange(of: model.source.revision) { stop() }
+        .onAppear {
+            selectedID = state.selectedID ?? state.entries.first?.id
+            versionID = model.source.timeline?.project.reviewVersions.last?.id
+        }
+        .onChange(of: selectedID) {
+            comparison = .original
+            nudgeDelta = 0
+            guard state.selectedID != selectedID else { return }
+            state.selectedID = selectedID
+            model.saveReview()
+        }
+        .onChange(of: model.source.revision) {
+            stop()
+            model.synchronize()
+            selectedID = state.selectedID
+            versionID = model.source.timeline?.project.reviewVersions.last?.id
+        }
         .onChange(of: scope) { stop() }
         .task(id: auditioning) {
             guard auditioning else { return }
@@ -124,8 +180,12 @@ struct StagedEditsView: View {
                 do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
             }
             guard !Task.isCancelled else { return }
+            let completed = announcement
             stop()
-            status = "Audition finished."
+            status = completed.isEmpty ? "Audition finished." : completed
+            if !completed.isEmpty {
+                (model.source.waveform?.speech ?? model.source.timeline?.speech)?.speak(completed)
+            }
         }
         .onDisappear { stop() }
         .task(id: request?.id) {
@@ -141,10 +201,14 @@ struct StagedEditsView: View {
 
     private func detail(_ edit: StagedEdit) -> String {
         var parts = [edit.operation, edit.target, "\(time(edit.range.lowerBound))–\(time(edit.range.upperBound))"]
+        parts.append("Frames " + String(edit.range.lowerBound) + "–" + String(edit.range.upperBound))
         if edit.shiftsAudio {
             parts.append("Moves later target audio earlier by \(time(edit.range.count))")
         }
-        if !edit.included { parts.append("Excluded") }
+        if let first = edit.originalRange, first != edit.range {
+            parts.append("Original " + time(first.lowerBound) + "–" + time(first.upperBound))
+        }
+        parts.append(edit.included ? "Included" : "Excluded")
         return parts.joined(separator: " · ")
     }
 
@@ -158,6 +222,7 @@ struct StagedEditsView: View {
         guard let index = state.entries.firstIndex(where: { $0.id == selectedID }) else { return }
         stop()
         state.entries[index].included = value
+        model.saveReview()
     }
 
     private func removeSelected() {
@@ -165,6 +230,8 @@ struct StagedEditsView: View {
         stop()
         state.entries.removeAll { $0.id == id }
         selectedID = state.entries.first?.id
+        state.selectedID = selectedID
+        model.saveReview()
     }
 
     private func auditionRange(_ entries: [StagedEdit]) -> Range<Int>? {
@@ -209,15 +276,26 @@ struct StagedEditsView: View {
                 try apply(candidate, to: source, original: original, entries: request.entries)
                 return
             }
-            guard var interval = auditionRange(request.entries) else { throw AudioEditError.invalidRange }
-            if request.operation == .proposed, case .waveform(let clip) = original {
-                // A full-channel ripple shortens the proposed waveform. Adjust the audition's end to hear the same
-                // trailing material, while partial-channel cuts keep the original file length.
-                let shortened = request.entries.filter { $0.shiftsAudio && $0.channels.count == clip.channelCount }
-                    .reduce(0) { $0 + $1.range.count }
-                interval = interval.lowerBound..<max(interval.lowerBound, interval.upperBound - shortened)
+            let audio: AudioClip
+            let unavailable = source.timeline?.unavailablePlugins ?? []
+            switch request.operation {
+            case .removed, .joins:
+                audio = try await StagedEditRender.sequence(original: original, proposed: candidate,
+                    edits: request.entries, removed: request.operation == .removed,
+                    padding: Int((model.source.rate * 0.5).rounded()), unavailable: unavailable)
+            case .programme:
+                guard candidate.duration > 0 else { throw AudioEditError.invalidRange }
+                audio = try await StagedEditRender.audition(candidate, range: 0..<candidate.duration, unavailable: unavailable)
+            case .proposed, .original:
+                guard var interval = auditionRange(request.entries) else { throw AudioEditError.invalidRange }
+                if request.operation == .proposed {
+                    let shortened = max(0, original.duration - candidate.duration)
+                    interval = interval.lowerBound..<max(interval.lowerBound, interval.upperBound - shortened)
+                }
+                guard !interval.isEmpty else { throw AudioEditError.invalidRange }
+                audio = try await StagedEditRender.audition(candidate, range: interval, unavailable: unavailable)
+            case .apply: return
             }
-            let audio = try await StagedEditRender.audition(candidate, range: interval, unavailable: source.timeline?.unavailablePlugins ?? [])
             try Task.checkCancellation()
             guard canUse(request.entries) else { throw ToolFailure.problem("The source changed during the review.") }
             let editor: AnyObject
@@ -226,7 +304,13 @@ struct StagedEditsView: View {
             else { return }
             try EditAuditions.shared.start(audio, with: player, for: editor)
             auditioning = true
-            status = request.operation == .original ? "Playing original." : "Playing proposed audio."
+            let description = switch request.operation {
+            case .original: "Playing original."
+            case .removed: "Playing removed audio."
+            case .joins: "Playing joins."
+            default: "Playing proposed audio."
+            }
+            status = description + " Programme length " + time(candidate.duration) + "."
         } catch is CancellationError {
         } catch { if !Task.isCancelled { status = error.localizedDescription } }
     }
@@ -244,7 +328,12 @@ struct StagedEditsView: View {
             }
             let first = min(audio.frameCount, entries.map(\.range.lowerBound).min() ?? waveform.position)
             waveform.change(to: audio, playhead: first, selected: first..<first, name: "Apply Staged Edits")
-        case (.project(let project), .project):
+        case (.project(var project), .project(let before)):
+            // Keep the complete source arrangement, with bypassed decisions,
+            // before the normal commit prunes media that is no longer audible.
+            project.assets.merge(before.assets) { active, _ in active }
+            project.reviewVersions.append(.init("Before applying edits", project: before))
+            project.review = nil
             guard let timeline = source.timeline, timeline.commit(project, action: "Apply Staged Edits") else {
                 throw ToolFailure.problem(source.timeline?.errorMessage ?? "The staged edits could not be applied.")
             }
@@ -263,9 +352,135 @@ struct StagedEditsView: View {
     }
 
     private func stop() {
+        announcement = ""
         request = nil
         working = false
         EditAuditions.shared.stop(using: player)
         auditioning = false
+    }
+}
+
+private extension StagedEditsView {
+    var index: Int? { state.entries.firstIndex { $0.id == selectedID } }
+
+    var navigation: some View {
+        HStack {
+            Text("Edit " + String((index ?? -1) + 1) + " of " + String(state.entries.count))
+                .monospacedDigit()
+            Button("Previous") { move(-1) }
+                .disabled((index ?? 0) < 1)
+                .accessibilityIdentifier("stagedEdits.previous")
+            Button("Next") { move(1) }
+                .disabled((index ?? 0) >= state.entries.count - 1)
+                .accessibilityIdentifier("stagedEdits.next")
+            Spacer()
+            Button("Accept and Next") { setIncluded(true); move(1) }
+                .accessibilityIdentifier("stagedEdits.accept")
+            Button("Bypass and Next") { setIncluded(false); move(1) }
+                .accessibilityIdentifier("stagedEdits.skip")
+        }.disabled(index == nil || working)
+    }
+
+    func move(_ offset: Int) {
+        guard let index, state.entries.indices.contains(index + offset) else { return }
+        stop()
+        selectedID = state.entries[index + offset].id
+        scope = .selected
+        status = "Edit " + String(index + offset + 1) + ". " + detail(state.entries[index + offset])
+        (model.source.waveform?.speech ?? model.source.timeline?.speech)?.speak(status)
+    }
+
+    @ViewBuilder var adjustment: some View {
+        if let selected, selected.adjustable {
+            HStack {
+                ForEach(ReviewNudge.allCases, id: \.self) { command in
+                    Button(command.label) { if step(command) { replay() } }
+                        .accessibilityIdentifier(command.name)
+                        .help("Move this boundary one frame. Hold its shortcut and release to hear the result.")
+                }
+                Button("Reset Bounds") {
+                    guard let index, let original = selected.originalRange else { return }
+                    stop()
+                    state.entries[index].range = original
+                    model.saveReview()
+                }
+                .disabled(selected.originalRange == nil || selected.originalRange == selected.range)
+                .accessibilityIdentifier("stagedEdits.reset")
+            }.disabled(!canUse([selected]) || working)
+            if case .gain = selected.action {
+                HStack {
+                    Text("Gain (dB)")
+                    TextField("Gain in decibels", value: Binding(get: { state.gainDB }, set: { state.gainDB = $0 }), format: .number)
+                        .frame(width: 86).accessibilityIdentifier("stagedEdits.gain")
+                    Button("Set Gain") {
+                        stop()
+                        for i in state.entries.indices where scope == .included ? state.entries[i].included : state.entries[i].id == selectedID {
+                            if case .gain = state.entries[i].action { state.entries[i].action = .gain(state.gainDB) }
+                        }
+                        model.saveReview()
+                    }.disabled(!TimelineRegion.gainRange.contains(state.gainDB) || working || !canUse(audition))
+                        .accessibilityIdentifier("stagedEdits.setGain")
+                    Text(scope == .included ? "All included gain edits" : "Selected gain edit")
+                }
+            }
+        }
+    }
+
+    func step(_ command: ReviewNudge) -> Bool {
+        guard let index, let selected, canUse([selected]), !working else { return false }
+        stop()
+        guard state.entries[index].nudge(start: command.start, by: command.delta, limit: model.source.duration) else {
+            status = "That boundary cannot move further."
+            return false
+        }
+        nudgeDelta += command.delta
+        status = detail(state.entries[index])
+        model.saveReview()
+        return true
+    }
+
+    func replay() {
+        guard let selected, nudgeDelta != 0 else { return }
+        let delta = nudgeDelta
+        nudgeDelta = 0
+        var entry = selected
+        entry.included = true
+        launch(.joins, entries: [entry])
+        announcement = String(delta) + (abs(delta) == 1 ? " frame." : " frames.")
+    }
+
+    @ViewBuilder func versions(_ versions: [ProjectEditReview.Version]) -> some View {
+        VStack(alignment: .leading) {
+            HStack {
+                TextField("Version name", text: $versionName).accessibilityIdentifier("stagedEdits.versionName")
+                Button("Save Version") {
+                    model.checkpoint(versionName.trimmingCharacters(in: .whitespacesAndNewlines))
+                    versionID = model.source.timeline?.project.reviewVersions.last?.id
+                    versionName = ""
+                }.disabled(versionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("stagedEdits.saveVersion")
+            }
+            if !versions.isEmpty {
+                HStack {
+                    Picker("Saved Version", selection: $versionID) {
+                        Text("Choose a version").tag(UUID?.none)
+                        ForEach(Array(versions.enumerated()), id: \.element.id) { number, version in
+                            Text(String(number + 1) + ". " + version.name).tag(Optional(version.id))
+                        }
+                    }.accessibilityIdentifier("stagedEdits.version")
+                    Button("Restore Version") {
+                        guard let versionID else { return }
+                        stop()
+                        do {
+                            try model.restoreVersion(versionID)
+                            selectedID = state.selectedID
+                            status = "Restored the arrangement and edit list. Undo returns to the previous version."
+                        } catch { status = error.localizedDescription }
+                    }.disabled(versionID == nil).accessibilityIdentifier("stagedEdits.restore")
+                }
+            }
+            Text("Project versions retain source recordings. Audio exports contain the applied mix only.")
+                .font(.callout).foregroundStyle(.secondary)
+        }.disabled(working || !model.source.ready || model.busy)
     }
 }

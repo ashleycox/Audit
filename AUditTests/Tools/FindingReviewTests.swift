@@ -186,7 +186,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.appearance = NSAppearance(named: .aqua)
-        window.setContentSize(.init(width: 640, height: 440))
+        window.setContentSize(.init(width: 650, height: 520))
         window.contentView?.layoutSubtreeIfNeeded()
         try captureQualityWindow(window, name: "review-staged-edits", appearance: .aqua)
 
@@ -233,5 +233,152 @@ import Testing
 
     private func silent(_ defaults: UserDefaults) -> EditorSpeech {
         EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+    }
+}
+
+extension FindingReviewTests {
+    @Test func manualCommandsSaveLinkedDecisionsAndTheLastSelectedRow() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let clip = try fixtureClip()
+        let asset = UUID()
+        let tracks = ["Host", "Guest", "Music"].map {
+            TimelineTrack(name: $0, regions: [.init(asset: asset, name: $0, start: 0, source: 0..<clip.frameCount)])
+        }
+        var project = TimelineProject(sampleRate: clip.sampleRate, tracks: tracks, assets: [asset: clip])
+        project.namedRanges = [try #require(TimelineNamedRange(name: "Breath", frames: 400..<500)),
+                               try #require(TimelineNamedRange(name: "Pause", frames: 600..<650))]
+        let session = TimelineSession(speech: silent(defaults), defaults: defaults, transport: SilentTimelinePlayback())
+        session.load(project)
+        let document = TimelineDocument()
+        document.attach(session)
+        defer { document.close() }
+        session.selectedTracks = Set(tracks.prefix(2).map(\.id))
+        session.selection = 100..<200
+        try #require(AnalysisWindows.perform(.stageMarkedCut, document: document))
+        try #require(AnalysisWindows.perform(.stageNamedGain, document: document))
+        let model = AnalysisWindows.model(document)
+        let list = model.stagedEdits
+        try #require(list.entries.count == 3)
+        list.entries[2].included = false
+        list.selectedID = list.entries[1].id
+        model.saveReview()
+        model.checkpoint("First listen")
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try TimelineArchive.write(session.project, to: folder)
+        let saved = try TimelineArchive.read(from: folder)
+        let review = try #require(saved.review)
+        #expect(review.selected == list.entries[1].id)
+        let restored = try review.resolved(in: saved, revision: UUID())
+        #expect(restored.map(\.included) == [true, true, false])
+        #expect(restored[0].tracks == session.selectedTracks)
+        let candidate = try await StagedEditRender.build(.project(saved), applying: restored.filter(\.included))
+        guard case .project(let edited) = candidate else { throw AudioEditError.invalidRange }
+        #expect(edited.tracks.map(\.duration) == [900, 900, 1000])
+        #expect(edited.tracks[0].regions.filter { $0.gainDB != 0 }.map(\.source) == [400..<500])
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(
+            StagedEditsView(model: model).background(Color(nsColor: .windowBackgroundColor))))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 650, height: 680))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "review-linked", appearance: .aqua)
+        try captureQualityWindow(window, name: "review-linked-dark", appearance: .darkAqua)
+        let actions = InterfaceShortcuts().controls(in: window)
+        for key in ["joins", "removed", "programme", "startEarlier", "saveVersion", "restore"] {
+            let target = ShortcutTarget(kind: "control", context: StagedEditsView.scope, name: "stagedEdits." + key, action: "Activate")
+            #expect(actions.contains { $0.target == target }, "Missing \(key)")
+        }
+    }
+}
+
+extension FindingReviewTests {
+    @Test func heldNudgeMovesOneFramePerEventAndOnlyPlaysOnRelease() async throws {
+        let fixture = try source()
+        defer { fixture.document.close() }
+        fixture.editor.select(100..<200)
+        try #require(AnalysisWindows.perform(.stageMarkedCut, document: fixture.document))
+        let player = SilentPlayback()
+        let view = StagedEditsView(model: fixture.model, player: AuditionPlayback(player))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 650, height: 540))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let router = InterfaceShortcuts()
+        let store = ShortcutStore(defaults: defaults)
+        try store.assign(.init("b", [.command, .option, .shift]), to: ReviewNudge.startLater.target)
+        func handle(_ phase: NSEvent.EventType, repeated: Bool = false) throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(with: phase, location: .zero, modifierFlags: [.command, .option, .shift],
+                                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                     characters: "b", charactersIgnoringModifiers: "b",
+                                                     isARepeat: repeated, keyCode: 11))
+            return router.handle(event, store: store, keyWindow: window)
+        }
+        #expect(try handle(.keyDown))
+        #expect(try handle(.keyDown, repeated: true))
+        #expect(!player.isRunning)
+        #expect(fixture.model.stagedEdits.entries.first?.range == 102..<200)
+        #expect(try handle(.keyUp))
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !player.isRunning && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(player.clip.frameCount == 902)
+        #expect(fixture.editor.clip.frameCount == 1000)
+    }
+}
+
+extension FindingReviewTests {
+    @Test func applyingAGroupPreservesTheDeletedMediaForReopenAndUndo() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let a = UUID(), b = UUID(), audio = try fixtureClip()
+        let voice = TimelineTrack(name: "Guest", regions: [
+            .init(asset: a, name: "Intro", start: 0, source: 0..<100),
+            .init(asset: b, name: "Retake", start: 100, source: 0..<100)
+        ])
+        let session = TimelineSession(speech: silent(defaults), defaults: defaults, transport: SilentTimelinePlayback())
+        session.load(TimelineProject(sampleRate: audio.sampleRate, tracks: [voice], assets: [a: audio, b: audio]))
+        let document = TimelineDocument()
+        document.attach(session)
+        defer { document.close() }
+        session.selectedTracks = [voice.id]
+        session.selection = 100..<200
+        try #require(AnalysisWindows.perform(.stageMarkedCut, document: document))
+        session.selection = 20..<40
+        try #require(AnalysisWindows.perform(.stageMarkedGain, document: document))
+        let model = AnalysisWindows.model(document)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(StagedEditsView(model: model)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 650, height: 670))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let target = ShortcutTarget(kind: "control", context: StagedEditsView.scope, name: "stagedEdits.apply", action: "Activate")
+        let apply = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == target })
+        let undo = try #require(session.undoManager)
+        undo.beginUndoGrouping()
+        try #require(apply.perform())
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline && model.stagedEdits.receipts.isEmpty { await Task.yield() }
+        undo.endUndoGrouping()
+        #expect(session.duration == 100)
+        #expect(session.project.assets[b] != nil)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try TimelineArchive.write(session.project, to: folder)
+        let opened = try TimelineArchive.read(from: folder)
+        let saved = try #require(opened.reviewVersions.last)
+        let original = try saved.restored(in: opened)
+        #expect(original.duration == 200 && original.review?.decisions.count == 2)
+        #expect(original.assets[b]?.samples(channel: 0, in: 0..<100) == audio.samples(channel: 0, in: 0..<100))
+        undo.undo()
+        model.synchronize()
+        #expect(session.duration == 200)
+        #expect(model.stagedEdits.entries.count == 2)
     }
 }

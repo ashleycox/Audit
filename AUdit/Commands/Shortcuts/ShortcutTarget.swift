@@ -202,7 +202,7 @@ struct ShortcutTarget: Identifiable, Hashable, Sendable {
 extension EditorCommand {
     /// Commands with application, utility-window, recording-panel or native text responders overlap controls.
     var requiresEditorForShortcut: Bool {
-        if [.chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .reviewStagedEdits, .focusAudioEditor, .focusAnalysisPane, .toggleAnalysisPane, .openAnalysisCaptions, .browseAnalysis, .readPluginDisplay, .spatialAudioMix].contains(self) { return false }
+        if [.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain, .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .reviewStagedEdits, .focusAudioEditor, .focusAnalysisPane, .toggleAnalysisPane, .openAnalysisCaptions, .browseAnalysis, .readPluginDisplay, .spatialAudioMix].contains(self) { return false }
         if soundTool != nil { return false }
         switch self {
         case .playbackOutput, .newSound, .newProject, .addMonoTrack, .addStereoTrack, .openDocument, .showSettings, .showShortcuts, .runCommand, .openHelp, .donate, .closeDocument,

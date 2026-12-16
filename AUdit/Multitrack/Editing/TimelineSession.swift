@@ -305,12 +305,28 @@ final class TimelineSession {
         let revision: UUID
     }
 
+    /// Review metadata is editable during playback. Publish a value snapshot
+    /// without stopping transport or invalidating a sample-based analysis.
+    func storeReview(_ review: ProjectEditReview?, versions: [ProjectEditReview.Version]) {
+        project.review = review
+        project.reviewVersions = versions
+        onChange?()
+        analysisDocument?.updateChangeCount(.changeDone)
+    }
+
     @discardableResult func commit(_ next: TimelineProject, action: String) -> Bool {
         install(next, action: action, restoring: nil)
     }
 
     @discardableResult private func install(_ next: TimelineProject, action: String, restoring cursor: EditPosition?) -> Bool {
         let old = project
+        var next = next
+        // Coordinates belong to the captured arrangement. An unrelated edit
+        // preserves that review as a checkpoint instead of silently rebasing it.
+        if cursor == nil, let active = old.review, next.review?.id == active.id {
+            next.reviewVersions.append(.init("Before " + action, project: old))
+            next.review = nil
+        }
         // Capture the view and keyboard state with the old project. Undo restores the associated
         // timeline coordinates as well as the audio arrangement.
         let previous = EditPosition(frame: currentPosition(), interval: selection, view: visibleRange,

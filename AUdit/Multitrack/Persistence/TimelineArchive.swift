@@ -19,6 +19,8 @@ enum TimelineArchive {
         var namedRanges: [TimelineNamedRange]?
         var folders: [TrackFolder]?
         var originalSound: LayeredSound.Source?
+        var review: ProjectEditReview?
+        var reviewVersions: [ProjectEditReview.Version]?
         var media: [UUID: TimelineMediaRequirement]?
     }
 
@@ -29,6 +31,8 @@ enum TimelineArchive {
         guard (1...2).contains(manifest.version) else { throw TimelineFailure.invalid("This project version is unsupported.") }
         var project = TimelineProject(sampleRate: manifest.sampleRate, tracks: manifest.tracks,
                                       masterGainDB: manifest.masterGainDB, masterInserts: manifest.masterInserts, folders: manifest.folders ?? [], originalSound: manifest.originalSound)
+        project.review = manifest.review
+        project.reviewVersions = manifest.reviewVersions ?? []
         var verified = [UUID: ArchivedTimelineMedia.Entry]()
         for id in project.referencedMedia {
             try Task.checkCancellation()
@@ -137,7 +141,9 @@ enum TimelineArchive {
                                 masterGainDB: project.masterGainDB, masterInserts: project.masterInserts,
                                 projectCues: project.projectCues.isEmpty ? nil : project.projectCues,
                                 namedRanges: project.namedRanges.isEmpty ? nil : project.namedRanges,
-                                folders: project.folders, originalSound: project.originalSound, media: media)
+                                folders: project.folders, originalSound: project.originalSound,
+                                review: project.review, reviewVersions: project.reviewVersions.isEmpty ? nil : project.reviewVersions,
+                                media: media)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(manifest).write(to: staged.appending(path: ProjectPreviewSummary.manifestFilename), options: .atomic)

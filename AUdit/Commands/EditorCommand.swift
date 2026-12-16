@@ -50,6 +50,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case toggleTimelineTrackHeaders, increaseTimelineTrackHeight, decreaseTimelineTrackHeight, resetTimelineTrackHeight
     case configureTimelineTrackHeaders
     case toggleTimelineRulerScrub, moveClipToTrack, importAudioIntoTrack
+    case stageMarkedCut, stageMarkedGain, stageNamedCuts, stageNamedGain
     case chooseStagedRoomTone, stageFindingCut, stageFindingRoomTone, stageFindingRepair, reviewStagedEdits
     case newSound, newProject, openDocument, saveDocument, saveAs, closeDocument, showSettings
     case playPause, play, pause, stop, stopAndReturn, rewind, fastForward, seekBackward, seekForward
@@ -233,6 +234,10 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .moveClipToTrack: "Move Clip to Track…"
         case .importAudioIntoTrack: "Import Audio into Track…"
         case .chooseStagedRoomTone: "Use Finding as Room Tone"
+        case .stageMarkedCut: "Stage Cut from Selection"
+        case .stageMarkedGain: "Stage Gain from Selection"
+        case .stageNamedCuts: "Stage Cuts from Named Ranges"
+        case .stageNamedGain: "Stage Gain from Named Ranges"
         case .stageFindingCut: "Stage Cut"
         case .stageFindingRoomTone: "Stage Room Tone Replacement"
         case .stageFindingRepair: "Stage Clipping Repair"
