@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 enum LayeredSound {
     struct Source: Codable, Sendable {
@@ -95,7 +96,8 @@ extension SoundDocument {
         let name = (editor.displayName as NSString).deletingPathExtension
         let base = recovered ?? (empty ? TimelineProject(sampleRate: editor.clip.sampleRate) :
             LayeredSound.project(from: editor.clip, name: name.isEmpty ? "Track 1" : name, defaults: editor.defaults))
-        let timeline = TimelineSession(speech: editor.speech.forAnotherEditor(), defaults: editor.defaults)
+        let preferences = ProjectPreferences()
+        let timeline = TimelineSession(speech: editor.speech.forAnotherEditor(using: preferences.defaults), preferences: preferences)
         timeline.load(base)
         if recovered == nil {
             timeline.selection = editor.selection
@@ -110,7 +112,7 @@ extension SoundDocument {
         timeline.documentAllowsEdits = { [weak self, weak timeline] in self?.timelineSession === timeline && timeline != nil }
         timeline.finishTrackPresentation = { [weak self, weak timeline] in
             guard let self, let timeline, self.timelineSession === timeline, timeline.trackDialog == nil,
-                  !timeline.busy, timeline.errorMessage == nil, timeline.revision == self.originalTimelineRevision,
+                  !timeline.busy, timeline.errorMessage == nil, timeline.revision == self.originalTimelineRevision && timeline.project.preferences == nil,
                   self.fileType != Self.projectType else { return }
             self.returnToWaveform(from: timeline)
         }
@@ -121,7 +123,7 @@ extension SoundDocument {
         }
         timeline.onChange = { [weak self, weak timeline] in
             guard let self, let timeline, self.timelineSession === timeline || self.dormantTimeline === timeline else { return }
-            let returnToWave = self.fileType != Self.projectType && timeline.revision == self.originalTimelineRevision
+            let returnToWave = self.fileType != Self.projectType && timeline.revision == self.originalTimelineRevision && timeline.project.preferences == nil
             self.projectSnapshot.withLock { $0 = returnToWave ? nil : timeline.project }
             if returnToWave, self.timelineSession != nil {
                 self.returnToWaveform(from: timeline)
@@ -140,7 +142,7 @@ extension SoundDocument {
 
     private func showTimeline(_ timeline: TimelineSession) {
         for owner in windowControllers {
-            (owner.window as? DocumentWindow)?.display(TimelineView(session: timeline), speech: timeline.speech, waveform: false)
+            (owner.window as? DocumentWindow)?.display(TimelineView(session: timeline).defaultAppStorage(timeline.defaults), speech: timeline.speech, waveform: false)
         }
         ApplicationActions.didChangeEditor(in: self)
     }

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Synchronization
 
 final class TimelineDocument: ConcurrentDocument {
@@ -104,10 +105,10 @@ final class TimelineDocument: ConcurrentDocument {
     }
 
     override func makeWindowControllers() {
-        let timeline = TimelineSession()
+        let timeline = TimelineSession(preferences: ProjectPreferences())
         if snapshot.withLock({ $0 == nil }) { timeline.load(DocumentDefaults.newProject(in: newProjectDefaults)) }
         attach(timeline)
-        addWindowController(DocumentWindow.controller(for: TimelineView(session: timeline), speech: timeline.speech, waveform: false))
+        addWindowController(DocumentWindow.controller(for: TimelineView(session: timeline).defaultAppStorage(timeline.defaults), speech: timeline.speech, waveform: false))
     }
 
     func attach(_ timeline: TimelineSession) {

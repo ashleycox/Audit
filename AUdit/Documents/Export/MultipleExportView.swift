@@ -165,7 +165,8 @@ struct MultipleExportView: View {
             else if let editor = (document as? SoundDocument)?.session, editor.playbackOrigin != nil { editor.halt() }
         }
         let options = MultipleExportOptions(source: source, name: name, initial: initial,
-                                            folder: document?.fileURL?.deletingLastPathComponent(), previewPlayback: preview,
+                                            folder: document?.fileURL?.deletingLastPathComponent(),
+                                            defaults: document?.activeTimeline?.defaults ?? .standard, previewPlayback: preview,
                                             sourceNavigation: DeliverySourceNavigation(document: document))
         let panel = NSPanel(contentRect: .init(x: 0, y: 0, width: 660, height: 600),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)

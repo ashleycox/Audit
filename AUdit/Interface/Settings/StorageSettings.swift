@@ -99,7 +99,11 @@ struct StorageSettings: View {
                         // Update the live NSDocumentController as well as the persisted value.
                         // Autosave scheduling already in use should see the same supported
                         // interval.
-                        .onChange(of: delay) { NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay))) }
+                        .onChange(of: delay) {
+                            if defaults === UserDefaults.standard {
+                                NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay)))
+                            }
+                        }
                     Picker("Keep archived take backups", selection: $days) {
                         Text("Indefinitely").tag(0)
                         ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }

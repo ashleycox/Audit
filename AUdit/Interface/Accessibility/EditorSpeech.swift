@@ -52,8 +52,8 @@ enum EditorTime {
 
     // Share the preference source and announcement sink, but give the new editor independent
     // hold and throttling state.
-    func forAnotherEditor() -> EditorSpeech {
-        EditorSpeech(defaults: defaults, now: now, voiceOverEnabled: voiceOverEnabled, post: post)
+    func forAnotherEditor(using store: UserDefaults? = nil) -> EditorSpeech {
+        EditorSpeech(defaults: store ?? defaults, now: now, voiceOverEnabled: voiceOverEnabled, post: post)
     }
 
     func read(_ title: String, frames: Int, rate: Double, contextFrame: Int? = nil) {

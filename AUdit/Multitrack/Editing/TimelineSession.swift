@@ -123,6 +123,8 @@ final class TimelineSession {
     @ObservationIgnored var onCaptureInOpenUndoGroup: (() -> Void)?
     @ObservationIgnored let pausedWinding = PausedWinding()
     @ObservationIgnored let transport: any TimelinePlayback
+    @ObservationIgnored let preferences: ProjectPreferences?
+    @ObservationIgnored var projectSettings: SettingsWindowController?
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let speech: EditorSpeech
     @ObservationIgnored let recorder = RecordingSession()
@@ -154,14 +156,23 @@ final class TimelineSession {
     @ObservationIgnored var revisionDidChange: (() -> Void)?
     var revision = UUID() { didSet { revisionDidChange?() } }
     @ObservationIgnored var recoveryFolders: Set<URL> = []
-    init(speech: EditorSpeech? = nil, defaults: UserDefaults = .standard, transport: any TimelinePlayback = AudioTransport(),
+    init(speech: EditorSpeech? = nil, defaults: UserDefaults = .standard, transport: (any TimelinePlayback)? = nil,
+         preferences: ProjectPreferences? = nil,
          prepareLead: @escaping RecordingLeadIn.Preparation = RecordingLeadIn.preparation,
          finishCapture: @escaping @Sendable (isolated RecordingSession) async throws -> CaptureResult = { try await $0.finish() }) {
+        self.preferences = preferences
+        let defaults = preferences?.defaults ?? defaults
         self.defaults = defaults
-        self.transport = transport
+        self.transport = transport ?? AudioTransport(defaults: defaults)
         self.speech = speech ?? EditorSpeech(defaults: defaults)
         self.prepareLead = prepareLead
         self.finishCapture = finishCapture
+        preferences?.changed = { [weak self] data in
+            guard let self, project.preferences != data else { return }
+            project.preferences = data
+            onChange?()
+            analysisDocument?.updateChangeCount(.changeDone)
+        }
         self.speech.positionContext = { [weak self] frame, field in self?.spokenContext(at: frame, field: field) }
     }
 
@@ -252,6 +263,7 @@ final class TimelineSession {
         previousTimelineViewport = nil
         trackSelectionAnchor = nil
         passageChannel = .both
+        preferences?.load(snapshot.preferences)
         project = snapshot
         checkPlugins(force: true)
         revision = UUID()
@@ -285,7 +297,18 @@ final class TimelineSession {
         }
     }
 
+    func showProjectSettings() {
+        guard let preferences else { return }
+        let controller = projectSettings ?? SettingsWindowController(defaults: defaults, project: preferences)
+        projectSettings = controller
+        controller.window?.subtitle = analysisDocument?.displayName ?? "Untitled Project"
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
     func close() {
+        projectSettings?.close()
+        projectSettings = nil
         meterRead?.cancel()
         pluginCheck?.cancel()
         closeLiveEditors()
@@ -345,6 +368,7 @@ final class TimelineSession {
     @discardableResult private func install(_ next: TimelineProject, action: String, restoring cursor: EditPosition?) -> Bool {
         let old = project
         var next = next
+        next.preferences = old.preferences
         // Coordinates belong to the captured arrangement. An unrelated edit
         // preserves that review as a checkpoint instead of silently rebasing it.
         if cursor == nil, next.appliedReview == old.appliedReview {

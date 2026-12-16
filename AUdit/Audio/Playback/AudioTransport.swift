@@ -200,7 +200,11 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         let output = PlaybackOutput.shared
         output.attach(player)
         output.refreshChannelMode()
-        let listening = usesListeningMode ? output.channelRouting : nil
+        // Volume and balance are shared. A project can audition a different
+        // channel pair or fold-down without changing another window's output.
+        let routing = defaults === UserDefaults.standard ? output.channelRouting :
+            PlaybackChannelRouting(PlaybackChannelMode(rawValue: defaults.integer(forKey: PlaybackChannelMode.key)) ?? .stereo)
+        let listening = usesListeningMode ? routing : nil
         self.player = player
         let queue = PlaybackQueue(player: player)
         self.queue = queue

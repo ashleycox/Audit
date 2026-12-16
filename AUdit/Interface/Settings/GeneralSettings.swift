@@ -3,6 +3,7 @@ import SwiftUI
 struct GeneralSettings: View {
     let defaults: UserDefaults
     let shortcuts: ShortcutStore
+    var includesShortcuts = true
     @AppStorage("launchAction") private var launch = "sound"
     // Startup determines which document to open, while the initial focus preference
     // determines the first responder when a document window is shown.
@@ -24,9 +25,11 @@ struct GeneralSettings: View {
                 Text("First available control").tag("first")
             }
             Toggle("Warn before saving a layered sound as a mix", isOn: $warnLayers)
-            Toggle("Warn about VoiceOver shortcut conflicts", isOn: Binding(get: {
+            if includesShortcuts {
+                Toggle("Warn about VoiceOver shortcut conflicts", isOn: Binding(get: {
                 shortcuts.warnAboutVoiceOverShortcuts
             }, set: { shortcuts.warnAboutVoiceOverShortcuts = $0 }))
+            }
             LabeledContent("Warnings") {
                 Button("Reset Warnings") {
                     WarningPreference.reset(in: defaults, shortcuts: shortcuts)

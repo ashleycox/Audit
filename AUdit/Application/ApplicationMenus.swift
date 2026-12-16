@@ -85,6 +85,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add([.importReplace, .importCreate], to: submenu("Import", in: file))
         add([.openDocument, .openURL, .openRecentDocument, .clearRecentDocuments], to: file)
         file.addItem(.separator()); add([.closeDocument, .closeAllDocuments, .saveDocument, .saveAs, .saveProjectAs, .saveAllDocuments, .fileInformation], to: file)
+        command(.projectSettings, in: file)
         command(.exportSound, in: file)
         command(.exportSelection, in: file)
         command(.exportTracks, in: file)

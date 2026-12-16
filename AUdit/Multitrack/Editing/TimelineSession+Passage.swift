@@ -71,7 +71,7 @@ extension TimelineSession {
     }
 
     @discardableResult
-    func performPassageCommand(_ command: EditorCommand, in parent: NSWindow? = NSApp.mainWindow, defaults: UserDefaults = .standard) -> Bool {
+    func performPassageCommand(_ command: EditorCommand, in parent: NSWindow? = NSApp.mainWindow, defaults: UserDefaults? = nil) -> Bool {
         guard canProcessPassage(command) == true else { return false }
         switch command {
         case .editLeftChannel: passageChannel = .left
@@ -82,7 +82,7 @@ extension TimelineSession {
                 try AudioClip.silence(frames: $0.frameCount, sampleRate: $0.sampleRate, channels: $0.channelCount)
             }
         case .copy: copyPassageChannels()
-        default: openPassage(command, in: parent, defaults: defaults)
+        default: openPassage(command, in: parent, defaults: defaults ?? self.defaults)
         }
         return true
     }

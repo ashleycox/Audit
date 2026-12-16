@@ -26,7 +26,8 @@ import SwiftUI
     static func model(_ document: NSDocument) -> AnalysisWorkspace {
         let key = ObjectIdentifier(document)
         if let existing = shared.editors[key] { existing.synchronize(); return existing }
-        let model = AnalysisWorkspace(document: document)
+        let defaults = document.activeTimeline?.defaults ?? .standard
+        let model = AnalysisWorkspace(document: document, defaults: defaults, transport: AudioTransport(defaults: defaults))
         shared.editors[key] = model
         return model
     }

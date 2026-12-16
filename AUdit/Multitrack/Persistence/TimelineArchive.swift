@@ -23,6 +23,7 @@ enum TimelineArchive {
         var attachedAnalysis: ProjectAnalysis?
         var keepsEditHistory: Bool?
         var appliedReview: UUID?
+        var preferences: Data?
         var review: ProjectEditReview?
         var reviewVersions: [ProjectEditReview.Version]?
         var media: [UUID: TimelineMediaRequirement]?
@@ -39,6 +40,7 @@ enum TimelineArchive {
         project.attachedAnalysis = manifest.attachedAnalysis
         project.keepsEditHistory = manifest.keepsEditHistory ?? false
         project.appliedReview = manifest.appliedReview
+        project.preferences = manifest.preferences
         project.review = manifest.review
         project.reviewVersions = manifest.reviewVersions ?? []
         var verified = [UUID: ArchivedTimelineMedia.Entry]()
@@ -152,7 +154,7 @@ enum TimelineArchive {
                                 folders: project.folders, originalSound: project.originalSound,
                                 programmeClock: project.programmeClock, attachedAnalysis: project.attachedAnalysis,
                                 keepsEditHistory: project.keepsEditHistory ? true : nil,
-                                appliedReview: project.appliedReview, review: project.review, reviewVersions: project.reviewVersions.isEmpty ? nil : project.reviewVersions,
+                                appliedReview: project.appliedReview, preferences: project.preferences, review: project.review, reviewVersions: project.reviewVersions.isEmpty ? nil : project.reviewVersions,
                                 media: media)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

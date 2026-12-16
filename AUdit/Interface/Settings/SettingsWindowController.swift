@@ -42,7 +42,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     @MainActor @ViewBuilder func content(defaults: UserDefaults, shortcuts: ShortcutStore) -> some View {
         switch self {
-        case .general: GeneralSettings(defaults: defaults, shortcuts: shortcuts)
+        case .general: GeneralSettings(defaults: defaults, shortcuts: shortcuts, includesShortcuts: defaults === UserDefaults.standard)
         case .analysis: AnalysisSettings().defaultAppStorage(defaults)
         case .editing: EditingSettings()
         case .transport: TransportSettings()
@@ -71,11 +71,25 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     weak var window: NSWindow?
     @ObservationIgnored private(set) var revealTask: Task<Void, Never>?
     @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
-    init(defaults: UserDefaults) {
+    let project: ProjectPreferences?
+    var panes: [SettingsPane] { SettingsPane.allCases.filter { project == nil || $0 != .shortcuts } }
+    var title: String { project == nil ? pane.title : "Project Settings — " + pane.title }
+
+    func includes(_ entry: SettingEntry) -> Bool {
+        project == nil || (entry.pane != .shortcuts && entry.key != WarningPreference.voiceOverShortcut.rawValue)
+    }
+
+    func changed(_ entry: SettingEntry) -> Bool {
+        project?.overrides(entry) ?? entry.changed(in: defaults, shortcuts: shortcuts)
+    }
+
+    init(defaults: UserDefaults, project: ProjectPreferences? = nil) {
+        self.project = project
         SpeechEvent.migrate(in: defaults)
         self.defaults = defaults
         shortcuts = defaults === UserDefaults.standard ? .shared : ShortcutStore(defaults: defaults)
         pane = defaults.string(forKey: "lastSettingsPane").flatMap(SettingsPane.init) ?? .editing
+        if project != nil, pane == .shortcuts { pane = .editing }
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.revision += 1 }
         }
@@ -86,10 +100,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
 
     func show(_ pane: SettingsPane, setting: SettingEntry? = nil) {
+        guard panes.contains(pane) else { return }
         self.pane = pane
         defaults.set(pane.rawValue, forKey: "lastSettingsPane")
         guard let window else { return }
-        window.title = pane.title
+        window.title = title
         revealTask?.cancel()
         revealTask = Task { @MainActor [weak window] in
             guard let window, !Task.isCancelled else { return }
@@ -162,6 +177,12 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     // Reset the option's own encoder value when possible. Clearing an entire encoder record
     // for one field would also lose the other defaults.
     func reset(_ entries: [SettingEntry]) {
+        if let project {
+            project.reset(entries)
+            revision += 1
+            resetRevision += 1
+            return
+        }
         for entry in entries {
             if let format = entry.encoder, let option = entry.option {
                 var settings = EncoderSettings.defaults(for: format, in: defaults)
@@ -190,11 +211,11 @@ private struct SettingsContent: View {
 
     private var entries: [SettingEntry] {
         _ = model.revision
-        return SettingEntry.catalogue(in: model.defaults)
+        return SettingEntry.catalogue(in: model.defaults).filter { model.includes($0) }
     }
     private var filtering: Bool { model.changedOnly || !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
     private var results: [SettingEntry] {
-        entries.filter { $0.matches(model.query) && (!model.changedOnly || $0.changed(in: model.defaults, shortcuts: model.shortcuts)) }
+        entries.filter { $0.matches(model.query) && (!model.changedOnly || model.changed($0)) }
     }
     var body: some View {
         HStack(spacing: 0) {
@@ -221,7 +242,7 @@ private struct SettingsContent: View {
                                 }.buttonStyle(.plain).accessibilityIdentifier("search." + entry.key)
                             }
                         } else {
-                            ForEach(SettingsPane.allCases) { pane in
+                            ForEach(model.panes) { pane in
                                 Button { model.show(pane) } label: {
                                     HStack(spacing: 8) {
                                         Image(systemName: pane.symbol).frame(width: 20)
@@ -244,8 +265,11 @@ private struct SettingsContent: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 HStack {
+                    if model.project != nil {
+                        Text("Reset to use AUdit settings.").foregroundStyle(.secondary)
+                    }
                     Spacer()
-                    let changed = entries.filter { $0.pane == model.pane && $0.changed(in: model.defaults, shortcuts: model.shortcuts) }
+                    let changed = entries.filter { $0.pane == model.pane && model.changed($0) }
                     Menu("Reset Setting") {
                         ForEach(changed) { entry in Button(entry.label) { model.reset([entry]) } }
                     }.fixedSize().disabled(changed.isEmpty)
@@ -263,14 +287,14 @@ private struct SettingsContent: View {
     let navigation: SettingsNavigation
     var selectedPane: SettingsPane { navigation.pane }
 
-    init(defaults: UserDefaults = .standard) {
-        navigation = SettingsNavigation(defaults: defaults)
+    init(defaults: UserDefaults = .standard, project: ProjectPreferences? = nil) {
+        navigation = SettingsNavigation(defaults: defaults, project: project)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         super.init(window: window)
         navigation.window = window
         window.identifier = .init("AUdit.Surface.AUdit Settings")
-        window.title = navigation.pane.title
+        window.title = navigation.title
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         let host = NSHostingController(rootView: SettingsContent(model: navigation))

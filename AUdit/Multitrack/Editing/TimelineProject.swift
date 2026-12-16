@@ -180,6 +180,7 @@ struct TimelineProject: Sendable {
     var attachedAnalysis: ProjectAnalysis?
     var keepsEditHistory = false
     var appliedReview: UUID?
+    var preferences: Data?
     var review: ProjectEditReview?
     var reviewVersions: [ProjectEditReview.Version] = []
     let archivedMedia = ArchivedTimelineMedia()
