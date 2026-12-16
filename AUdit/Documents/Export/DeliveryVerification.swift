@@ -201,6 +201,10 @@ enum DeliveryVerification {
     private static func markers(in clip: AudioClip, at url: URL, encoding: AudioEncoding) throws -> [AudioClip.Cue]? {
         switch encoding {
         case .wave, .aiff: return try ContainerMarkers.read(url).cues
+        case .aac, .alac, .mp3:
+            let tags = try EncodedFileMetadata.read(url, encoding: encoding)
+            let chapters = try AudioChapters.read(tags, encoding: encoding)
+            return AudioChapters.cues(chapters, encoding: encoding, rate: clip.sampleRate, frames: clip.frameCount)
         case .flac:
             guard let format = clip.sourceFormat else { return clip.cuePoints }
             let tags = format.containerTags

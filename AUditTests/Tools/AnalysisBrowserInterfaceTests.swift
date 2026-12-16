@@ -23,6 +23,7 @@ import Testing
             model = AnalysisWorkspace(document: document, defaults: defaults, transport: preview)
             window = NSWindow(contentViewController: ShortcutSurface.hosting(AnalysisBrowser(model: model).defaultAppStorage(defaults)))
             window.isReleasedWhenClosed = false
+            window.title = "Audio Analysis"
             window.setContentSize(.init(width: 580, height: 460))
         }
 
@@ -37,9 +38,12 @@ import Testing
         func action(_ identifier: String, _ verb: String = "Activate") throws -> InterfaceShortcuts.Action {
             window.contentView?.layoutSubtreeIfNeeded()
             let actions = InterfaceShortcuts().controls(in: window)
-            return try #require(actions.first {
+            let action = try #require(actions.first {
                 ShortcutTarget(id: $0.target.id)?.title.hasSuffix(" › " + identifier + " — " + verb) == true
             }, "Missing \(identifier) (\(verb)).")
+            let published = AnalysisBrowser.editingTargets.union(AnalysisBrowser.measurementShortcutTargets)
+            #expect(published.contains(action.target), "Undiscoverable \(action.target.title)")
+            return action
         }
 
         func snapshot(_ name: String, revealCaptionBounds: Bool = false) throws {

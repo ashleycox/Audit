@@ -101,6 +101,9 @@ enum AudioFiles {
         if let encoding = try? inferredEncoding(url, clip: clip) {
             let tags = try EncodedFileMetadata.read(url, encoding: encoding)
             clip.sourceFormat?.containerTags.merge(tags) { _, new in new }
+            if let chapters = try? AudioChapters.read(tags, encoding: encoding), !chapters.isEmpty {
+                clip.cuePoints = AudioChapters.cues(chapters, encoding: encoding, rate: clip.sampleRate, frames: clip.frameCount)
+            }
         }
         return clip
     }
@@ -124,7 +127,7 @@ enum AudioFiles {
            encoding != .flac || FLACDiscLayout.metadata(for: clip).losesSheet {
             changes.append(flacCueSheetWarning)
         }
-        if !clip.cuePoints.isEmpty && ![.wave, .aiff, .flac].contains(encoding) {
+        if !clip.cuePoints.isEmpty && ![.wave, .aiff, .flac, .aac, .alac, .mp3].contains(encoding) {
             changes.append("This export will omit the document’s markers.")
         }
         return changes.isEmpty ? nil : changes.joined(separator: " ")
@@ -269,6 +272,8 @@ enum AudioFiles {
                 || ([AudioEncoding.opus, .vorbis].contains(encoding) && clip.sourceFormat?.containerTags["Ogg comments"] != nil)) {
             try EmbeddedSoundInfo.removeArtwork(from: staging)
         }
+        let writtenCues = try EncodedFileMetadata.writeChapters(clip, to: staging, encoding: encoding)
+        if encoding == .aac { try EncodedFileMetadata.setAACPresentation(staging, frames: clip.frameCount, rate: clip.sampleRate) }
         if encoding == .vorbis || encoding == .opus {
             let format = try OggCodec.format(of: staging)
             let duration = Double(clip.frameCount) / clip.sampleRate
@@ -302,12 +307,16 @@ enum AudioFiles {
             if !allowingCueSheetReplacement, try discReplacementNeedsConsent(at: url, with: clip, encoding: encoding) {
                 throw CueSheetReplacementRequiresConfirmation()
             }
+            // Attaching ranges and checking disc metadata can outlast a
+            // cancellation request. Check again at the publication boundary.
+            try Task.checkCancellation()
             _ = try manager.replaceItemAt(url, withItemAt: staging)
         } else {
+            try Task.checkCancellation()
             try manager.moveItem(at: staging, to: url)
         }
         return WrittenFormat(sampleRate: clip.sampleRate, channels: clip.channelCount, frames: clip.frameCount,
-                             cues: clip.cuePoints, identity: identity,
+                             cues: writtenCues, identity: identity,
                              speakers: clip.channelCount > 2 ? StereoDownmix.labels(clip) : nil,
                              broadcastReference: tags["bext"] == nil ? nil : clip.sourceFormat?.broadcastReference,
                              xmlReference: tags["iXML"] == nil ? nil : clip.sourceFormat?.xmlReference)

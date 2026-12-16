@@ -127,7 +127,11 @@ enum SoundFileTools {
             // Check the accumulated timeline length before placing markers or concatenating another
             // source.
             guard clip.frameCount <= Int.max - origin else { throw AudioEditError.invalidRange }
-            if addCues { markers.append(.init(frame: origin, name: url.deletingPathExtension().lastPathComponent)) }
+            // A chapter at the input start already marks the join. Avoid
+            // generating a second, unrepresentable chapter at the same time.
+            if addCues && !clip.cuePoints.contains(where: { $0.frame == 0 }) {
+                markers.append(.init(frame: origin, name: url.deletingPathExtension().lastPathComponent))
+            }
             markers += clip.cuePoints.map { .init(frame: origin + $0.frame, name: $0.name) }
             for start in stride(from: 0, to: clip.frameCount, by: 8192) {
                 try Task.checkCancellation()

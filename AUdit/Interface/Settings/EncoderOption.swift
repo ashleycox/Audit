@@ -63,7 +63,7 @@ struct EncoderOption: Identifiable {
             })
         }
         fields.append(.init("encoder.includeArtwork", "Include cover artwork", \.includeArtwork, aliases: "image album art", display: flag))
-        if [.wave, .aiff, .flac].contains(encoding) {
+        if [.wave, .aiff, .flac, .aac, .alac, .mp3].contains(encoding) {
             fields.append(.init("encoder.includeCues", "Include markers", \.includeCues, aliases: "markers", display: flag))
         }
         return fields

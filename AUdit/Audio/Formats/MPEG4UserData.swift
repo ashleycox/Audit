@@ -50,7 +50,11 @@ enum MPEG4UserData {
         } else {
             elements.append(replacingList(in: generated, parts: try metaChildren(generated), items: technical))
         }
-        return Box("udta", concatenate(elements)).encoded
+        // Core Audio only honours the encoder delay and remainder when
+        // meta precedes chpl. Keep those atoms together even for a source
+        // with chapters but no other user-supplied tags.
+        let ordered = elements.filter { $0.isType("meta") } + elements.filter { !$0.isType("meta") }
+        return Box("udta", concatenate(ordered)).encoded
     }
 
     private static func isTechnical(_ item: Box) throws -> Bool {
@@ -93,5 +97,48 @@ enum MPEG4UserData {
             position = next
         }
         return result
+    }
+}
+
+extension MPEG4UserData {
+    /// Nero chpl version 1 uses a 100 ns clock and length-prefixed UTF-8.
+    /// A version 0 box lacks the four reserved bytes before the count.
+    static func chapters(in tag: Data) throws -> [AudioChapters.Chapter] {
+        guard let user = try boxes(tag).first(where: { $0.isType("udta") }),
+              let data = try boxes(user.payload).first(where: { $0.isType("chpl") })?.payload else { return [] }
+        guard let version = data.first, version <= 1 else { throw AudioEditError.invalidFormat }
+        var position = version == 1 ? 8 : 4
+        guard position < data.count else { throw AudioEditError.invalidFormat }
+        let count = data[position]
+        position += 1
+        var result = [AudioChapters.Chapter]()
+        for _ in 0..<count {
+            guard data.count - position >= 9 else { throw AudioEditError.invalidFormat }
+            let time = data[position..<(position + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+            let length = Int(data[position + 8])
+            position += 9
+            guard length <= data.count - position else { throw AudioEditError.invalidFormat }
+            let title = String(decoding: data[position..<(position + length)], as: UTF8.self)
+            result.append(.init(time: time, title: title))
+            position += length
+        }
+        return result
+    }
+
+    static func replacingChapters(_ tag: Data?, with chapters: [AudioChapters.Chapter]) throws -> Data {
+        let existing = try tag.flatMap { try boxes($0).first(where: { $0.isType("udta") }) }
+        var children = try boxes(existing?.payload ?? Data()).filter { !$0.isType("chpl") }
+        if !chapters.isEmpty {
+            guard let count = UInt8(exactly: chapters.count) else { throw AudioEditError.invalidParameter }
+            var data = Data([1, 0, 0, 0, 0, 0, 0, 0, count])
+            for chapter in chapters {
+                guard let length = UInt8(exactly: chapter.title.utf8.count) else { throw AudioEditError.invalidParameter }
+                data += withUnsafeBytes(of: chapter.time.bigEndian) { Data($0) }
+                data.append(length)
+                data += Data(chapter.title.utf8)
+            }
+            children.append(Box("chpl", data))
+        }
+        return Box("udta", concatenate(children)).encoded
     }
 }

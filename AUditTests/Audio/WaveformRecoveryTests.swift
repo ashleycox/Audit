@@ -105,7 +105,7 @@ import Testing
         restored.confirmAudioReplacement = { url, _, encoding, notice, encoder, copy in
             #expect(url.standardizedFileURL == source.standardizedFileURL && encoding == .mp3 && copy == nil)
             #expect(encoder?.bitrate == 160_000 && encoder?.mp3Mode == .constant)
-            #expect(notice?.contains("lossy") == true && notice?.contains("markers") == true)
+            #expect(notice?.contains("lossy") == true && notice?.contains("omit") == false)
             confirmed = true
             return false
         }
@@ -114,7 +114,7 @@ import Testing
         #expect(confirmed)
         let saved = try AudioFiles.read(source)
         #expect(try EncoderSettings.source(at: source, clip: saved).bitrate == 160_000)
-        #expect(saved.cuePoints.isEmpty)
+        #expect(saved.cuePoints == [.init(frame: 1024, name: "Breath")])
         #expect(try Data(contentsOf: source) != original)
     }
 

@@ -211,7 +211,7 @@ extension ExportPlan {
         default: break
         }
         fields += [options.includeTags ? "Include tags" : "Omit tags", options.includeArtwork ? "Include artwork" : "Omit artwork"]
-        if [.wave, .aiff, .flac].contains(options.encoding) { fields.append(options.includeCues ? "Include markers" : "Omit markers") }
+        if [.wave, .aiff, .flac, .aac, .alac, .mp3].contains(options.encoding) { fields.append(options.includeCues ? "Include markers" : "Omit markers") }
         return fields.joined(separator: ", ")
     }
 

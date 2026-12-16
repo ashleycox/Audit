@@ -17,6 +17,29 @@ struct AnalysisBrowser: View {
             ShortcutTarget(kind: "control", context: "Audio Analysis", name: $0.key, action: "Focus", label: $0.value)
         })
 
+    // Register even the controls which only appear once captions, tracks
+    // or findings exist. Runtime dispatch still checks the actual control.
+    static let editingTargets = Set([
+        ("analysis.source", "Source"), ("analysis.channel", "Channels"), ("analysis.file", "Analysis File"),
+        ("analysis.method", "Analysis"), ("analysis.markedOnly", "Marked range"),
+        ("analysis.run", "Run"), ("analysis.cancel", "Cancel"), ("analysis.stop", "Stop Audition"),
+        ("analysis.measureQuality", "Measure Recording Quality"), ("analysis.filter", "Show"),
+        ("analysis.nameFinding", "Name Finding…"),
+        ("analysis.audition", "Audition"), ("analysis.move", "Move Playhead"),
+        ("analysis.selectRange", "Select Range"), ("analysis.brackets", "Edit Range"),
+        ("analysis.addCue", "Add Marker"), ("analysis.cues", "Add Markers"), ("analysis.clearFilters", "Clear Filters"),
+        ("analysis.captionTranscribe", "Transcribe Speech"), ("analysis.captionRecogniseSounds", "Recognise Sounds"),
+        ("analysis.captionTranscribeTracks", "Transcribe Selected Tracks"), ("analysis.generateCaptions", "Generate Captions"),
+        ("caption.follow", "Follow playback"), ("caption.alternatives", "Alternative wording"),
+        ("caption.exportLanguage", "Export language"), ("caption.audition", "Audition Caption"),
+        ("caption.translate", "Translate Captions"), ("caption.export", "Export Captions"), ("caption.setBounds", "Set Bounds")
+    ].map { ShortcutTarget(kind: "control", context: "Audio Analysis", name: $0.0, action: "Activate", label: $0.1) })
+        .union(["analysis.topic": "Topic to find", "analysis.find": "Find words or filter findings", "analysis.findings": "Analysis findings",
+                "caption.original": "Original caption", "caption.translation": "Translation",
+                "caption.startFrame": "Start frame", "caption.endFrame": "End frame"].map {
+            ShortcutTarget(kind: "control", context: "Audio Analysis", name: $0.key, action: "Focus", label: $0.value)
+        })
+
     @Bindable var model: AnalysisWorkspace
     @State private var naming: AnalysisFinding?
     @State private var newName = ""

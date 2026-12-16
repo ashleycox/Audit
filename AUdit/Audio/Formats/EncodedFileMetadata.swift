@@ -400,3 +400,121 @@ enum EncodedFileMetadata {
         _ = try manager.replaceItemAt(url, withItemAt: rewritten)
     }
 }
+
+extension EncodedFileMetadata {
+    /// Write chapters after generic tag and artwork updates. Those writers
+    /// may replace the container's tag area. Reopen and compare before the
+    /// normal atomic publication step can touch the destination.
+    static func writeChapters(_ clip: AudioClip, to file: URL, encoding: AudioEncoding) throws -> [AudioClip.Cue] {
+        guard encoding.chapterScale != nil else { return clip.cuePoints }
+        return try writeChapters(clip.cuePoints, frames: clip.frameCount, rate: clip.sampleRate, to: file, encoding: encoding)
+    }
+
+    /// Packet copies have no decoded AudioClip. Use the same chapter
+    /// quantisation and validation for both export paths.
+    static func writeChapters(_ cues: [AudioClip.Cue], frames: Int, rate: Double,
+                              to file: URL, encoding: AudioEncoding) throws -> [AudioClip.Cue] {
+        let chapters = try AudioChapters.timeline(cues, frames: frames, rate: rate, encoding: encoding)
+        let tags = try read(file, encoding: encoding)
+        let prior = try AudioChapters.read(tags, encoding: encoding)
+        if chapters != prior {
+            switch encoding {
+            case .mp3:
+                let old = tags["ID3v2"]
+                let replacement = try ID3Chapters(old).replacing(with: chapters, frames: frames, rate: rate)
+                try rewrite(file) { input, output, size in
+                    try output.write(contentsOf: replacement)
+                    let start = UInt64(old?.count ?? 0)
+                    guard start <= size else { throw AudioEditError.invalidFormat }
+                    try input.seek(toOffset: start)
+                    try copy(input, length: size - start, to: output)
+                }
+            case .aac, .alac:
+                let data = try MPEG4UserData.replacingChapters(tags["udta"], with: chapters)
+                try apply(["udta": data], to: file, encoding: encoding)
+            default: break
+            }
+            guard try AudioChapters.read(read(file, encoding: encoding), encoding: encoding) == chapters else {
+                throw AudioEditError.unsupportedEncoding("The encoder did not preserve chapter names and times.")
+            }
+        }
+        return AudioChapters.cues(chapters, encoding: encoding, rate: rate, frames: frames)
+    }
+}
+
+extension EncodedFileMetadata {
+    /// A newly encoded, single-track M4A can describe its audible interval
+    /// twice. Apple readers use iTunSMPB. Readers using the ISO movie clock
+    /// need an edit list and the presentation duration in mvhd and tkhd.
+    /// Leave the media clock and the original packet durations untouched.
+    static func setAACPresentation(_ url: URL, frames: Int, rate: Double) throws {
+        guard frames > 0, let duration = UInt32(exactly: frames), let scale = UInt32(exactly: rate) else { return }
+        let stream = try PacketStream(url)
+        guard stream.valid == frames, let delay = Int32(exactly: stream.delay) else {
+            throw ToolFailure.problem("AAC padding did not preserve the selected length. Choose WAV or Apple Lossless.")
+        }
+        let file = try FileHandle(forUpdating: url)
+        defer { try? file.close() }
+        let length = try file.seekToEnd()
+        guard let movie = try atoms(file, in: 0..<length).first(where: { $0.type == "moov" }) else {
+            throw AudioEditError.unreadableAudio
+        }
+        func children(of atom: Atom) throws -> [Atom] {
+            try atoms(file, in: (atom.offset + atom.header)..<(atom.offset + atom.size))
+        }
+        let top = try children(of: movie)
+        guard top.filter({ $0.type == "trak" }).count == 1, let track = top.first(where: { $0.type == "trak" }),
+              let header = top.first(where: { $0.type == "mvhd" }) else { return }
+        let inner = try children(of: track)
+        guard !inner.contains(where: { $0.type == "edts" }), let tkhd = inner.first(where: { $0.type == "tkhd" }),
+              let media = inner.first(where: { $0.type == "mdia" }),
+              let mdhd = try children(of: media).first(where: { $0.type == "mdhd" }) else { return }
+
+        func field(_ atom: Atom, _ index: UInt64) throws -> UInt32 {
+            guard atom.size >= atom.header + index + 4 else { throw AudioEditError.invalidFormat }
+            return try bytes(file, at: atom.offset + atom.header + index, length: 4)
+                .reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        }
+        // Only emit the v0 form for which both timescales are the audio
+        // rate. Other clocks and very long media retain Apple timing.
+        guard movie.header == 8, track.header == 8, try field(header, 0) >> 24 == 0,
+              try field(tkhd, 0) >> 24 == 0, try field(mdhd, 0) >> 24 == 0,
+              try field(header, 12) == scale, try field(mdhd, 12) == scale,
+              let movieSize = UInt32(exactly: movie.size + 36),
+              let trackSize = UInt32(exactly: track.size + 36) else { return }
+        func number(_ value: UInt32) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
+        var edit = number(36) + Data("edts".utf8) + number(28) + Data("elst".utf8)
+        edit += number(0) + number(1) + number(duration) + number(UInt32(delay)) + number(65536)
+
+        // Append instead of shifting mdat. Even a large seek table can be
+        // copied in bounded chunks. Only this temporary file is modified.
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        try file.seek(toOffset: length)
+        func append(_ atom: Atom, durationIndex: UInt64? = nil) throws {
+            try input.seek(toOffset: atom.offset)
+            guard let durationIndex else { return try copy(input, length: atom.size, to: file) }
+            let position = atom.header + durationIndex
+            guard atom.size >= position + 4 else { throw AudioEditError.invalidFormat }
+            try copy(input, length: position, to: file)
+            try file.write(contentsOf: number(duration))
+            try input.seek(toOffset: atom.offset + position + 4)
+            try copy(input, length: atom.size - position - 4, to: file)
+        }
+        try file.write(contentsOf: number(movieSize) + Data("moov".utf8))
+        for child in top {
+            if child.type == "trak" {
+                try file.write(contentsOf: number(trackSize) + Data("trak".utf8))
+                for member in inner {
+                    if member.type == "tkhd" {
+                        try append(member, durationIndex: 20)
+                        try file.write(contentsOf: edit)
+                    } else { try append(member) }
+                }
+            } else { try append(child, durationIndex: child.type == "mvhd" ? 16 : nil) }
+        }
+        try file.seek(toOffset: movie.offset + 4)
+        try file.write(contentsOf: Data("free".utf8))
+        try file.close()
+    }
+}

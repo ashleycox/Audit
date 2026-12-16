@@ -19,6 +19,8 @@ struct FileProcessingView: View {
     @State private var editingStep: BatchStep?
     @State private var settings = EncoderSettings.defaults(for: .wave)
     @State private var addCues = true
+    @State private var trimInputs: [CompressedEdit.Source] = []
+    @State private var trimming = false
     @State private var mounted: [URL] = []
     @State private var recursive = true
     @State private var selectedDisc: URL?
@@ -101,6 +103,18 @@ struct FileProcessingView: View {
             ToolResults(job: job)
             HStack {
                 Spacer()
+                if merge {
+                    Button("Trim and Join…") {
+                        let inputs = files.map(\.url)
+                        job.run(count: 1) { work in
+                            work.activity = "Reading packet timing"
+                            let sources = try await CompressedEdit.inspect(inputs)
+                            try Task.checkCancellation()
+                            trimInputs = sources
+                            trimming = true
+                        }
+                    }.disabled(job.running || files.isEmpty)
+                }
                 Button(merge ? "Save Merged File…" : "Process to Folder…") {
                     if merge { chooseMergedFile() } else { chooseBatchFolder() }
                 }.keyboardShortcut(.defaultAction).disabled(job.running || files.count < (merge ? 2 : 1))
@@ -109,6 +123,10 @@ struct FileProcessingView: View {
         .padding(16).frame(minWidth: 420, minHeight: 340)
         .background(Color(nsColor: .windowBackgroundColor))
         .task { if disc { await refreshDiscs() } }
+        .sheet(isPresented: $trimming) {
+            CompressedEditView(entries: trimInputs.map(CompressedEditView.Entry.init), mark: addCues, job: job)
+                .shortcutScope(CompressedEditView.scope).interactiveDismissDisabled(job.running)
+        }
         .sheet(item: $editingStep) { step in
             BatchStepView(step: step) { result in
                 if let index = steps.firstIndex(where: { $0.id == result.id }) { steps[index] = result }

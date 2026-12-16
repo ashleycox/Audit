@@ -98,6 +98,8 @@ final class OriginalAudioFile: Sendable {
         try Task.checkCancellation()
         try checkSource()
         try beforePublishing?(stage)
+        // Preparing the final metadata can be interrupted even on a clone.
+        try Task.checkCancellation()
         if fm.fileExists(atPath: destination.path) { _ = try fm.replaceItemAt(destination, withItemAt: stage) }
         else { try fm.moveItem(at: stage, to: destination) }
     }

@@ -137,3 +137,101 @@ extension ProgrammeIntegrityTests {
         #expect(StereoDownmix.labels(read) == StereoDownmix.labels(selected))
     }
 }
+
+extension ProgrammeIntegrityTests {
+    @Test(arguments: [AudioEncoding.mp3, .aac, .alac])
+    func chapterTitlesAndPositionsSurviveExportAndCanBeOmitted(_ format: AudioEncoding) throws {
+        let samples = (0..<48000).map { Float(0.12 * sin(Double($0) * .pi / 64)) }
+        var audio = try AudioClip(samples: [samples], sampleRate: 48000)
+        audio.cuePoints = [.init(frame: 0, name: "Introduction"), .init(frame: 12345, name: "Café – 水"),
+                           .init(frame: 36000, name: "Finale")]
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "album." + format.fileExtension)
+        let written = try AudioFiles.write(audio, to: url, encoding: format)
+        let imported = try AudioFiles.read(url)
+        let expected = [0, format == .mp3 ? 12336 : 12345, 36000]
+        #expect(imported.frameCount == audio.frameCount)
+        #expect(imported.cueFrames == expected)
+        #expect(written.cues.map(\.frame) == expected)
+        #expect(imported.cuePoints.map(\.name) == audio.cuePoints.map(\.name))
+        if let directory = ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] {
+            let name = "chapter-" + format.rawValue + "." + format.fileExtension
+            let path = URL(filePath: directory).appending(path: name)
+            try Data(contentsOf: url).write(to: path, options: .atomic)
+        }
+        var options = EncoderSettings(encoding: format)
+        options.includeCues = false
+        try AudioFiles.write(imported, to: url, settings: options)
+        #expect(try AudioFiles.read(url).cuePoints.isEmpty)
+    }
+
+    @Test func chapterCollisionRefusesPublicationAndPreservesPreviousFile() throws {
+        var audio = try AudioClip.silence(frames: 48000, sampleRate: 48000, channels: 1)
+        audio.cuePoints = [.init(frame: 0, name: "A"), .init(frame: 1, name: "B")]
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mp3")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let known = Data("previous contents".utf8)
+        try known.write(to: file)
+        #expect(throws: AudioEditError.self) { try AudioFiles.write(audio, to: file, encoding: .mp3) }
+        #expect(try Data(contentsOf: file) == known)
+    }
+
+    @Test func malformedChapterLengthsAreBounded() throws {
+        let encoded = try ID3Chapters(nil).replacing(with: [.init(time: 0, title: "One")], frames: 8000, rate: 8000)
+        for count in 11..<20 { #expect(throws: AudioEditError.self) { try ID3Chapters(Data(encoded.prefix(count))) } }
+        var corrupt = try MPEG4UserData.replacingChapters(nil, with: [.init(time: 0, title: "A")])
+        corrupt[corrupt.count - 2] = 250
+        #expect(throws: AudioEditError.self) { try MPEG4UserData.chapters(in: corrupt) }
+    }
+}
+
+extension ProgrammeIntegrityTests {
+    enum PublicationFault: CaseIterable, Sendable { case diskFull, missingDrive, cancelled }
+
+    /// Inject faults after the staged file is complete. At this point the save
+    /// may have spent a long time validating audio and attaching marker data.
+    /// Reopen the last good file with an uncancelled task after every failure.
+    @Test(arguments: PublicationFault.allCases, [true, false])
+    func failedPublicationPreservesSamplesMarkersAndOrigin(_ fault: PublicationFault, originalCopy: Bool) async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let saved = folder.appending(path: "Last good.wav")
+        let input = folder.appending(path: "Replacement.wav")
+        let frames = 8192
+        let samples = (0..<frames).map { Float(($0 % 31) - 15) / 32 }
+        var recording = try AudioClip(samples: [samples, samples.reversed().map { $0 }], sampleRate: 48_000)
+        recording.cuePoints = [.init(frame: 48, name: "Sync")]
+        try AudioFiles.write(recording, to: saved, settings: .init(encoding: .wave, broadcastMode: .custom, broadcastStart: 96_000))
+        let before = try Data(contentsOf: saved)
+        let replacement = try AudioClip.silence(frames: 80, sampleRate: 48_000, channels: 1)
+        try AudioFiles.write(replacement, to: input)
+        let original = try #require(OriginalAudioFile(input))
+        let task = Task {
+            let fail: (URL) throws -> Void = { _ in
+                switch fault {
+                case .diskFull: throw POSIXError(.ENOSPC)
+                case .missingDrive: throw POSIXError(.ENXIO)
+                case .cancelled: withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+            if originalCopy {
+                try original.copy(to: saved, encoding: .wave, patch: nil, beforePublishing: fail)
+            } else {
+                try AudioFiles.write(replacement, to: saved, beforePublishing: fail)
+            }
+        }
+        do { try await task.value; Issue.record("Published an interrupted save") }
+        catch is CancellationError { #expect(fault == .cancelled) }
+        catch let error as POSIXError { #expect(error.code == (fault == .diskFull ? .ENOSPC : .ENXIO)) }
+        #expect(try Data(contentsOf: saved) == before)
+        #expect(try fm.contentsOfDirectory(atPath: folder.path).count == 2)
+        let reopened = try AudioFiles.read(saved)
+        #expect(reopened.sourceFormat?.broadcastReference == 96_000)
+        #expect(reopened.cueFrames == [48])
+        #expect(reopened.interleaved(0..<frames) == recording.interleaved(0..<frames))
+    }
+}

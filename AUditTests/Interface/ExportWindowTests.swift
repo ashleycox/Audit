@@ -350,3 +350,81 @@ extension ExportWindowTests {
         try captureQualityWindow(window, name: "broadcast-clock-dark", appearance: .darkAqua)
     }
 }
+
+extension ExportWindowTests {
+    @Test(arguments: [AudioEncoding.mp3, .aac, .alac])
+    func compressedChapterControlCanOmitMarkers(_ format: AudioEncoding) async throws {
+        let settings = BindingBox(EncoderSettings(encoding: format))
+        let fields = Form {
+            EncoderSettingsFields(settings: Binding(get: { settings.value }, set: { settings.value = $0 }))
+        }.formStyle(.grouped).frame(width: 454, height: 460).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(fields))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(.init(width: 454, height: 460))
+        defer { window.close() }
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "chapters-" + format.rawValue, appearance: .aqua)
+        try captureQualityWindow(window, name: "chapters-" + format.rawValue + "-dark", appearance: .darkAqua)
+        let include = try #require(InterfaceShortcuts().controls(in: window).first {
+            $0.target.title.contains("Include markers")
+        })
+        #expect(include.perform())
+        #expect(!settings.value.includeCues)
+    }
+
+    @MainActor private final class BindingBox {
+        var value: EncoderSettings
+        init(_ value: EncoderSettings) { self.value = value }
+    }
+}
+
+extension ExportWindowTests {
+    @Test func trimSheetExposesActualRangesAndSplitShortcut() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "audit-demo.m4a")
+        let clip = try AudioClip(samples: [(0..<96000).map { Float(sin(Double($0) * 0.05 + sin(Double($0) / 60)) * 0.15) }], sampleRate: 48000)
+        try AudioFiles.write(clip, to: url, encoding: .aac)
+        var items = try await CompressedEdit.inspect([url])
+        items[0].end = 48125
+        let job = ToolWork()
+        let panel = CompressedEditView(entries: items.map(CompressedEditView.Entry.init), mark: true, job: job)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(panel))
+        window.isReleasedWhenClosed = false
+        window.title = CompressedEditView.scope
+        window.setContentSize(.init(width: 520, height: 468))
+        defer { window.close() }
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let shortcuts = InterfaceShortcuts()
+        let actions = shortcuts.controls(in: window)
+        let discovered = Set(actions.map(\.target))
+        let missing = CompressedEditView.targets.subtracting(discovered)
+        #expect(missing.isEmpty, "Missing \(missing.map(\.title)). Found \(discovered.map(\.title))")
+        let remove = try #require(actions.first { $0.target.title.contains("Remove Passage") })
+        #expect(!remove.enabled && !remove.perform())
+        let split = try #require(actions.first { $0.target.title.contains("Split at End") })
+        try #require(split.perform())
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let controls = shortcuts.controls(in: window)
+        #expect(controls.contains { $0.target.title.contains("Remove Passage") && $0.enabled })
+        #expect(controls.contains { $0.target.title.contains("Save New File") && $0.enabled })
+        try captureQualityWindow(window, name: "trim-join", appearance: .aqua)
+        window.setContentSize(.init(width: 640, height: 524))
+        try captureQualityWindow(window, name: "trim-join-dark", appearance: .darkAqua)
+        let merger = FileProcessingView(merge: true, disc: false, profile: nil, job: job, initialFiles: [url, folder.appending(path: "outro.m4a")])
+        let main = NSWindow(contentViewController: ShortcutSurface.hosting(merger))
+        main.isReleasedWhenClosed = false
+        main.title = "File Merger"
+        main.setContentSize(.init(width: 420, height: 340))
+        defer { main.close() }
+        await Task.yield()
+        main.contentView?.layoutSubtreeIfNeeded()
+        #expect(shortcuts.controls(in: main).contains { $0.target == CompressedEditView.openTarget && $0.enabled })
+        try captureQualityWindow(main, name: "file-merger", appearance: .aqua)
+        try captureQualityWindow(main, name: "file-merger-dark", appearance: .darkAqua)
+    }
+}

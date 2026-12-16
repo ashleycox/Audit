@@ -50,7 +50,8 @@ struct EncoderSettingsFields: View {
                 .accessibilityHint(prerequisite?.id == "encoder.sampleFormat" ? prerequisite?.message ?? "" : "")
             if settings.sampleType != .float32 && settings.sampleType != .float64 {
                 Toggle("Dither when reducing integer precision", isOn: $settings.dither)
-                    .encoderField("encoder.dither")
+                    .toggleStyle(.checkbox)
+                    .accessibilityLabel("Dither when reducing integer precision").encoderField("encoder.dither")
             }
         }
         switch settings.encoding {
@@ -94,7 +95,8 @@ struct EncoderSettingsFields: View {
             }
         }
         Toggle("Include text tags", isOn: $settings.includeTags)
-            .encoderField("encoder.includeTags")
+            .toggleStyle(.checkbox)
+            .accessibilityLabel("Include text tags").encoderField("encoder.includeTags")
         if settings.encoding == .wave, settings.includeTags {
             Picker("Broadcast WAV clock", selection: Binding(
                 get: { settings.broadcastMode ?? .source },
@@ -111,10 +113,12 @@ struct EncoderSettingsFields: View {
             }
         }
         Toggle("Include cover artwork", isOn: $settings.includeArtwork)
-            .encoderField("encoder.includeArtwork")
-        if [.wave, .aiff, .flac].contains(settings.encoding) {
+            .toggleStyle(.checkbox)
+            .accessibilityLabel("Include cover artwork").encoderField("encoder.includeArtwork")
+        if [.wave, .aiff, .flac, .aac, .alac, .mp3].contains(settings.encoding) {
             Toggle("Include markers", isOn: $settings.includeCues)
-                .encoderField("encoder.includeCues")
+                .toggleStyle(.checkbox)
+                .accessibilityLabel("Include markers").encoderField("encoder.includeCues")
         }
     }
 
