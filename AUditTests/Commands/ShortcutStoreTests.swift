@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import AUdit
 
@@ -261,5 +262,137 @@ extension ShortcutStoreTests {
         #expect(updated.bindings[EditorCommand.stageNamedGain.rawValue] == [])
         store.select(ShortcutPreset.factory.name)
         #expect(store.shortcuts(for: ReviewNudge.startLater.target) == [.init("2")])
+    }
+}
+
+extension ShortcutStoreTests {
+    @Test func upgradeReportDistinguishesIgnoredInheritedAndExplicitAssignments() throws {
+        let store = try store()
+        var original = ShortcutPreset.factory
+        original.name = "Studio"
+        for target in ShortcutPreset.additions.keys { original.bindings.removeValue(forKey: target.id) }
+        original.bindings[EditorCommand.generateTone.rawValue] = [.init("x", .shift)]
+        original.bindings[ReviewNudge.startEarlier.target.id] = []
+        let preset = try store.imported(JSONEncoder().encode(original))
+        let review = ShortcutReview(preset)
+        let cut = ShortcutTarget(.stageMarkedCut)
+        #expect(review.issues(cut).contains { $0.contains(EditorCommand.generateTone.title) })
+        #expect(review.origin(ShortcutTarget(.reviewStagedEdits)) == .inherited)
+        #expect(review.origin(ShortcutTarget(.generateTone)) == .reassigned)
+        #expect(review.origin(ReviewNudge.startEarlier.target) == .cleared)
+        #expect(review.issues(ReviewNudge.startEarlier.target).isEmpty)
+        let changes = review.changes(from: .factory, catalogue: StagedEditsView.shortcutTargets)
+        #expect(changes.contains { $0.target == cut && !$0.unchangedDefault })
+        #expect(changes.contains { $0.target == ShortcutTarget(.reviewStagedEdits) && $0.unchangedDefault })
+        #expect(changes.contains { $0.target == ReviewNudge.startEarlier.target && $0.new == "Explicitly cleared" })
+        #expect(store.active == .factory)
+        let panel = ShortcutChangeReview(previousName: store.activeName, destination: preset, changes: changes,
+                                         replacing: false, cancel: {}, apply: {})
+        try inspectEditSheet(panel, "shortcut-changes", 540, 430)
+        try store.applyImported(preset)
+        let reset = ShortcutReview(.factory).changes(from: store.active, catalogue: StagedEditsView.shortcutTargets)
+        #expect(reset.contains { $0.target == ReviewNudge.startEarlier.target && $0.old == "Explicitly cleared" })
+        #expect(store.active == preset)
+        try inspectEditSheet(ShortcutPreferences(store: store), "shortcut-filters", 540, 344)
+    }
+
+    @Test func conflictReportsHonourContextAndDeliberateUnassignment() throws {
+        let first = ShortcutTarget(kind: "control", context: "One", name: "Check", action: "Activate")
+        let second = ShortcutTarget(kind: "control", context: "Two", name: "Check", action: "Activate")
+        let preset = ShortcutPreset(name: "Shared key", bindings: [first.id: [.init("j")], second.id: [.init("j")]])
+        let report = ShortcutReview(preset)
+        #expect(report.issues(first).isEmpty && report.issues(second).isEmpty)
+        #expect(report.includes(first, in: .unavailable, availability: .init()))
+        #expect(!report.includes(first, in: .cleared, availability: .init()))
+    }
+}
+
+extension ShortcutStoreTests {
+    /// Build a fresh library and make the assignment before constructing
+    /// the surface, just as when choosing a shortcut on first launch.
+    @Test(arguments: ["Sample Editor", "Effects Rack", "Export Timeline"])
+    func builtInSheetBindingsRespectScopeAndEnabledState(_ scope: String) async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ShortcutStore(defaults: defaults)
+        let router = InterfaceShortcuts()
+        router.register(EditingSheetShortcuts.targets)
+        func target(_ name: String, _ verb: String = "Activate") -> ShortcutTarget {
+            .init(kind: "control", context: scope, name: name, action: verb)
+        }
+        let action = switch scope {
+        case "Sample Editor": target("Sample graph", "Increase")
+        case "Effects Rack": target("Previous Step")
+        default: target("AAF")
+        }
+        #expect(router.known.contains(action))
+        try store.assign(.init("q"), to: action, replacingConflict: true)
+        let clip = try AudioClip(samples: [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]], sampleRate: 48_000)
+        let rack = RackEditor(audio: clip, defaults: defaults)
+        let export = InterchangeWindow(LayeredSound.project(from: clip, name: "Clip", defaults: defaults), defaults: defaults)
+        let controller: NSViewController
+        var required: [ShortcutTarget]
+        switch scope {
+        case "Sample Editor":
+            let editor = EditorSession(clip: clip, displayName: "audit-demo.wav", speech: EditorSpeech(post: { _, _ in }), defaults: defaults)
+            controller = ShortcutSurface.hosting(SampleEditor(editor: editor) {}.shortcutScope(scope))
+            required = ["View", "Scale", "Channel", "Context"].map { target($0) }
+            required += [target("Sample graph", "Focus"), target("Repair length", "Increase"), target("Repair length", "Decrease")]
+        case "Effects Rack":
+            for _ in 0..<2 { rack.add(.effect(.init(title: WaveEffect.gain.rawValue, values: ["value": 0]))) }
+            controller = ShortcutSurface.hosting(EffectsRackView(model: rack) {}.shortcutScope(scope))
+            required = [target("Next Step"), target("Add Effect"), target("Rack steps", "Focus"), target("rack.parameter.value", "Focus")]
+        default:
+            controller = ShortcutSurface.hosting(InterchangeView(model: export).shortcutScope(scope))
+            required = [target("Format", "Focus"), target("Audio"), target("Output rate"), target("Handles (seconds)", "Focus")]
+        }
+        // Keep the text-entry probe beside the hosted view. AppKit must
+        // not insert native test controls into a SwiftUI-managed subtree.
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 920, height: 620), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        controller.view.frame = .init(x: 0, y: 30, width: 920, height: 590)
+        window.contentView?.addSubview(controller.view)
+        func refresh() async {
+            await Task.yield()
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        await refresh()
+        let controls = router.controls(in: window)
+        for item in required + [action] {
+            #expect(router.known.contains(item))
+            #expect(controls.filter { $0.target == item }.count == 1, "\(item.title)")
+        }
+
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+                                               isARepeat: false, keyCode: 12))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 90, height: 24))
+        window.contentView?.addSubview(field)
+        #expect(window.makeFirstResponder(field))
+        #expect(!router.handle(event, store: store, keyWindow: window))
+        #expect(window.makeFirstResponder(nil))
+        field.removeFromSuperview()
+        #expect(router.handle(event, store: store, keyWindow: window))
+        await refresh()
+        switch scope {
+        case "Sample Editor":
+            #expect(router.controls(in: window).first { $0.target == target("Apply") }?.enabled == true)
+        case "Effects Rack":
+            #expect(rack.index == 0)
+            rack.task = Task {}
+            defer { rack.task = nil }
+            await refresh()
+            let next = try #require(router.controls(in: window).first { $0.target == target("Next Step") })
+            #expect(!next.enabled && !next.perform())
+            #expect(rack.index == 0)
+        default:
+            #expect(export.format == .aaf)
+            export.render = .mix
+            await refresh()
+            #expect(!router.controls(in: window).contains { $0.target == target("Handles (seconds)", "Focus") })
+        }
     }
 }

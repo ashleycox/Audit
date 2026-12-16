@@ -575,16 +575,21 @@ final class TimelineSession {
         let version = revision
         let targetRate = rate
         let start = max(0, frame ?? position)
+        let row = ActivityLedger.shared.begin(.open, "Import Audio", document: analysisDocument, total: urls.count) { [weak self] in
+            self?.operation?.cancel()
+        }
         operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
-                let media = try await TimelinePCM.importMedia(urls, rate: targetRate)
+                let media = try await TimelinePCM.importMedia(urls, rate: targetRate) { index, file in
+                    row.update("Reading " + file.lastPathComponent, completed: index)
+                }
                 try Task.checkCancellation()
-                guard let self, self.revision == version, self.documentAllowsEdits() else { return }
+                guard let self, self.revision == version, self.documentAllowsEdits() else { throw CancellationError() }
                 var next = self.project
                 var imported = Set<UUID>()
                 let destination = trackID.flatMap { id in next.tracks.firstIndex { $0.id == id && !$0.locked } }
-                if trackID != nil, destination == nil { return }
+                if trackID != nil, destination == nil { throw CancellationError() }
                 let group = UUID()
                 var insertion = start
                 for (name, audio) in media {
@@ -607,11 +612,19 @@ final class TimelineSession {
                     next.tracks.append(track)
                     imported.insert(track.id)
                 }
-                guard self.commit(next, action: "Import Audio") else { return }
+                guard self.commit(next, action: "Import Audio") else { throw CancellationError() }
                 self.selectedTracks = imported
                 self.requestTrackFocus(self.selectedTrack?.id)
                 self.selection = start..<(destination == nil ? next.duration : insertion)
-            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+                row.finish(.completed, "Added audio to the project.")
+            } catch {
+                row.failed(error, recovery: "No clips were added. Check that all the source files are available.") { [weak self] in
+                    guard let self, editingAvailable, revision == version else { return false }
+                    importFiles(urls, at: start, into: trackID)
+                    return busy
+                }
+                if !(error is CancellationError) { self?.errorMessage = error.localizedDescription }
+            }
         }
     }
 }

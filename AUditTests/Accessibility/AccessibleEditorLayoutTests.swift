@@ -80,6 +80,92 @@ import Testing
         #expect(session.selection == selection && session.position == position)
     }
 
+    @Test func sourceResetClearsOnlyTheAssignedChannelAndHonoursBusyState() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let session = EditorSession(clip: try source(), displayName: "audit-demo.wav", speech: silentSpeech(in: defaults), defaults: defaults)
+        defer { session.close() }
+        session.meter.reset()
+        #expect(!session.canPerform(.resetMeterPeaks))
+        session.meter.update(session, at: 4_000)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while session.meter.held.count < 2 && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(session.canPerform(.resetMeterPeaks))
+        let left = try #require(session.meter.held[0]?.peak)
+        let view = TransportControls(session: session).defaultAppStorage(defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.identifier = .init("AUdit.Surface.Waveform")
+        window.setContentSize(.init(width: 950, height: 128))
+        await Task.yield()
+        let router = InterfaceShortcuts()
+        func reset(_ channel: Int) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let id = ShortcutTarget(kind: "control", context: "Waveform", name: "meter.reset.source.\(channel)", action: "Activate")
+            #expect(WaveformShortcutCatalogue.targets.contains(id))
+            return try #require(router.controls(in: window).first { $0.target == id })
+        }
+        let right = try reset(1)
+        try #require(right.enabled && right.perform())
+        await Task.yield()
+        #expect(session.meter.held[0]?.peak == left && session.meter.held[1] == nil)
+        let cleared = try reset(1)
+        #expect(!cleared.enabled && !cleared.perform())
+        let enabled = try reset(0)
+        session.documentAllowsEdits = { false }
+        #expect(!session.canPerform(.resetMeterPeaks))
+        // A document can become busy after its contextual menu opens.
+        _ = enabled.perform()
+        #expect(session.meter.held[0]?.peak == left)
+        session.documentAllowsEdits = { true }
+        session.perform(.resetMeterPeaks)
+        #expect(session.meter.held.isEmpty && !session.canPerform(.resetMeterPeaks))
+        #expect(!window.isVisible)
+    }
+
+    @Test func trackAndMasterButtonsResetOnlyTheirDisplayedSignal() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let session = try project(in: defaults)
+        defer { session.close() }
+        let track = try #require(session.project.tracks.first)
+        session.setTrackCommandTarget(track.id)
+        session.playbackPeakHold.update(.init(tracks: [track.id: 0.6], master: [0.9, 0.4]), at: 0, profiles: .init())
+        session.playbackPeakHold.input.update(.init(values: [track.id: 0.8]), at: 0)
+        session.checkingInputs = true
+        let view = VStack {
+            TimelineTrackMeter(session: session, track: track, showsBar: true)
+            TimelineMasterMeter(session: session, channel: 0)
+            TimelineMasterMeter(session: session, channel: 1)
+        }.defaultAppStorage(defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.identifier = .init("AUdit.Surface.Multitrack")
+        window.setContentSize(.init(width: 180, height: 90))
+        await Task.yield()
+        func reset(_ identifier: String) async throws {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let target = ShortcutTarget(kind: "control", context: "Multitrack", name: "meter.reset." + identifier, action: "Activate")
+            #expect(WaveformShortcutCatalogue.targets.contains(target))
+            let action = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == target })
+            try #require(action.enabled && action.perform())
+            await Task.yield()
+        }
+        try await reset("track")
+        #expect(session.playbackPeakHold.input.held.isEmpty && session.playbackPeakHold.tracks[track.id]?.peak == 0.6)
+        try await reset("master.1")
+        #expect(session.playbackPeakHold.master[1] == nil && session.playbackPeakHold.master[0]?.peak == 0.9)
+        session.checkingInputs = false
+        await Task.yield()
+        try await reset("track")
+        #expect(session.playbackPeakHold.tracks[track.id] == nil && session.playbackPeakHold.master[0]?.peak == 0.9)
+        #expect(!window.isVisible)
+    }
+
     @Test func enlargedEditorsRenderAtMinimumAndWideSizes() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

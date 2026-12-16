@@ -6,6 +6,23 @@ enum EditingSheetShortcuts {
     static let clipboards = "Audio Clipboards"
     static let takes = "Takes and Comping"
 
+    /// Accept presets saved when SwiftUI exposed the picker role instead
+    /// of the label. Never calculate old names from the current view order.
+    static func previous(scope: String, name: String, verb: String) -> ShortcutTarget? {
+        let old: String?
+        switch scope {
+        case "Sample Editor":
+            old = ["Channel": "PopUpButton", "View": "PopUpButton (2)", "Scale": "PopUpButton (3)",
+                   "Context": "PopUpButton (4)"][name]
+        case "Export Timeline":
+            old = ["Audio": "PopUpButton", "Output rate": "PopUpButton (2)"][name]
+        case "Effects Rack":
+            old = ["Add Effect": "MenuButton", "Rack steps": "Outline"][name]
+        default: old = nil
+        }
+        return old.map { ShortcutTarget(kind: "control", context: scope, name: $0, action: verb) }
+    }
+
     struct Entry: Sendable {
         let target: ShortcutTarget
         let key: String?
@@ -37,8 +54,8 @@ enum EditingSheetShortcuts {
         ]
     }()
 
-    // Register the fixed controls before the first presentation. Variable
-    // effect parameters and channel menus are discovered in their live scope.
+    // Register built-in controls and parameters before first presentation.
+    // Installed plug-ins can add their own controls to the active scope.
     static let targets: Set<ShortcutTarget> = {
         var all = Set(actions.map(\.target))
         for (id, label) in [("playbackOutput.volume", "Playback volume"), ("playbackOutput.balance", "Left/right balance")] {
@@ -59,11 +76,26 @@ enum EditingSheetShortcuts {
             }
         }
         controls("Sample Editor", ["Previous", "Next", "Set Value", "Interpolate", "Find Next Jump", "Play Original",
-                                   "Play Repair", "Stop", "Revert All", "Cancel", "Apply", "Channel", "View", "Scale", "Context", "Undo", "Redo", "Previous Jump", "Difference", "Repair length"],
-                 fields: ["Frame", "Sample", "Minimum jump", "Repair frames"])
+                                   "Play Repair", "Stop", "Revert All", "Cancel", "Apply", "Channel", "View", "Scale", "Context", "Undo", "Redo", "Previous Jump", "Difference"],
+                 fields: ["Frame", "Sample", "Minimum jump", "Repair frames", "Repair length", "Sample graph"])
+        for name in ["Repair length", "Sample graph"] {
+            for verb in ["Increase", "Decrease"] {
+                all.insert(.init(kind: "control", context: "Sample Editor", name: name, action: verb))
+            }
+        }
         controls("Effects Rack", ["Bypass rack", "Freeze", "Add Effect", "Add Plug-ins…", "Channels", "Insertion range", "Step channels", "Move Up",
                                   "Move Down", "Remove", "Bypass step", "Use Selection", "Use Entire Clip", "Edit Plug-in…",
-                                  "Play Original", "Play Rack", "Stop", "Match loudness", "Render to Audio", "Cancel", "Apply"])
+                                  "Play Original", "Play Rack", "Stop", "Match loudness", "Render to Audio", "Cancel", "Apply",
+                                  "Previous Step", "Next Step"], fields: ["Rack steps"])
+        for effect in EffectDefinition.all {
+            for parameter in effect.parameters(for: 2) {
+                let discrete = parameter.hasFixedChoices
+                let id = (discrete ? "effectParameter." : "rack.parameter.") + parameter.id
+                let label = parameter.id == "value" ? "Main parameter" : parameter.label
+                all.insert(.init(kind: "control", context: "Effects Rack", name: id,
+                                 action: discrete ? "Activate" : "Focus", label: label))
+            }
+        }
         for scope in ["Effects Rack", "Effect Chain", "Selection Plug-in Chain"] + EffectDefinition.all.map(\.title) {
             all.insert(.init(kind: "control", context: scope, name: "Listening Options", action: "Activate", label: "Listening Options"))
         }
@@ -79,8 +111,8 @@ enum EditingSheetShortcuts {
                  fields: ["Source frame", "Reference frame", "Interval (s)", "Search ± (s)", "Minimum confidence"])
         controls("Restore Speed", timing + ["Measure Tone"], fields: ["Source frame", "Reference (Hz)", "Speed (%)"])
         controls("Import Timeline", ["Choose Timeline…", "Project rate", "Cancel", "Open Project"])
-        controls("Export Timeline", ["Format", "Audio", "Output rate", "Restore Last Value", "Use Mix", "Trim to Clips", "Include complete sources", "Include source metadata", "Cancel", "Export…", "Show in Finder", "Done"],
-                 fields: ["Handles (seconds)"])
+        controls("Export Timeline", ProjectInterchange.Format.allCases.map(\.title) + ["Audio", "Output rate", "Restore Last Value", "Use Mix", "Trim to Clips", "Include complete sources", "Include source metadata", "Cancel", "Export…", "Show in Finder", "Done"],
+                 fields: ["Format", "Handles (seconds)"])
         return all
     }()
 }

@@ -272,7 +272,8 @@ final class SoundDocument: ConcurrentDocument {
     }
 
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
-                       completionHandler: @escaping (Error?) -> Void) {
+                       completionHandler completion: @escaping (Error?) -> Void) {
+        let completionHandler = ActivityLedger.shared.saving(self, to: url, operation: saveOperation, completion: completion)
         let savesDocument = saveOperation == .saveOperation || saveOperation == .saveAsOperation
         if typeName == Self.projectType {
             do { try TimelineArchive.checkPackageDestination(url, originalSound: fileType == Self.projectType ? nil : fileURL) }

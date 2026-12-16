@@ -52,6 +52,7 @@ extension EditorCommand {
         case .runCommand: "Search for a command and run it in the current window."
         case .checkForUpdates: "Look for a new version of AUdit."
         case .toggleAutomaticUpdates: "Turn background checks for new versions of AUdit on or off."
+        case .showActivity: "Check progress, cancel work and review saved files or errors for each document."
         case .showEditStatus: "Read the current transport, selection, edit target and warnings in text or Braille."
         case .readEditTarget: "Read the edit range and the selected tracks or channels with VoiceOver."
         case .previousTrack: "Select the previous visible track and move keyboard focus to its timeline."

@@ -1,34 +1,38 @@
 import SwiftUI
 
-/// A right-click on a particular meter must not discard evidence of an overload
-/// elsewhere in the mix. The transport's Reset Peak Hold still clears all meters.
+/// Each reset affects only the signal on that meter. The mixer already
+/// has a dedicated track button, so only the header needs an inline one.
 struct TimelineTrackMeter: View {
     let session: TimelineSession
     let track: TimelineTrack
     let showsBar: Bool
-
-    private func reset() {
-        if session.recording || session.checkingInputs { session.playbackPeakHold.input.reset(track: track.id) }
-        else { session.playbackPeakHold.reset(track: track.id) }
-    }
+    var showsReset = true
 
     var body: some View {
         let input = session.recording || session.checkingInputs
         let level = session.trackLevels[track.id] ?? 0
         let inputs = session.playbackPeakHold.input
-        let held = input ? inputs.held[track.id] : session.playbackPeakHold.tracks[track.id]
-        EditorPeakMeter(name: track.name + (input ? " · Input" : " · After track gain"),
-                        shortName: input ? "In" : "T", current: level, held: held?.peak ?? level, showsBar: showsBar,
-                        profile: input ? inputs.current.profile : session.playbackPeakHold.profiles.track,
-                        liveOverload: input ? inputs.current.overloads.contains(track.id) : session.playbackPeakHold.live.trackOverloads.contains(track.id),
-                        heldOverload: held?.clipped)
-            .contextMenu {
-                Button("Reset Track Hold") { reset() }
-                    .disabled(held == nil)
+        let held = session.playbackPeakHold.held(track: track.id, monitoringInput: input)
+        let reset = { session.playbackPeakHold.reset(track: track.id, monitoringInput: input) }
+        HStack(spacing: 3) {
+            EditorPeakMeter(name: track.name + (input ? " · Input" : " · After track gain"),
+                            shortName: input ? "In" : "T", current: level, held: held?.peak ?? 0, showsBar: showsBar,
+                            profile: input ? inputs.current.profile : session.playbackPeakHold.profiles.track,
+                            liveOverload: input ? inputs.current.overloads.contains(track.id) : session.playbackPeakHold.live.trackOverloads.contains(track.id),
+                            heldOverload: held?.clipped)
+                .accessibilityActions {
+                    if held != nil { Button("Reset Track Hold", action: reset) }
+                }
+            if showsReset {
+                // A shortcut follows the keyboard target through reorders.
+                // Other tracks remain individually clickable and discoverable.
+                let id = session.preferredTimelineLane == track.id ? "meter.reset.track" : "meter.reset.track.\(track.id)"
+                MeterHoldResetButton(label: "Reset Track Hold for " + track.name, identifier: id, enabled: held != nil, action: reset)
             }
-            .accessibilityAction(named: "Reset Track Hold") {
-                if held != nil { reset() }
-            }
+        }
+        .contextMenu {
+            Button("Reset Track Hold", action: reset).disabled(held == nil)
+        }
     }
 }
 
@@ -38,18 +42,22 @@ struct TimelineMasterMeter: View {
 
     var body: some View {
         let peak = session.masterLevels.indices.contains(channel) ? session.masterLevels[channel] : 0
-        let held = session.playbackPeakHold.master[channel]?.peak
-        EditorPeakMeter(name: channel == 0 ? "Master left" : "Master right",
-                        shortName: channel == 0 ? "ML" : "MR", current: peak, held: held ?? peak,
-                        profile: session.playbackPeakHold.profiles.master,
-                        liveOverload: session.playbackPeakHold.live.masterOverloads.contains(channel),
-                        heldOverload: session.playbackPeakHold.master[channel]?.clipped)
-            .contextMenu {
-                Button("Reset Channel Hold") { session.playbackPeakHold.reset(channel: channel) }
-                    .disabled(held == nil)
-            }
-            .accessibilityAction(named: "Reset Channel Hold") {
-                if held != nil { session.playbackPeakHold.reset(channel: channel) }
-            }
+        let held = session.playbackPeakHold.master[channel]
+        let reset = { session.playbackPeakHold.reset(channel: channel) }
+        HStack(spacing: 3) {
+            EditorPeakMeter(name: channel == 0 ? "Master left" : "Master right",
+                            shortName: channel == 0 ? "ML" : "MR", current: peak, held: held?.peak ?? 0,
+                            profile: session.playbackPeakHold.profiles.master,
+                            liveOverload: session.playbackPeakHold.live.masterOverloads.contains(channel),
+                            heldOverload: held?.clipped)
+                .accessibilityActions {
+                    if held != nil { Button("Reset Channel Hold", action: reset) }
+                }
+            MeterHoldResetButton(label: channel == 0 ? "Reset Master Left Hold" : "Reset Master Right Hold",
+                                 identifier: "meter.reset.master.\(channel)", enabled: held != nil, action: reset)
+        }
+        .contextMenu {
+            Button("Reset Channel Hold", action: reset).disabled(held == nil)
+        }
     }
 }

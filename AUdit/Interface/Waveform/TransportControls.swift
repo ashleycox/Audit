@@ -104,7 +104,7 @@ private struct SourceMeter: View {
     var body: some View {
         let channels = session.selectedChannels
         let rowHeight: CGFloat = display.enlarged ? display.textSize.rulerHeight - 16 : 15
-        let width: CGFloat = display.numericMeters ? 172 : 128
+        let width: CGFloat = display.numericMeters ? 192 : 148
         Group {
             if horizontal && channels.count == 2 {
                 HStack(spacing: 12) {
@@ -141,18 +141,29 @@ private struct SourceMeter: View {
     private func channelMeter(_ channel: Int) -> some View {
         let level = session.meter.levels.first { $0.channel == channel }
         let held = session.meter.held[channel]
-        return EditorPeakMeter(name: "Source channel \(channel + 1)", shortName: "S\(channel + 1)",
-                               current: level?.value ?? 0, held: held?.peak ?? 0, profile: session.meter.profile,
-                               liveOverload: (level?.peak ?? 0) >= 1, heldOverload: held?.clipped)
-            .contextMenu {
-                Button("Reset Channel Hold") { session.meter.reset(channel: channel) }
-                    .disabled(held == nil)
-                Picker("Meter", selection: $style) {
-                    ForEach(MeterProfile.Style.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+        let canReset = held != nil && session.canPerform(.resetMeterPeaks)
+        let reset = {
+            guard session.canPerform(.resetMeterPeaks) else { return }
+            session.meter.reset(channel: channel)
+        }
+        let label = "Reset Source Channel \(channel + 1) Hold"
+        return HStack(spacing: 3) {
+            EditorPeakMeter(name: "Source channel \(channel + 1)", shortName: "S\(channel + 1)",
+                            current: level?.value ?? 0, held: held?.peak ?? 0, profile: session.meter.profile,
+                            liveOverload: (level?.peak ?? 0) >= 1, heldOverload: held?.clipped)
+                .accessibilityActions {
+                    if canReset { Button("Reset Channel Hold", action: reset) }
                 }
-                Button("Reset Peak Hold") { session.perform(.resetMeterPeaks) }
-                    .disabled(!session.canPerform(.resetMeterPeaks))
+            MeterHoldResetButton(label: label, identifier: "meter.reset.source.\(channel)", enabled: canReset, action: reset)
+        }
+        .contextMenu {
+            Button("Reset Channel Hold", action: reset)
+                .disabled(!canReset)
+            Picker("Meter", selection: $style) {
+                ForEach(MeterProfile.Style.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
             }
-            .accessibilityAction(named: "Reset Channel Hold") { session.meter.reset(channel: channel) }
+            Button("Reset Peak Hold") { session.perform(.resetMeterPeaks) }
+                .disabled(!session.canPerform(.resetMeterPeaks))
+        }
     }
 }

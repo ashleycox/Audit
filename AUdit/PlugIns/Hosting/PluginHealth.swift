@@ -91,21 +91,28 @@ actor PluginHealth {
 
     /// Scanning one invalid binary must not abort the catalogue or prompt
     /// again each time an effect picker opens. Coalesce simultaneous callers.
-    func scan(_ mode: Scan = .changed) async throws -> [Record] {
+    typealias Progress = @MainActor @Sendable (Int, Int, String) -> Void
+
+    func scan(_ mode: Scan = .changed, progress: Progress? = nil) async throws -> [Record] {
         if case .changed = mode, let pending { return try await pending.value }
         let previous = pending, id = UUID()
         let work = Task {
             _ = try? await previous?.value
             try Task.checkCancellation()
-            return try await perform(mode)
+            return try await perform(mode, progress: progress)
         }
         pending = work
         ticket = id
         defer { if ticket == id { pending = nil } }
-        return try await work.value
+        // An explicit scan owns the probe it starts. Cancelling a
+        // subscriber to a shared scan must not stop another caller's work.
+        guard progress != nil else { return try await work.value }
+        return try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: { work.cancel() }
     }
 
-    private func perform(_ mode: Scan) async throws -> [Record] {
+    private func perform(_ mode: Scan, progress: Progress?) async throws -> [Record] {
         let candidates = try await source.candidates()
         let target: Record?
         if case .retry(let item) = mode { target = item } else { target = nil }
@@ -118,8 +125,12 @@ actor PluginHealth {
             guard item.state != .excluded || target?.id == id, target == nil || target?.id == id else { continue }
             result[id]?.state = .unavailable
         }
-        for candidate in candidates {
+        for (index, candidate) in candidates.enumerated() {
             try Task.checkCancellation()
+            if let progress, target == nil {
+                await progress(index, candidates.count, candidate.descriptor.name)
+                try Task.checkCancellation()
+            }
             if let target, candidate.id != target.descriptor.bundleID { continue }
             let old = before[candidate.id] ?? []
             if target == nil, !old.isEmpty {
@@ -152,6 +163,7 @@ actor PluginHealth {
                 }
             }
         }
+        try Task.checkCancellation()
         // An exclusion made while a different item was probed wins over its
         // stale result. No caller can accidentally re-enable it by rescanning.
         for item in records.values where item.state == .excluded && item.id != target?.id { result[item.id] = item }

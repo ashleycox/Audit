@@ -204,17 +204,22 @@ extension SoundDocument {
         guard let editor = session, !editor.isBusy, !urls.isEmpty else { return }
         if replacing || (editor.clip.frameCount == 0 && urls.count == 1) {
             let url = urls[0], revision = editor.waveformRevision
-            editor.runSelectionJob { [weak self, weak editor] in
+            let action = replacing ? "Import and Replace" : "Import and Create"
+            editor.runSelectionJob(title: action, kind: .open, retry: { [weak self, weak editor] in
+                guard let self, let editor, session === editor, editor.waveformRevision == revision, !editor.isBusy else { return false }
+                importIntoSound([url], replacing: replacing)
+                return editor.processing
+            }) { [weak self, weak editor] in
                 var audio = try await Self.readImport(url)
                 try Task.checkCancellation()
                 // The import ran asynchronously. Confirm the editor and source revision still match
                 // before using the material to open an arrangement.
-                guard let self, let editor, session === editor, editor.waveformRevision == revision else { return }
+                guard let self, let editor, session === editor, editor.waveformRevision == revision else { throw CancellationError() }
                 if fileURL != nil {
                     audio.sourceFormat = editor.clip.sourceFormat
                     if editor.clip.channelCount != audio.channelCount { audio.sourceFormat?.channelLayout = nil }
                 }
-                editor.change(to: audio, playhead: 0, selected: 0..<audio.frameCount, name: replacing ? "Import and Replace" : "Import and Create", selectAllChannels: true)
+                editor.change(to: audio, playhead: 0, selected: 0..<audio.frameCount, name: action, selectAllChannels: true)
             }
         } else if let timeline = presentTimeline(empty: editor.clip.frameCount == 0) {
             timeline.importFiles(urls)

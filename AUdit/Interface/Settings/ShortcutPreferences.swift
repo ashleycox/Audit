@@ -23,6 +23,8 @@ struct ShortcutPreferences: View {
     }
 
     @State private var search = ""
+    @State private var filter = ShortcutReview.Filter.all
+    @State private var availability = ShortcutAvailability()
     @State private var selected: ShortcutTarget? = ShortcutTarget(.playPause)
     @State private var editing: Assignment?
     @State private var naming = false
@@ -43,9 +45,10 @@ struct ShortcutPreferences: View {
             }
     }
 
-    private var matches: [ShortcutTarget] {
+    private func matches(_ review: ShortcutReview) -> [ShortcutTarget] {
         catalogue.filter {
-            search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) ||
+            guard review.includes($0, in: filter, availability: availability) else { return false }
+            return search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) ||
                 store.shortcuts(for: $0).contains {
                     $0.spokenLabel.localizedCaseInsensitiveContains(search) || $0.label.localizedCaseInsensitiveContains(search)
                         || $0.displayLabel.localizedCaseInsensitiveContains(search)
@@ -55,7 +58,8 @@ struct ShortcutPreferences: View {
 
     var body: some View {
         @Bindable var preferences = store
-        let commands = matches
+        let review = ShortcutReview(store.active)
+        let commands = matches(review)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Picker("Preset", selection: Binding(get: { store.activeName }, set: { store.select($0) })) {
@@ -66,7 +70,8 @@ struct ShortcutPreferences: View {
                 }.accessibilityIdentifier("PopUpButton")
                 Menu("Manage") {
                     Button("Duplicate Preset…") { proposedName = ""; naming = true }
-                    Button("Restore Default Preset") { store.select(ShortcutPreset.factory.name) }
+                    Button("Restore Default Preset") { imported = .factory }
+                        .disabled(store.activeName == ShortcutPreset.factory.name)
                     Divider()
                     Button("Import Preset…") { importFile() }
                     Button("Export Preset…") { exportFile() }
@@ -76,14 +81,20 @@ struct ShortcutPreferences: View {
             }
             HStack {
                 TextField("Search commands or shortcuts", text: $search).textFieldStyle(.roundedBorder)
-                Button("Refresh Controls", systemImage: "arrow.clockwise") { InterfaceShortcuts.shared.discoverOpenWindows() }
+                Picker("Filter shortcuts", selection: $filter) {
+                    ForEach(ShortcutReview.Filter.allCases) { choice in Text(choice.rawValue).tag(choice) }
+                }.labelsHidden().frame(width: 158).accessibilityIdentifier("shortcuts.filter")
+                Button("Refresh Controls", systemImage: "arrow.clockwise") {
+                    InterfaceShortcuts.shared.discoverOpenWindows()
+                    refresh()
+                }
                     .labelStyle(.iconOnly).helpTag("Find controls in open windows and sheets")
             }
             ShortcutCatalogue(rows: commands.map { command in
                 let chords = store.shortcuts(for: command)
                 let spoken = chords.isEmpty ? "Unassigned" : summary(chords, for: command, spoken: true)
                 return .init(target: command, bindings: summary(chords, for: command, spoken: false),
-                             spoken: command.title + ", " + spoken)
+                             spoken: command.title + ", " + spoken + ". " + review.explanation(command))
             }, selection: $selected)
                 .background { ShortcutCatalogueMarker() }
                 .border(.separator).accessibilityLabel("Commands and shortcuts").accessibilityIdentifier("shortcutCatalogue")
@@ -91,8 +102,19 @@ struct ShortcutPreferences: View {
                     if let selected, commands.contains(selected) { return }
                     selected = commands.first
                 }
+            if let selected, commands.contains(selected) {
+                let explanation = review.explanation(selected)
+                let availability = availability.reason(selected)
+                Text([explanation, availability].compactMap { $0 }.joined(separator: " "))
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            } else if commands.isEmpty {
+                HStack {
+                    Text("No matching shortcuts.").foregroundStyle(.secondary)
+                    Button("Show All") { filter = .all; search = "" }.accessibilityIdentifier("shortcuts.showAll")
+                }
+            }
             HStack {
-                if let selected {
+                if let selected, commands.contains(selected) {
                     let shortcuts = store.shortcuts(for: selected)
                     Button("Add Shortcut…") { editing = Assignment(command: selected) }
                     ShortcutBindingMenu(title: "Edit Shortcut", identifier: "shortcuts.edit", bindings: shortcuts) {
@@ -105,38 +127,31 @@ struct ShortcutPreferences: View {
                 }
             }
         }
-        .padding(16)
+        .padding(14)
+        .task { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if let window = note.object as? NSWindow, window.identifier?.rawValue == "AUdit.Surface.AUdit Settings" {
+                Task { @MainActor in refresh() }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: Self.request)) { note in
             guard let target = note.object as? ShortcutTarget, store === ShortcutStore.shared else { return }
+            filter = .all
             search = target.title
             selected = target
             editing = Assignment(command: target)
         }
         .sheet(item: $editing) { ShortcutAssignment(command: $0.command, original: $0.original, store: store) }
         .sheet(item: $imported) { preset in
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Switch to “\(preset.name)”").font(.headline)
-                Text("Changes from “\(store.activeName)”").foregroundStyle(.secondary)
-                let changed = catalogue.union(preset.bindings.keys.compactMap(ShortcutTarget.init(id:))).sorted { $0.title < $1.title }.filter { store.shortcuts(for: $0) != (preset.bindings[$0.id] ?? []) }
-                if changed.isEmpty { Text("All assignments match.") }
-                else {
-                    List(changed) { command in
-                        VStack(alignment: .leading) {
-                            Text(command.title)
-                            Text("\(labels(store.shortcuts(for: command))) → \(labels(preset.bindings[command.id] ?? []))")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if store.presets.contains(where: { $0.name == preset.name }) {
-                    Text("Import replaces the saved preset with this name.")
-                }
-                HStack {
-                    Spacer()
-                    Button("Cancel") { imported = nil }.keyboardShortcut(.cancelAction)
-                    Button("Apply Preset") { apply(preset) }.keyboardShortcut(.defaultAction)
-                }
-            }.padding(20).frame(width: 450, height: 340)
+            ShortcutChangeReview(previousName: store.activeName, destination: preset,
+                                 changes: ShortcutReview(preset).changes(from: store.active, catalogue: catalogue),
+                                 replacing: store.presets.contains { $0.name == preset.name },
+                                 cancel: { imported = nil }, apply: {
+                if preset.name == ShortcutPreset.factory.name {
+                    store.select(ShortcutPreset.factory.name)
+                    imported = nil
+                } else { apply(preset) }
+            })
                 .modifier(VoiceOverShortcutConfirmation(warning: $importWarning) { apply(preset, approval: $0) })
         }
         .alert("Duplicate Shortcut Preset", isPresented: $naming) {
@@ -163,8 +178,11 @@ struct ShortcutPreferences: View {
         }
     }
 
-    private func labels(_ list: [ShortcutChord]) -> String {
-        list.isEmpty ? "Unassigned" : list.map(\.displayLabel).joined(separator: ", ")
+    private func refresh() {
+        let router = InterfaceShortcuts.shared
+        availability = ShortcutAvailability(windows: NSApp.orderedWindows.filter { $0.isVisible && !$0.isMiniaturized },
+                                            editor: ApplicationActions.lastEditorWindow,
+                                            menus: ApplicationActions.auxiliaryMenus, router: router)
     }
 
     private func summary(_ chords: [ShortcutChord], for command: ShortcutTarget, spoken: Bool) -> String {
@@ -219,6 +237,12 @@ struct ShortcutAssignment: View {
     }
 
     private var conflicts: [ShortcutTarget] { store.conflicts(chord, with: command) }
+    // Keys used in a disjoint sheet survive reassignment. Identify those
+    // owners separately so the confirmation describes exactly what moves.
+    private var otherContexts: [String] {
+        store.targets(for: chord).filter { !$0.overlaps(command) }.map(\.title).sorted()
+    }
+
     private var alreadyAssigned: Bool { store.shortcuts(for: command).contains(chord) }
 
     var body: some View {
@@ -264,7 +288,11 @@ struct ShortcutAssignment: View {
                 .accessibilityValue(chord.key.isEmpty ? "Unassigned" : chord.spokenLabel)
             if !chord.key.isEmpty && ShortcutStore.isReserved(chord, for: command) { Text("This shortcut is reserved by macOS.").foregroundStyle(.secondary) }
             if !conflicts.isEmpty {
-                Text("Assigned to \(conflicts.map(\.title).joined(separator: ", ")). Reassigning removes it from that command.")
+                Text("Reassigning removes this shortcut from \(conflicts.map { "“" + $0.title + "”" }.joined(separator: ", ")).")
+            }
+            if !otherContexts.isEmpty {
+                Text("Also used in other windows: \(otherContexts.joined(separator: ", "))")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if alreadyAssigned && original != chord { Text("This shortcut is already assigned to this command.") }
             if let error { Text(error).foregroundStyle(.red) }

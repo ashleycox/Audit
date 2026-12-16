@@ -1,0 +1,212 @@
+import AppKit
+import SwiftUI
+
+@MainActor final class ActivityWindow: NSWindowController, NSWindowDelegate {
+    static let scope = "Activity"
+    private static var panel: ActivityWindow?
+
+    @discardableResult static func show(document: NSDocument?) -> Bool {
+        if let existing = panel, let window = existing.window {
+            existing.filter.focus(document)
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+            return true
+        }
+        let filter = ActivityFilter()
+        filter.focus(document)
+        let host = ShortcutSurface.hosting(ActivityView(ledger: .shared, filter: filter))
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.title = scope
+        window.identifier = .init("AUdit.Surface." + scope)
+        window.contentMinSize = .init(width: 650, height: 470)
+        window.setContentSize(.init(width: 730, height: 550))
+        window.isReleasedWhenClosed = false
+        let controller = ActivityWindow(window: window, filter: filter)
+        window.delegate = controller
+        panel = controller
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    private let filter: ActivityFilter
+    private init(window: NSWindow, filter: ActivityFilter) {
+        self.filter = filter
+        super.init(window: window)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    func windowWillClose(_ notification: Notification) { Self.panel = nil }
+}
+
+@MainActor @Observable final class ActivityFilter {
+    enum Scope: Hashable { case all, app, document(ObjectIdentifier) }
+    enum Results: String, CaseIterable { case all = "All", running = "In Progress", issues = "Needs Attention" }
+    var scope = Scope.all
+    var results = Results.all
+    weak var origin: NSDocument?
+    var selection: UUID?
+    func focus(_ document: NSDocument?) {
+        origin = document
+        scope = document.map { .document(ObjectIdentifier($0)) } ?? .all
+        results = .all
+        selection = nil
+    }
+    func visible(_ ledger: ActivityLedger) -> [DocumentActivity] {
+        ledger.entries.filter { row in
+            switch scope {
+            case .document(let id):
+                guard let owner = row.document, ObjectIdentifier(owner) == id else { return false }
+            case .app: guard !row.scoped else { return false }
+            case .all: break
+            }
+            switch results {
+            case .running: return row.state.active
+            case .issues: return [.cancelled, .failed, .attention].contains(row.state)
+            case .all: return true
+            }
+        }
+    }
+}
+
+struct ActivityView: View {
+    let ledger: ActivityLedger
+    @Bindable var filter: ActivityFilter
+    @State private var privateDetailsFor: UUID?
+    @State private var message = ""
+    @State private var output = 0
+    @State private var confirming = false
+
+    private var choices: [NSDocument] {
+        var seen: Set<ObjectIdentifier> = []
+        return ([filter.origin].compactMap { $0 } + ledger.entries.compactMap(\.document))
+            .filter { seen.insert(ObjectIdentifier($0)).inserted }
+    }
+
+    var body: some View {
+        let rows = filter.visible(ledger)
+        let documents = choices
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Picker("Document", selection: $filter.scope) {
+                    Text("All documents and tasks").tag(ActivityFilter.Scope.all)
+                    Text("Application tasks").tag(ActivityFilter.Scope.app)
+                    ForEach(documents, id: \.self) { document in
+                        Text(documentTitle(document, amongst: documents))
+                            .tag(ActivityFilter.Scope.document(ObjectIdentifier(document)))
+                    }
+                }.accessibilityIdentifier("activity.document")
+                Picker("Show", selection: $filter.results) {
+                    ForEach(ActivityFilter.Results.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.accessibilityIdentifier("activity.show")
+                Button("Clear Finished…") { confirming = true }
+                    .disabled(!rows.contains { !$0.state.active }).accessibilityIdentifier("activity.clear")
+            }
+            if rows.isEmpty {
+                ContentUnavailableView("No matching tasks", systemImage: "clock",
+                                       description: Text("Choose All documents and tasks and show All to see work in other windows."))
+            } else {
+                List(rows, selection: $filter.selection) { row in
+                    HStack {
+                        Image(systemName: row.state.symbol).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(row.title).fontWeight(.medium).lineLimit(1)
+                            Text(row.owner + " · " + row.started.formatted(date: .omitted, time: .standard))
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        if row.state.active {
+                            if row.total > 0 {
+                                ProgressView(value: Double(row.completed), total: Double(row.total))
+                                    .frame(width: 95).accessibilityLabel("Progress")
+                            } else { ProgressView().controlSize(.small) }
+                        }
+                        if !row.count.isEmpty { Text(row.count).monospacedDigit() }
+                        Text(row.state.rawValue)
+                    }.accessibilityElement(children: .combine).tag(row.id)
+                }
+                .accessibilityLabel("Tasks").accessibilityIdentifier("activity.list")
+                .border(.separator).frame(minHeight: 145)
+                if let selected = rows.first(where: { $0.id == filter.selection }) ?? rows.first {
+                    details(selected)
+                }
+            }
+        }
+        .padding(16).frame(minWidth: 650, minHeight: 470)
+        .onChange(of: rows.map(\.id), initial: true) { _, ids in
+            if !ids.contains(where: { $0 == filter.selection }) { filter.selection = ids.first }
+        }
+        .onChange(of: filter.selection) { privateDetailsFor = nil; message = ""; output = 0 }
+        .onChange(of: documents.map(ObjectIdentifier.init)) { _, ids in
+            // A document can close while the activity window stays open.
+            if case .document(let id) = filter.scope, !ids.contains(id) { filter.focus(nil) }
+        }
+        .confirmationDialog("Clear finished tasks from this list?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Clear Finished", role: .destructive) { ledger.clear(rows) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Running tasks and saved files are unaffected.") }
+        .shortcutScope(ActivityWindow.scope)
+    }
+
+    private func documentTitle(_ document: NSDocument, amongst documents: [NSDocument]) -> String {
+        let name = document.displayName ?? "Untitled"
+        let duplicates = documents.filter { $0.displayName == document.displayName }
+        guard duplicates.count > 1, let index = duplicates.firstIndex(of: document) else { return name }
+        let label = document.fileURL?.deletingLastPathComponent().path(percentEncoded: false) ?? String(index + 1)
+        return name + " — " + label
+    }
+
+    @ViewBuilder private func details(_ row: DocumentActivity) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(row.title).font(.headline)
+                Text(row.owner + (row.stage == row.title || row.stage == row.message ? "" : " · " + row.stage))
+                    .foregroundStyle(.secondary)
+                if let destination = row.destination {
+                    Text("Destination · " + destination.path(percentEncoded: false))
+                }
+                if !row.message.isEmpty { Text(row.message) }
+                if !row.recovery.isEmpty { Text(row.recovery) }
+                if row.state == .stopping { Text("Waiting for the current operation to stop…") }
+                else if row.state == .completed && row.stopRequested { Text("The task finished before it could be stopped.") }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }.frame(minHeight: 80, idealHeight: 115, maxHeight: 125)
+        if !row.outputs.isEmpty {
+            HStack {
+                Picker("Saved files (\(row.outputs.count))", selection: $output) {
+                    ForEach(row.outputs.indices, id: \.self) { index in Text(row.outputs[index].lastPathComponent).tag(index) }
+                }.accessibilityIdentifier("activity.output")
+                Button("Show in Finder") {
+                    guard row.outputs.indices.contains(output) else { return }
+                    NSWorkspace.shared.activateFileViewerSelecting([row.outputs[output]])
+                }.accessibilityIdentifier("activity.reveal")
+            }
+        }
+        HStack {
+            Button("Cancel Task") { row.cancel() }.disabled(!row.canCancel).accessibilityIdentifier("activity.cancel")
+            Button(row.retryTitle) { row.retry() }.disabled(!row.canRetry).accessibilityIdentifier("activity.retry")
+            Spacer()
+            Button("Copy Diagnostic") {
+                let board = NSPasteboard.general
+                board.clearContents()
+                let written = board.setString(row.diagnostic(includingDetails: privateDetailsFor == row.id), forType: .string)
+                message = written ? "Copied." : "Copy failed."
+            }.accessibilityIdentifier("activity.copy")
+        }
+        HStack {
+            Toggle("Include private names, paths and messages", isOn: Binding(
+                get: { privateDetailsFor == row.id }, set: { privateDetailsFor = $0 ? row.id : nil }
+            )).accessibilityIdentifier("activity.private")
+            Spacer()
+            if !message.isEmpty { Text(message).font(.callout) }
+        }
+    }
+
+    static let targets: Set<ShortcutTarget> = Set([
+        ("document", "Document"), ("show", "Show"), ("clear", "Clear Finished…"), ("list", "Tasks"),
+        ("output", "Saved files"), ("reveal", "Show in Finder"), ("cancel", "Cancel Task"),
+        ("retry", "Retry or review task"), ("copy", "Copy Diagnostic"), ("private", "Include private names, paths and messages")
+    ].map { ShortcutTarget(kind: "control", context: ActivityWindow.scope, name: "activity." + $0.0,
+                           action: $0.0 == "list" ? "Focus" : "Activate", label: $0.1) })
+}

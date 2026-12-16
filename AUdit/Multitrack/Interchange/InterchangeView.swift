@@ -46,6 +46,7 @@ import UniformTypeIdentifiers
     var output: URL?
     var task: Task<Void, Never>?
     private weak var panel: NSPanel?
+    private weak var document: NSDocument?
     var title: String { project == nil ? "Import Timeline" : "Export Timeline" }
 
     private let defaults: UserDefaults
@@ -65,6 +66,7 @@ import UniformTypeIdentifiers
     }
 
     func show(in parent: NSWindow?) {
+        document = parent?.windowController?.document as? NSDocument
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 548),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         self.panel = panel
@@ -87,14 +89,39 @@ import UniformTypeIdentifiers
         else if panel != nil { NSApp.stopModal() }
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+    private enum Step: String {
+        case inspect = "Checking timeline media", open = "Opening timeline", export = "Exporting timeline"
+    }
+
+    private func run(_ step: Step, destination: URL? = nil, _ operation: @escaping @MainActor () async throws -> Void) {
         guard task == nil else { return }
         message = ""
+        let row = ActivityLedger.shared.begin(.interchange, step.rawValue, document: document, destination: destination) {
+            [weak self] in self?.task?.cancel()
+        }
         task = WorkingFolders.task(in: defaults) { [self] in
             defer { task = nil }
-            do { try await operation() }
-            catch is CancellationError {}
-            catch { message = error.localizedDescription }
+            do {
+                try await operation()
+                if step == .inspect, reviewMedia?.ready == false {
+                    row.finish(.attention, "Some media needs to be located before opening the project.",
+                               recovery: "Review the media list in Import Timeline.")
+                } else {
+                    row.finish(.completed, output?.lastPathComponent ?? "Finished.", outputs: output.map { [$0] } ?? [])
+                }
+            } catch {
+                message = error is CancellationError ? "Cancelled." : error.localizedDescription
+                row.failed(error, recovery: "Check the source media and destination before trying again.",
+                           retryTitle: step == .export ? "Choose Folder…" : "Retry") { [weak self] in
+                    guard let self, self.task == nil, self.panel?.isVisible == true else { return false }
+                    switch step {
+                    case .inspect: self.inspect()
+                    case .open: guard self.canOpen else { return false }; self.open()
+                    case .export: guard self.canExport else { return false }; self.export()
+                    }
+                    return true
+                }
+            }
         }
     }
 
@@ -111,7 +138,7 @@ import UniformTypeIdentifiers
         timeline = nil
         reviewMedia = nil
         guard let file else { return }
-        run { [self] in
+        run(.inspect) { [self] in
             let list = try await ProjectInterchange.read(file, rate: rate)
             try Task.checkCancellation()
             guard list.lanes.contains(where: { !$0.clips.isEmpty }) else { throw TimelineFailure.invalid("No supported audio tracks were found.") }
@@ -124,7 +151,7 @@ import UniformTypeIdentifiers
 
     func open() {
         guard canOpen, let file, let timeline, let reviewMedia else { return }
-        run { [self] in
+        run(.open) { [self] in
             let project = try await timeline.project(beside: file, using: reviewMedia)
             try Task.checkCancellation()
             let document = TimelineDocument()
@@ -154,7 +181,7 @@ import UniformTypeIdentifiers
         picker.prompt = "Export Here"
         picker.message = "AUdit creates a new folder here with the timeline and its Media folder."
         guard picker.runModal() == .OK, let folder = picker.url else { return }
-        run { [self] in
+        run(.export, destination: folder) { [self] in
             let base = "Timeline " + format.title
             var destination = folder.appending(path: base, directoryHint: .isDirectory)
             var number = 1
@@ -170,6 +197,7 @@ import UniformTypeIdentifiers
 struct InterchangeView: View {
     @Bindable var model: InterchangeWindow
     @FocusState private var editingHandles: Bool
+    @FocusState private var editingFormat: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -227,15 +255,16 @@ struct InterchangeView: View {
     @ViewBuilder private func exportOptions(_ project: TimelineProject) -> some View {
         Picker("Format", selection: $model.format) {
             ForEach(ProjectInterchange.Format.allCases) { Text($0.title) }
-        }.pickerStyle(.segmented)
+        }.pickerStyle(.segmented).focused($editingFormat)
+            .background { ShortcutFocus(name: "Format", focused: $editingFormat) }
         HStack {
             Picker("Audio", selection: $model.render) {
                 ForEach(ProjectInterchange.Render.allCases) { Text($0.rawValue) }
-            }
+            }.accessibilityIdentifier("Audio")
             Picker("Output rate", selection: $model.outputRate) {
                 Text("Project (\(Int(project.sampleRate)) Hz)").tag(0)
                 ForEach(ProjectInterchange.rates, id: \.self) { Text("\($0) Hz") }
-            }
+            }.accessibilityIdentifier("Output rate")
         }
         if model.render == .clips {
             HStack {

@@ -174,7 +174,7 @@ private struct MixerStrip: View {
             let input = session.recording || session.checkingInputs
             let profile = MeterProfile(input ? .input : .track, session.defaults)
             let current = session.trackLevels[row.id] ?? 0
-            let peak = input ? current : session.playbackPeakHold.tracks[row.id]?.peak ?? current
+            let peak = session.playbackPeakHold.held(track: row.id, monitoringInput: input)?.peak ?? 0
             let stage = input ? "Input" : "After track gain"
             return "\(row.state), \(routing), \(stage) \(profile.measurementName) \(profile.label(current)), hold \(profile.label(peak))"
         }
@@ -251,10 +251,11 @@ private struct MixerStrip: View {
 
     @ViewBuilder private var meters: some View {
         if let track {
+            let input = session.recording || session.checkingInputs
             VStack(spacing: 3) {
-                TimelineTrackMeter(session: session, track: track, showsBar: true)
-                Button("Reset Hold") { session.playbackPeakHold.reset(track: track.id) }
-                    .disabled(session.playbackPeakHold.tracks[track.id] == nil)
+                TimelineTrackMeter(session: session, track: track, showsBar: true, showsReset: false)
+                Button("Reset Hold") { session.playbackPeakHold.reset(track: track.id, monitoringInput: input) }
+                    .disabled(session.playbackPeakHold.held(track: track.id, monitoringInput: input) == nil)
                     .accessibilityIdentifier(identifier("reset"))
             }
         } else {

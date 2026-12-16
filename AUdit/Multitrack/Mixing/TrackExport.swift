@@ -2,8 +2,10 @@ import Darwin
 import Foundation
 
 extension TimelineMixer {
-    @concurrent static func exportTracks(_ ids: Set<UUID>, in project: TimelineProject, destination: URL, directory: Bool,
-                                         codec: AudioEncoding, unavailable: Set<PluginDescriptor>) async throws {
+    @discardableResult @concurrent static func exportTracks(
+        _ ids: Set<UUID>, in project: TimelineProject, destination: URL, directory: Bool, codec: AudioEncoding,
+        unavailable: Set<PluginDescriptor>, progress: (@MainActor @Sendable (String, Int, Int) -> Void)? = nil
+    ) async throws -> [URL] {
         let tracks = project.tracks.filter { ids.contains($0.id) && $0.duration > 0 }
         guard !tracks.isEmpty, directory || tracks.count == 1 else { throw TimelineFailure.invalid("Select the tracks to export.") }
         let source = ExportSource.timeline(project, ids)
@@ -11,10 +13,11 @@ extension TimelineMixer {
         let mixes = try items.map { try source.scopedMix(project, ids: ids, scope: .stems, item: $0) }
         for mix in mixes { try mix.requireExportPlugins(unavailable) }
         guard directory else {
+            await progress?("Rendering " + tracks[0].name, 0, 1)
             let audio = try await renderStem(mixes[0])
             try Task.checkCancellation()
             try await AudioExport.write(audio, url: destination, codec: codec)
-            return
+            return [destination]
         }
 
         let manager = FileManager.default
@@ -24,6 +27,7 @@ extension TimelineMixer {
         var exports = [(URL, String)]()
         for (track, mix) in zip(tracks, mixes) {
             try Task.checkCancellation()
+            await progress?("Rendering " + track.name, exports.count, tracks.count)
             let audio = try await renderStem(mix)
             let file = stage.appending(path: track.id.uuidString).appendingPathExtension(codec.fileExtension)
             try await AudioExport.write(audio, url: file, codec: codec)
@@ -33,12 +37,13 @@ extension TimelineMixer {
             exports.append((file, shortened.isEmpty ? "Track" : shortened))
         }
         try Task.checkCancellation()
-        try publishStems(exports, in: destination, extension: codec.fileExtension)
+        await progress?("Saving tracks", tracks.count, tracks.count)
+        return try publishStems(exports, in: destination, extension: codec.fileExtension)
     }
 
     /// Publish beside the staging folder so each rename is atomic. Keep identity information
     /// until the entire batch succeeds in case a later file cannot be moved.
-    static func publishStems(_ exports: [(URL, String)], in directory: URL, extension suffix: String) throws {
+    @discardableResult static func publishStems(_ exports: [(URL, String)], in directory: URL, extension suffix: String) throws -> [URL] {
         var published: [(url: URL, device: dev_t, inode: ino_t)] = []
         do {
             for (file, base) in exports {
@@ -69,6 +74,7 @@ extension TimelineMixer {
             }
             throw error
         }
+        return published.map(\.url)
     }
 
     static func renderStem(_ mix: TimelineProject, within range: Range<Int>? = nil) async throws -> AudioClip {

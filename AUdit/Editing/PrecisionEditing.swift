@@ -360,14 +360,14 @@ struct SampleEditor: View {
                 if validate() { repair.move(channel: next) }
             })) {
                 ForEach(0..<repair.patch.source.channelCount, id: \.self) { Text(String($0 + 1)) }
-            }.fixedSize()
+            }.fixedSize().accessibilityIdentifier("Channel")
             Picker("View", selection: $span) {
                 ForEach(SampleRepairDefaults.spans, id: \.self) { Text("\($0) frames") }
-            }.fixedSize()
+            }.fixedSize().accessibilityIdentifier("View")
             Picker("Scale", selection: $fitted) {
                 Text("Full scale").tag(false)
                 Text("Fit samples").tag(true)
-            }.fixedSize()
+            }.fixedSize().accessibilityIdentifier("Scale")
         }
     }
 
@@ -415,7 +415,7 @@ struct SampleEditor: View {
             Picker("Context", selection: $context) {
                 Text("Settings").tag(-1.0)
                 ForEach(SampleRepairDefaults.durations, id: \.self) { Text("\($0.formatted()) s") }
-            }.fixedSize()
+            }.fixedSize().accessibilityIdentifier("Context")
             Button("Play Original") { if validate() { listen(repair.patch.source) } }
             Button("Play Repair") { process(.preview) }.disabled(!repair.hasChanges)
             Button("Difference") { process(.difference) }.disabled(!repair.hasChanges)
@@ -576,7 +576,11 @@ private struct SampleGraph: View {
                 dragScale = nil
             })
         }.frame(minHeight: 138).focusable().focused($focused).accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("Sample graph")
             .accessibilityLabel("Sample graph")
+            .background {
+                ShortcutFocus(name: "Sample graph", focused: $focused, adjust: adjust)
+            }
             .accessibilityValue("Frame \(repair.frame), channel \(repair.channel + 1), original \(String(repair.original)), proposed \(repair.input)")
             .onMoveCommand { direction in
                 guard validate() else { return }

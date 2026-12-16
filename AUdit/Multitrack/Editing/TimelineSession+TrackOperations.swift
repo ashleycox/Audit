@@ -45,36 +45,66 @@ extension TimelineSession {
         installTrackEdit(next, selecting: [track.id], action: "Add Track")
     }
 
-    private func installTrackEdit(_ next: TimelineProject, selecting ids: Set<UUID>, action: String) {
-        guard commit(next, action: action) else { return }
+    @discardableResult private func installTrackEdit(_ next: TimelineProject, selecting ids: Set<UUID>, action: String) -> Bool {
+        guard commit(next, action: action) else { return false }
         selectedTracks = ids
         selectedRegion = nil
         requestTrackFocus(next.tracks.first { ids.contains($0.id) }?.id)
+        return true
+    }
+
+    /// Use one cancellation boundary for the operation in the document and
+    /// in Activity. A render reports success only after the caller has
+    /// installed its result or published the final files.
+    func runTimelineJob(_ title: String, kind: DocumentActivity.Kind = .render, destination: URL? = nil,
+                        retry: (() -> Bool)? = nil,
+                        _ work: @escaping @MainActor (DocumentActivity) async throws -> [URL]) {
+        guard !busy else { return }
+        busy = true
+        let row = ActivityLedger.shared.begin(kind, title, document: analysisDocument, destination: destination) { [weak self] in
+            self?.operation?.cancel()
+        }
+        operation = WorkingFolders.task(in: defaults) { [weak self] in
+            defer { self?.busy = false; self?.operation = nil }
+            do {
+                try Task.checkCancellation()
+                let files = try await work(row)
+                row.finish(.completed, files.isEmpty ? "Finished." : "Saved.", outputs: files)
+            } catch {
+                let help = kind == .export ? "Check the destination, then export from the project again." :
+                    "Check the project media and selected tracks before trying again."
+                row.failed(error, recovery: help, retry: retry)
+                if !(error is CancellationError) { self?.errorMessage = error.localizedDescription }
+            }
+        }
     }
 
     private func renderTrackEdit(_ name: String, needsPlugins: Bool, createsTracks: Bool = false,
                                  edit: @escaping @Sendable (TimelineProject, Set<PluginDescriptor>) async throws -> (TimelineProject, Set<UUID>)) {
-        busy = true
         if needsPlugins { checkPlugins(force: true) }
         let availability = needsPlugins ? pluginCheck : nil
         let snapshot = project
-        let token = revision
-        operation = WorkingFolders.task(in: defaults) { [weak self] in
-            defer { self?.busy = false }
-            do {
-                let missing = try await availability?.value ?? []
-                try Task.checkCancellation()
-                let (next, ids) = try await edit(snapshot, missing)
-                try Task.checkCancellation()
-                guard let self, self.revision == token else { return }
-                var updated = next
-                if createsTracks {
-                    for index in updated.tracks.indices where ids.contains(updated.tracks[index].id) {
-                        RecordingPreferences.applyDefault(to: &updated.tracks[index], defaults: defaults)
-                    }
+        let token = revision, target = selectedTracks
+        runTimelineJob(name, retry: { [weak self] in
+            guard let self, editingAvailable, revision == token, selectedTracks == target else { return false }
+            renderTrackEdit(name, needsPlugins: needsPlugins, createsTracks: createsTracks, edit: edit)
+            return busy
+        }) { [weak self] row in
+            if availability != nil { row.update("Checking plug-ins") }
+            let missing = try await availability?.value ?? []
+            try Task.checkCancellation()
+            row.update("Rendering tracks")
+            let (next, ids) = try await edit(snapshot, missing)
+            try Task.checkCancellation()
+            guard let self, self.revision == token else { throw CancellationError() }
+            var updated = next
+            if createsTracks {
+                for index in updated.tracks.indices where ids.contains(updated.tracks[index].id) {
+                    RecordingPreferences.applyDefault(to: &updated.tracks[index], defaults: defaults)
                 }
-                self.installTrackEdit(updated, selecting: ids, action: name)
-            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+            }
+            guard installTrackEdit(updated, selecting: ids, action: name) else { throw CancellationError() }
+            return []
         }
     }
 
@@ -133,16 +163,17 @@ extension TimelineSession {
     }
 
     private func exportTracks(_ ids: Set<UUID>, url: URL, directory: Bool, codec: AudioEncoding) {
-        busy = true
         checkPlugins(force: true)
         let availability = pluginCheck
         let snapshot = project
-        operation = WorkingFolders.task(in: defaults) { [weak self] in
-            defer { self?.busy = false }
-            do {
-                let missing = try await availability?.value ?? []
-                try await TimelineMixer.exportTracks(ids, in: snapshot, destination: url, directory: directory, codec: codec, unavailable: missing)
-            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+        runTimelineJob("Export Selected Tracks", kind: .export, destination: url) { row in
+            row.update("Checking plug-ins")
+            let missing = try await availability?.value ?? []
+            try Task.checkCancellation()
+            return try await TimelineMixer.exportTracks(ids, in: snapshot, destination: url, directory: directory,
+                                                        codec: codec, unavailable: missing) { label, done, total in
+                row.update(label, completed: done, total: total)
+            }
         }
     }
 }

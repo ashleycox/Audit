@@ -106,15 +106,12 @@ extension TimelineSession {
             // Keep listening during conversion. Place the audio at the frame
             // captured by the command even if the playhead has moved on.
             let targetRate = rate, revision = self.revision
-            busy = true
-            operation = WorkingFolders.task(in: defaults) { [weak self] in
-                defer { self?.busy = false; self?.operation = nil }
-                do {
-                    let contents = try await TimelineClipboard.converting(audio, to: targetRate)
-                    try Task.checkCancellation()
-                    guard let self, self.revision == revision, documentAllowsEdits() else { return }
-                    paste(contents, at: start, on: ids, newAudio: true)
-                } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+            runTimelineJob("Convert Clipboard Audio") { [weak self] _ in
+                let contents = try await TimelineClipboard.converting(audio, to: targetRate)
+                try Task.checkCancellation()
+                guard let self, self.revision == revision, documentAllowsEdits() else { throw CancellationError() }
+                paste(contents, at: start, on: ids, newAudio: true)
+                return []
             }
         }
     }

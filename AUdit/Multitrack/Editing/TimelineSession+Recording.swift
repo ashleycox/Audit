@@ -405,20 +405,20 @@ extension TimelineSession {
 
     func exportMix(to url: URL, codec: AudioEncoding) {
         guard editingAvailable, duration > 0 else { return }
-        busy = true
         checkPlugins(force: true)
         let availability = pluginCheck
         let snapshot = project
-        operation = WorkingFolders.task(in: defaults) { [weak self] in
-            defer { self?.busy = false }
-            do {
-                let missing = try await availability?.value ?? []
-                try Task.checkCancellation()
-                try snapshot.requireExportPlugins(missing)
-                let mix = try await TimelineMixer.render(snapshot)
-                try Task.checkCancellation()
-                try await AudioExport.write(mix, url: url, codec: codec)
-            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+        runTimelineJob("Export Mix", kind: .export, destination: url) { row in
+            row.update("Checking plug-ins")
+            let missing = try await availability?.value ?? []
+            try Task.checkCancellation()
+            try snapshot.requireExportPlugins(missing)
+            row.update("Rendering mix")
+            let mix = try await TimelineMixer.render(snapshot)
+            try Task.checkCancellation()
+            row.update("Writing mix")
+            try await AudioExport.write(mix, url: url, codec: codec)
+            return [url]
         }
     }
 }

@@ -193,7 +193,7 @@ struct TimelineTrackList: View {
     @ViewBuilder private func trackMeter(_ track: TimelineTrack) -> some View {
         let input = session.recording || session.checkingInputs
         let level = session.trackLevels[track.id]
-        let held = input ? level : session.playbackPeakHold.tracks[track.id]?.peak
+        let held = session.playbackPeakHold.held(track: track.id, monitoringInput: input)
         if (input || showMeter), level != nil || held != nil {
             TimelineTrackMeter(session: session, track: track, showsBar: !display.numericMeters || headerWidth >= 160)
                 .frame(maxWidth: 172, alignment: .leading)

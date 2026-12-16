@@ -272,6 +272,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add([.nextSoundWindow, .switchControl], to: window)
         add([.nextEditorArea, .previousEditorArea, .returnToEditorControl], to: window)
         command(.showEditStatus, in: window)
+        command(.showActivity, in: window)
         window.addItem(.separator())
         add([.bringRelatedWindows, .returnToDocument, .arrangeRelatedWindows], to: window)
         add([.cascadeDocuments, .tileDocumentsHorizontally, .tileDocumentsVertically], to: window)
@@ -422,7 +423,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if inputEvent?.isARepeat != true { _ = (keyWindow() as? DocumentWindow)?.focusRoute.perform(cmd) }
             return
         }
-        if cmd == .runCommand || cmd == .showEditStatus { _ = handle(cmd); return }
+        if cmd == .runCommand || cmd == .showEditStatus || cmd == .showActivity { _ = handle(cmd); return }
         if cmd.isUpdateCommand {
             // An assigned key can auto-repeat, which must never flip the preference again.
             if inputEvent?.isARepeat != true { _ = handle(cmd) }
@@ -510,6 +511,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             case .toggleAutomaticUpdates:
                 item.state = softwareUpdater?.automaticallyChecksForUpdates == true ? .on : .off
                 return softwareUpdater != nil
+            case .showActivity: return true
             case .showEditStatus: return EditStatusWindow.canShow(in: keyWindow())
             case .newSound, .newProject, .openDocument, .showSettings, .showShortcuts, .openHelp, .donate, .playbackOutput: return true
             case .quickRecord, .openLatestTake, .showQuickRecording, .manageQuickRecordingPresets: return RecordingMenuController.shared.canPerform(cmd)
@@ -597,6 +599,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             return true
         }
         if command == .runCommand { return CommandPalette.show(in: keyWindow(), menus: self) }
+        if command == .showActivity { return ActivityWindow.show(document: document) }
         if command == .showEditStatus { return EditStatusWindow.show(in: keyWindow()) }
         if AnalysisWindows.commands.contains(command) { return AnalysisWindows.perform(command, document: analysisDocument) }
         if command == .browseUndoHistory { return UndoHistoryWindows.show(historyDocument) }

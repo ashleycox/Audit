@@ -115,7 +115,7 @@ struct EffectsRackView: View {
                                 model.add(step.processor)
                             }.disabled(issue != nil)
                         }
-                    }.fixedSize()
+                    }.fixedSize().accessibilityIdentifier("Add Effect")
                     Button("Add Plug-ins…") { model.plugins(edit: false) }
                 }.disabled(model.plan.frozen)
                 HSplitView {
@@ -125,6 +125,7 @@ struct EffectsRackView: View {
                                 .accessibilityValue(step.bypassed ? "Bypassed" : "Active").tag(step.id)
                         }
                     }.frame(minWidth: 200, idealWidth: 265)
+                        .accessibilityLabel("Rack steps").shortcutField("Rack steps")
                     ScrollView {
                         if let index = model.index {
                             parameters(model.plan.steps[index]).id(model.plan.steps[index].id)
@@ -136,12 +137,17 @@ struct EffectsRackView: View {
                     }.frame(minWidth: 385)
                 }
                 HStack {
-                    Button("Move Up") { move(-1) }.disabled((model.index ?? 0) == 0)
-                    Button("Move Down") { move(1) }.disabled((model.index ?? model.plan.steps.count) >= model.plan.steps.count - 1)
-                    Button("Remove") { model.remove() }.disabled(model.index == nil)
+                    // Navigation follows the current order, including after a
+                    // reorder or removal. Never bind a shortcut to a row number.
+                    Button("Previous Step") { select(-1) }.disabled((model.index ?? 0) == 0)
+                    Button("Next Step") { select(1) }.disabled((model.index ?? -1) + 1 >= model.plan.steps.count)
+                    Divider().frame(height: 16)
+                    Button("Move Up") { move(-1) }.disabled(model.plan.frozen || (model.index ?? 0) == 0)
+                    Button("Move Down") { move(1) }.disabled(model.plan.frozen || (model.index ?? model.plan.steps.count) >= model.plan.steps.count - 1)
+                    Button("Remove") { model.remove() }.disabled(model.plan.frozen || model.index == nil)
                     Spacer()
                     if model.plan.frozen { Text("Uncheck Freeze to edit the rack.").foregroundStyle(.secondary) }
-                }.disabled(model.plan.frozen)
+                }
             }.disabled(model.task != nil)
             Divider()
             HStack {
@@ -203,6 +209,12 @@ struct EffectsRackView: View {
     private func move(_ offset: Int) {
         guard let i = model.index, model.plan.steps.indices.contains(i + offset) else { return }
         model.plan.steps.swapAt(i, i + offset)
+    }
+
+    private func select(_ offset: Int) {
+        let index = (model.index ?? -1) + offset
+        guard model.task == nil, model.plan.steps.indices.contains(index) else { return }
+        model.selected = model.plan.steps[index].id
     }
 
     private func modify(_ id: UUID, _ operation: (inout RackStep) -> Void) {

@@ -353,7 +353,7 @@ final class EditorSession {
             _ = AnalysisWindows.perform(command, document: analysisDocument)
             return
         }
-        if command == .runCommand || command == .showEditStatus {
+        if command == .runCommand || command == .showEditStatus || command == .showActivity {
             _ = ApplicationActions.run(command)
             return
         }
@@ -509,7 +509,7 @@ final class EditorSession {
         case .copyNoiseProfile:
             let source = clip.sliced(selection), channels = selectedChannels, revision = waveformRevision
             let write = AudioClipboard.shared.beginWrite()
-            runSelectionJob { [weak self] in
+            runSelectionJob(title: command.title) { [weak self] in
                 let profile = try await ChannelEditing.selected(source, channels: channels)
                 try Task.checkCancellation()
                 guard self?.waveformRevision == revision else { return }
@@ -542,18 +542,14 @@ final class EditorSession {
             if clip.frameCount == 0 { insert(contents, at: 0, name: command.title, family: .clipboardCommand(command)); return }
             let source = clip, revision = waveformRevision
             let mixing = command == .mixClipboard
-            processing = true
-            operation = Task { [weak self] in
-                defer { self?.processing = false; self?.operation = nil }
-                do {
-                    let inserted = try await Self.convert(contents, rate: source.sampleRate, channels: source.channelCount)
-                    let count = min(source.frameCount - start, inserted.frameCount)
-                    let interval = start..<(start + count)
-                    let replacement = mixing ? try await Self.mix(source.sliced(interval), with: inserted) : inserted
-                    try Task.checkCancellation()
-                    guard let self, waveformRevision == revision else { return }
-                    apply(replacement, range: interval, name: mixing ? "Mix" : "Overwrite", family: mixing ? .mix : .overwrite)
-                } catch is CancellationError {} catch { self?.present(error) }
+            runSelectionJob(title: command.title) { [weak self] in
+                let inserted = try await Self.convert(contents, rate: source.sampleRate, channels: source.channelCount)
+                let count = min(source.frameCount - start, inserted.frameCount)
+                let interval = start..<(start + count)
+                let replacement = mixing ? try await Self.mix(source.sliced(interval), with: inserted) : inserted
+                try Task.checkCancellation()
+                guard let self, waveformRevision == revision else { return }
+                apply(replacement, range: interval, name: mixing ? "Mix" : "Overwrite", family: mixing ? .mix : .overwrite)
             }
         default: break
         }
@@ -680,17 +676,13 @@ final class EditorSession {
             if waveformRevision != revision { didInsert?(selection) }
             return
         }
-        processing = true
         let revision = waveformRevision
-        operation = Task { [weak self] in
-            defer { self?.processing = false; self?.operation = nil }
-            do {
-                let converted = try await Self.convert(input, rate: rate, channels: channels)
-                try Task.checkCancellation()
-                guard let self, waveformRevision == revision else { return }
-                apply(converted, range: interval, name: name, family: family)
-                if waveformRevision != revision { didInsert?(selection) }
-            } catch is CancellationError {} catch { self?.present(error) }
+        runSelectionJob(title: name) { [weak self] in
+            let converted = try await Self.convert(input, rate: rate, channels: channels)
+            try Task.checkCancellation()
+            guard let self, waveformRevision == revision else { return }
+            apply(converted, range: interval, name: name, family: family)
+            if waveformRevision != revision { didInsert?(selection) }
         }
     }
 
@@ -725,12 +717,23 @@ final class EditorSession {
     }
 
 
-    func runSelectionJob(_ work: @escaping @MainActor () async throws -> Void) {
+    func runSelectionJob(title: String = "Process Audio", kind: DocumentActivity.Kind = .render, retry: (() -> Bool)? = nil,
+                         _ work: @escaping @MainActor () async throws -> Void) {
         guard !isBusy else { return }
         processing = true
+        let row = ActivityLedger.shared.begin(kind, title, document: analysisDocument) { [weak self] in
+            self?.operation?.cancel()
+        }
         operation = Task { [weak self] in
             defer { self?.processing = false; self?.operation = nil }
-            do { try await work() } catch is CancellationError {} catch { self?.present(error) }
+            do {
+                try Task.checkCancellation()
+                try await work()
+                row.finish(.completed, "Finished.")
+            } catch {
+                row.failed(error, recovery: "Check the audio and selection before trying again.", retry: retry)
+                if !(error is CancellationError) { self?.present(error) }
+            }
         }
     }
 
@@ -738,18 +741,25 @@ final class EditorSession {
         guard !isBusy, !selection.isEmpty else { return }
         if let projectTarget { projectTarget.apply(name: name, transform: transform); return }
         let range = selection, source = clip, revision = waveformRevision, chosen = selectedChannels
-        runSelectionJob { [weak self] in
+        // Never retry into a different edit target. Reacquire the audio from the editor so
+        // the activity history does not pin an old revision of a large recording.
+        runSelectionJob(title: name, retry: { [weak self] in
+            guard let self, !isBusy, revision == waveformRevision, selection == range, selectedChannels == chosen,
+                  projectTarget == nil else { return false }
+            process(name: name, transform: transform)
+            return processing
+        }) { [weak self] in
             // Render whole-channel selections directly. Route single-channel transforms through the
             // splice that preserves the other channels.
             if chosen.count == source.channelCount {
                 let result = try await transform(source.sliced(range))
                 try Task.checkCancellation()
-                guard let self, revision == self.waveformRevision else { return }
+                guard let self, revision == self.waveformRevision else { throw CancellationError() }
                 self.apply(result, range: range, name: name, includingEndCue: true)
             } else {
                 let edit = try await ChannelEditing.render(source, channels: chosen, range: range, transform: transform)
                 try Task.checkCancellation()
-                guard let self, revision == self.waveformRevision else { return }
+                guard let self, revision == self.waveformRevision else { throw CancellationError() }
                 self.change(to: edit.output, playhead: range.lowerBound, selected: edit.selected, name: name, family: .effect)
             }
         }

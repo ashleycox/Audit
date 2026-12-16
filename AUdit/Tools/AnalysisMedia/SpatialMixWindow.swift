@@ -41,6 +41,8 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var playbackCheck: Task<Void, Never>?
     private var closed = false
 
+    init() { job.title = "Spatial Audio Mix" }
+
     func choose() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .movie] + [UTType(filenameExtension: "qta")].compactMap { $0 }
@@ -109,7 +111,7 @@ import UniformTypeIdentifiers
         let name = source.deletingPathExtension().lastPathComponent + " – " + part.rawValue
         ExportAudioPanel.choose(name: name) { [weak self] url, settings in
             guard let self, !closed else { return }
-            job.run(count: 1) { work in
+            job.run(count: 1, destination: url) { work in
                 work.activity = "Exporting " + part.rawValue.lowercased()
                 try SpatialAudioMix.validateExport(source: source, destination: url)
                 let clip: AudioClip

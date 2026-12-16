@@ -65,3 +65,26 @@ struct EditorPeakMeter: View {
         .helpTag("\(name). \(details).")
     }
 }
+
+/// A distinct button keeps a meter readable to VoiceOver even when there is
+/// nothing to clear. The identifier belongs to the signal, never its level.
+struct MeterHoldResetButton: View {
+    let label: String
+    let identifier: String
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(label, systemImage: "arrow.counterclockwise", action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 18)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
+            .helpTag(label)
+            .disabled(!enabled)
+    }
+}

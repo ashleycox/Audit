@@ -61,7 +61,8 @@ extension EditorSession {
         case .previousMarker, .nextMarker:
             return adjacentMarker(to: frame ?? audiblePosition, forward: command == .nextMarker) != nil
         case .auditionAroundMarker: return hasAudio && !cues.isEmpty
-        case .skipBackward, .skipForward, .readLevels, .resetMeterPeaks: return hasAudio
+        case .skipBackward, .skipForward, .readLevels: return hasAudio
+        case .resetMeterPeaks: return hasAudio && !meter.held.isEmpty
         case .generateTextToSpeech, .insertSilence, .record, .recordDictation, .dictationInput, .readPosition, .readStart, .readFinish, .readLength, .readChannels, .readEditTarget:
             return true
         case .undo: return undoManager?.canUndo == true

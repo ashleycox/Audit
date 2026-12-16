@@ -150,14 +150,20 @@ enum TimelinePCM {
         return try original.converted(toSampleRate: sampleRate, channels: original.channelCount)
     }
 
-    @concurrent static func importMedia(_ urls: [URL], rate: Double) async throws -> [(String, AudioClip)] {
-        try urls.map { url in
+    @concurrent static func importMedia(_ urls: [URL], rate: Double,
+                                        progress: (@MainActor @Sendable (Int, URL) -> Void)? = nil) async throws -> [(String, AudioClip)] {
+        var media: [(String, AudioClip)] = []
+        for (index, url) in urls.enumerated() {
+            try Task.checkCancellation()
+            await progress?(index, url)
+            try Task.checkCancellation()
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let audio = try read(url, at: rate)
             guard audio.frameCount > 0 else { throw TimelineFailure.invalid("The selected recording contains no audio.") }
-            return (url.deletingPathExtension().lastPathComponent, audio)
+            media.append((url.deletingPathExtension().lastPathComponent, audio))
         }
+        return media
     }
 
     static func check(_ status: OSStatus) throws {

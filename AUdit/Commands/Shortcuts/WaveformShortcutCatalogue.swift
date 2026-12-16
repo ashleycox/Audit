@@ -12,6 +12,21 @@ import Foundation
             let scope = [.importCreate, .addMonoTrack, .addStereoTrack].contains(command) ? "Multitrack" : "Waveform"
             add(scope, EmptyEditorActions.identifier(for: command), EmptyEditorActions.label(for: command))
         }
+        add("Multitrack", "meter.reset.track", "Reset Track Hold")
+        add(WaveEffect.normalize.rawValue, "effectPeak.channels", "Peak ranking by channel")
+        // Pre-register mono and stereo. Larger channel layouts contribute
+        // their extra rows through live discovery, without a channel limit.
+        for channel in 0..<2 {
+            for scope in ["Waveform", "Control"] {
+                add(scope, "meter.reset.source.\(channel)", "Reset Source Channel \(channel + 1) Hold")
+            }
+            for scope in ["Multitrack", MixerPanel.title] {
+                add(scope, "meter.reset.master.\(channel)", channel == 0 ? "Reset Master Left Hold" : "Reset Master Right Hold")
+            }
+            for (verb, title) in [("copyTime", "Copy Time"), ("copyMaximum", "Copy Maximum")] {
+                add(WaveEffect.normalize.rawValue, "effectPeak.channel.\(channel)." + verb, title + " for Channel \(channel + 1)")
+            }
+        }
         add(EditingSheetShortcuts.clipboards, "clipboards.clearSearch", "Clear Search")
         add(EditingSheetShortcuts.clipboards, "clipboards.search", "Search Clipboards", "Focus")
         add(EditingSheetShortcuts.clipboards, "clipboards.sort", "Sort by")

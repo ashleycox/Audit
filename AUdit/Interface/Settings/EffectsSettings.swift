@@ -15,19 +15,21 @@ struct EffectsSettings: View {
     @State private var entries: [PluginHealth.Record] = []
     @State private var plugin = ""
     @State private var scanning = false
+    @State private var scanTask: Task<Void, Never>?
     @State private var scanError: String?
 
     var body: some View {
         Form {
             Section("Effect preview") {
                 TextField("Preview duration (seconds)", value: $seconds, format: .number)
+                    .accessibilityIdentifier("effectPreviewSeconds")
                     .onSubmit { seconds = TransportPreferences.seconds("effectPreviewSeconds", fallback: 8, defaults: defaults) }
                 Picker("Preview from", selection: $position) {
                     Text("Selection start").tag("start")
                     Text("Playhead within selection").tag("playhead")
                     Text("End of selection").tag("end")
-                }
-                Toggle("Loop effect previews", isOn: $loop)
+                }.accessibilityIdentifier("effectPreviewPosition")
+                Toggle("Loop effect previews", isOn: $loop).accessibilityIdentifier("effectPreviewLoop")
                 Toggle("Show preview measurements", isOn: $showMeasurements).accessibilityIdentifier(PreviewMeasurements.effectsKey)
                     .helpTag("Show Measure A/B alongside the playback comparison in effect windows.")
                 Toggle("Include integrated loudness", isOn: $includeLoudness).accessibilityIdentifier(PreviewMeasurements.loudnessKey)
@@ -37,7 +39,7 @@ struct EffectsSettings: View {
             Section("Starting values") {
                 Picker("Effect", selection: $effectTitle) {
                     ForEach(EffectDefinition.all, id: \.title) { Text($0.title).tag($0.title) }
-                }
+                }.accessibilityIdentifier("effects.choice")
                 if let effect = EffectDefinition.all.first(where: { $0.title == effectTitle }) {
                     StartingEffectPicker(effect: effect, defaults: defaults).id(effectTitle)
                 }
@@ -46,7 +48,7 @@ struct EffectsSettings: View {
                 Picker("Preferred editor", selection: $editor) {
                     Text("Vendor interface").tag("vendor")
                     Text("Labelled parameters").tag("parameters")
-                }
+                }.accessibilityIdentifier("pluginEditor")
                 SharedSetting("Plug-in folders and scanning on this Mac", pane: .effects, key: "plugin.folders") {
                     VSTCatalogFolders { update($0) }
                     HStack {
@@ -61,7 +63,7 @@ struct EffectsSettings: View {
                     ForEach(entries) { item in
                         Text("\(item.descriptor.name) · \(item.descriptor.formatName) · \(item.state.rawValue)").tag(item.id)
                     }
-                }.disabled(scanning)
+                }.disabled(scanning).accessibilityIdentifier("plugin.results")
                 if let item = entries.first(where: { $0.id == plugin }) {
                     PluginStatusControls(item: item, local: navigation?.project == nil, retry: {
                         scan(.retry(item))
@@ -123,17 +125,34 @@ struct EffectsSettings: View {
         guard !scanning, navigation?.project == nil else { return }
         scanning = true
         scanError = nil
-        Task {
-            defer { scanning = false }
+        let row = ActivityLedger.shared.begin(.scan, excluding == nil ? "Scan Plug-ins" : "Exclude Plug-in",
+                                              cancel: excluding == nil ? { scanTask?.cancel() } : nil)
+        scanTask = Task {
+            defer { scanning = false; scanTask = nil }
             do {
                 if let excluding {
                     await PluginHealth.shared.exclude(excluding)
                     update(await PluginHealth.shared.list())
-                } else { update(try await PluginHealth.shared.scan(mode)) }
+                } else {
+                    let records = try await PluginHealth.shared.scan(mode) { done, total, name in
+                        row.update("Checking " + name, completed: done, total: total)
+                    }
+                    try Task.checkCancellation()
+                    row.update(completed: row.total)
+                    update(records)
+                }
                 for document in NSDocumentController.shared.documents {
                     document.activeTimeline?.checkPlugins(force: true)
                 }
-            } catch { scanError = error.localizedDescription }
+                let failed = entries.count { $0.state == .failed || $0.state == .unavailable }
+                let summary = "\(entries.count) plug-ins · \(failed) unavailable or failed"
+                if failed > 0 {
+                    row.finish(.attention, summary, recovery: "Review Scan results in Effects & Plug-ins settings. Retry individual plug-ins after fixing their installation.")
+                } else { row.finish(.completed, summary) }
+            } catch {
+                scanError = error is CancellationError ? "Scan cancelled." : error.localizedDescription
+                row.failed(error, recovery: "Return to Effects & Plug-ins settings and run Rescan Plug-ins.")
+            }
         }
     }
 }
@@ -168,6 +187,6 @@ private struct PluginEditorPicker: View {
             Text("Use preferred editor").tag("default")
             Text("Vendor interface").tag("vendor")
             Text("Labelled parameters").tag("parameters")
-        }
+        }.accessibilityIdentifier("plugin.perEffect")
     }
 }

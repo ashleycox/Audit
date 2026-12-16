@@ -542,3 +542,197 @@ extension AnalysisWorkflowTests {
         try captureQualityWindow(window, name: "analysis-dark", appearance: .darkAqua)
     }
 }
+
+@MainActor struct DocumentActivityTests {
+    @Test func identicalTitlesDoNotConfuseDocumentsAndCancellationWaitsForPublication() throws {
+        let first = SoundDocument(), second = SoundDocument()
+        defer { first.close(); second.close() }
+        first.displayName = "Interview"
+        second.displayName = "Interview"
+        let ledger = ActivityLedger(), filter = ActivityFilter()
+        let file = URL(filePath: "/Private/Interview.wav")
+        var stops = 0, retries = 0
+        let a = ledger.begin(.export, "Interview", document: first, destination: file, total: 1) { stops += 1 }
+        let b = ledger.begin(.batch, "Interview", document: second, destination: file, total: 3)
+        let scan = ledger.begin(.scan, "Scan Plug-ins")
+        filter.focus(first)
+        a.cancel()
+        a.cancel()
+        #expect(stops == 1 && a.state == .stopping && b.state == .running)
+        #expect(filter.visible(ledger).map(\.id) == [a.id])
+        b.update(file.path, completed: 2)
+        b.failed(ToolFailure.problem("Private interview failed at " + file.path), outputs: [file],
+                 recovery: "Retry Interview") { retries += 1; return true }
+        #expect(b.state == .failed && b.outputs == [file] && b.count == "2 of 3")
+        #expect(!b.diagnostic().contains("Private") && !b.diagnostic().contains("Interview"))
+        #expect(b.diagnostic(includingDetails: true).contains(file.path))
+        #expect(b.diagnostic().contains("Published outputs 1"))
+        filter.focus(second)
+        filter.results = .issues
+        #expect(filter.visible(ledger).map(\.id) == [b.id])
+        b.retry()
+        b.retry()
+        #expect(retries == 1 && !b.canRetry)
+        ledger.clear(ledger.entries)
+        #expect(ledger.entries.map(\.id) == [scan.id, a.id])
+        // A completed rename wins the race with cancellation. The result is
+        // visible and a late completion cannot retract that publication.
+        a.finish(.completed, "Saved.", outputs: [file])
+        a.failed(CancellationError())
+        #expect(a.state == .completed && a.stopRequested && a.outputs == [file])
+        filter.scope = .app
+        filter.results = .running
+        #expect(filter.visible(ledger).map(\.id) == [scan.id])
+    }
+
+    @Test func toolCancellationDoesNotMaskAPartialFailureInAnotherWindow() async throws {
+        let first = SoundDocument(), second = SoundDocument()
+        defer { first.close(); second.close() }
+        let ledger = ActivityLedger.shared
+        let one = ToolWork(), two = ToolWork()
+        one.document = first
+        two.document = second
+        let output = URL(filePath: "/Example/First.wav")
+        defer {
+            ledger.clear(ledger.entries(for: first))
+            ledger.clear(ledger.entries(for: second))
+        }
+        one.run(count: 3) { _ in try Task.checkCancellation() }
+        two.run(count: 2) { work in
+            work.outputs = [.init(text: "First.wav", file: output)]
+            work.completed = 1
+            work.activity = "Second.wav"
+            throw ToolFailure.problem("Could not save the second recording.")
+        }
+        let a = try #require(ledger.entries(for: first).first)
+        let b = try #require(ledger.entries(for: second).first)
+        a.cancel()
+        #expect(a.state == .stopping && b.state == .running)
+        await one.operation?.value
+        await two.operation?.value
+        #expect(a.state == .cancelled && a.outputs.isEmpty && !one.running)
+        #expect(b.state == .failed && b.outputs == [output] && b.completed == 1)
+        #expect(b.stage == "Second.wav" && !two.running)
+        two.run(count: 1) { work in
+            work.outputs = [.init(text: "First.wav", file: output)]
+            work.needsReview("The file is saved. Verification stopped.")
+        }
+        await two.operation?.value
+        let verification = try #require(ledger.entries(for: second).first)
+        #expect(verification.state == .attention && verification.outputs == [output])
+    }
+
+    @Test func savePublishesOnlyOnSuccessAndForwardsAppKitCancellation() throws {
+        let document = SoundDocument(), ledger = ActivityLedger()
+        defer { document.close() }
+        let url = URL(filePath: "/Example/audit-demo.wav")
+        var outcomes: [Error?] = []
+        let save = ledger.saving(document, to: url, operation: .saveOperation) { outcomes.append($0) }
+        let row = try #require(ledger.entries.first)
+        #expect(row.state == .running && row.outputs.isEmpty && !row.canCancel)
+        save(CocoaError(.userCancelled))
+        #expect(row.state == .cancelled && row.outputs.isEmpty)
+        let saveAs = ledger.saving(document, to: url, operation: .saveAsOperation) { outcomes.append($0) }
+        saveAs(nil)
+        #expect(ledger.entries.first?.outputs == [url])
+        let autosave = ledger.saving(document, to: url, operation: .autosaveElsewhereOperation) { outcomes.append($0) }
+        autosave(nil)
+        #expect(ledger.entries.count == 2 && outcomes.count == 3)
+        #expect((outcomes[0] as? CocoaError)?.code == .userCancelled && outcomes[1] == nil)
+    }
+
+    @Test func importFailureKeepsTheProjectUnchangedAndRetryReadsTheRestoredFile() async throws {
+        let document = TimelineDocument(), ledger = ActivityLedger.shared
+        let domain = UUID().uuidString, file = FileManager.default.temporaryDirectory.appending(path: domain + ".wav")
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let session = TimelineSession(speech: speech, defaults: defaults, transport: SilentTimelinePlayback())
+        defer {
+            ledger.clear(ledger.entries(for: document))
+            document.close()
+            defaults.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: file)
+        }
+        document.attach(session)
+        session.importFiles([file], at: 12)
+        await session.operation?.value
+        let issue = try #require(ledger.entries(for: document).first)
+        #expect(issue.state == .failed && issue.canRetry && session.project.assets.isEmpty)
+        let rate = session.rate
+        try await Task.detached {
+            let audio = try AudioClip(samples: [[Float](repeating: 0.125, count: 400)], sampleRate: rate)
+            try AudioFiles.write(audio, to: file, encoding: .wave)
+        }.value
+        issue.retry()
+        await session.operation?.value
+        let retry = try #require(ledger.entries(for: document).first)
+        #expect(retry.state == .completed && retry.completed == 1 && !issue.canRetry)
+        #expect(session.project.assets.count == 1 && session.project.assets.first?.value.frameCount == 400)
+        #expect(session.selection == 12..<412)
+    }
+
+    @Test func activityWindowShowsPartialResultsAndRunsOnlyEnabledActions() throws {
+        let document = SoundDocument(), ledger = ActivityLedger(), filter = ActivityFilter()
+        document.displayName = "audit-demo.wav"
+        defer { document.close() }
+        let folder = URL(filePath: "/Example/Exports")
+        var stopped = false, retried = false
+        let scan = ledger.begin(.scan, "Scan Plug-ins")
+        scan.finish(.completed, "All plug-ins available.")
+        let running = ledger.begin(.analysis, "Transcribe Selected Tracks", document: document, total: 4) { stopped = true }
+        running.update("Transcribing Studio microphone…", completed: 2)
+        let issue = ledger.begin(.batch, "Batch Processing", document: document, destination: folder, total: 3)
+        issue.update("Writing Episode 2.wav", completed: 1)
+        issue.finish(.attention, "The second source file is unavailable.",
+                     outputs: [folder.appending(path: "Episode 1.wav")],
+                     recovery: "Locate the missing recording, then check the remaining inputs.", retryTitle: "Check Remaining") {
+            retried = true
+            return true
+        }
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(ActivityView(ledger: ledger, filter: filter)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = "Activity"
+        window.setContentSize(.init(width: 650, height: 470))
+        func action(_ title: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let controls = InterfaceShortcuts().controls(in: window)
+            return try #require(controls.first {
+                ActivityView.targets.contains($0.target) &&
+                    ShortcutTarget(id: $0.target.id)?.title.contains(" › activity." + title + " — Activate") == true
+            })
+        }
+        try captureQualityWindow(window, name: "activity-minimum", appearance: .aqua)
+        #expect(try !action("cancel").perform())
+        window.setContentSize(.init(width: 730, height: 550))
+        try captureQualityWindow(window, name: "activity", appearance: .aqua)
+        #expect(try action("retry").perform())
+        #expect(retried && !stopped)
+        filter.focus(document)
+        filter.results = .running
+        window.setContentSize(.init(width: 820, height: 580))
+        try captureQualityWindow(window, name: "activity-dark", appearance: .darkAqua)
+        #expect(try !action("retry").perform())
+        #expect(try action("cancel").perform())
+        #expect(stopped && running.state == .stopping)
+    }
+}
+
+extension AnalysisWorkflowTests {
+    @Test func activityRetriesAFailedAnalysisInTheOriginalRange() async throws {
+        let f = try Fixture()
+        let ledger = ActivityLedger.shared
+        defer { ledger.clear(ledger.entries(for: f.document)); f.close() }
+        f.model.run(.takes, bounds: 130..<7300)
+        await f.model.waitForOperation()
+        let issue = try #require(ledger.entries(for: f.document).first)
+        #expect(issue.state == .failed && issue.canRetry)
+        #expect(issue.message.contains("Transcribe"))
+        f.populate()
+        f.editor.select(200..<300)
+        issue.retry()
+        await f.model.waitForOperation()
+        #expect(ledger.entries(for: f.document).first?.state == .completed)
+        #expect(f.model.results.runs.last?.range == 130..<7300)
+    }
+}

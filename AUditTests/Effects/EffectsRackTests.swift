@@ -263,6 +263,30 @@ extension EffectsRackTests {
         func remove() { available = false }
     }
 
+    @MainActor @Test func cancellingAnExplicitScanPublishesNoPartialCatalogue() async throws {
+        let domain = UUID().uuidString
+        defer { UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain) }
+        let fixture = ScanFixture()
+        let source = PluginHealth.Source(candidates: { await fixture.candidates() }, probe: { item, _ in try await fixture.probe(item) })
+        let health = PluginHealth(suite: domain, source: source)
+        let row = ActivityLedger().begin(.scan, "Rescan Plug-ins")
+        // Cancel at the boundary between the two probes, independently of
+        // scheduler timing. The first result must stay private to this run.
+        do {
+            _ = try await health.scan(.all) { done, total, name in
+                row.update(name, completed: done, total: total)
+                if done == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            Issue.record("Expected cancellation before the second probe")
+        } catch is CancellationError {
+            row.failed(CancellationError())
+        }
+        #expect(row.state == .cancelled && row.count == "1 of 2")
+        #expect(await fixture.checked.count == 1)
+        #expect(await health.list().isEmpty)
+        #expect(try await health.scan().count == 2)
+    }
+
     @MainActor @Test func retryOneFailureAndRescanOnlyChangedItemsOnThisMac() async throws {
         let domain = UUID().uuidString
         defer { UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain) }

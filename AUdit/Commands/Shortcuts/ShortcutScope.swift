@@ -76,3 +76,55 @@ struct ShortcutFieldMarker: NSViewRepresentable {
         }?.name
     }
 }
+
+/// A SwiftUI canvas has no native text editor to focus, and a segmented
+/// picker exposes its choices separately. Route focus to the same binding
+/// used for keyboard navigation without making a second focusable element.
+struct ShortcutFocus: NSViewRepresentable {
+    let name: String
+    let focused: FocusState<Bool>.Binding
+    var adjust: ((Double) -> Void)?
+    @Environment(\.isEnabled) private var enabled
+    @MainActor private static let markers = NSHashTable<Marker>.weakObjects()
+
+    final class Marker: NSView {
+        var control: ShortcutFocus?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    init(name: String, focused: FocusState<Bool>.Binding, adjust: ((Double) -> Void)? = nil) {
+        self.name = name
+        self.focused = focused
+        self.adjust = adjust
+    }
+
+    func makeNSView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.setAccessibilityElement(false)
+        Self.markers.add(marker)
+        return marker
+    }
+
+    func updateNSView(_ view: Marker, context: Context) { view.control = self }
+
+    static func actions(in window: NSWindow, scope: String) -> [InterfaceShortcuts.Action] {
+        var actions = [InterfaceShortcuts.Action]()
+        for marker in markers.allObjects where marker.window === window && !marker.isHiddenOrHasHiddenAncestor {
+            guard let control = marker.control else { continue }
+            for verb in control.adjust == nil ? ["Focus"] : ["Focus", "Increase", "Decrease"] {
+                let target = ShortcutTarget(kind: "control", context: scope, name: control.name, action: verb)
+                let previous = scope == "Export Timeline" && control.name == "Format"
+                    ? ShortcutTarget(kind: "control", context: scope, name: control.name, action: "Activate") : nil
+                actions.append(.init(target: target, previousTarget: previous, enabled: control.enabled,
+                                     focused: control.focused.wrappedValue && verb == "Focus") { [weak marker, weak window] in
+                    guard let marker, let window, marker.window === window, !marker.isHiddenOrHasHiddenAncestor,
+                          let current = marker.control, current.enabled else { return false }
+                    if verb == "Focus" { current.focused.wrappedValue = true }
+                    else { current.adjust?(verb == "Increase" ? 1 : -1) }
+                    return true
+                })
+            }
+        }
+        return actions
+    }
+}

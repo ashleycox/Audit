@@ -6,7 +6,7 @@ struct SelectionPeakReadout: View {
     @State private var reading = ""
     @State private var rows: [PeakRow] = []
 
-    private struct PeakRow: Identifiable {
+    struct PeakRow: Identifiable {
         let id: Int
         let time: String
         let level: String
@@ -27,18 +27,7 @@ struct SelectionPeakReadout: View {
                 .textSelection(.enabled)
             if completed == request && !rows.isEmpty {
                 DisclosureGroup("Peak ranking by channel") {
-                    ScrollView {
-                        VStack(alignment: .leading) {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { rank, row in
-                                Text("\(rank + 1). Channel \(row.id + 1), \(row.level) at \(row.time)")
-                                    .textSelection(.enabled)
-                                    .contextMenu {
-                                        Button("Copy Time") { copy(row.time) }.accessibilityIdentifier("effectPeak.channel.\(row.id).copyTime")
-                                        Button("Copy Maximum") { copy(row.level) }.accessibilityIdentifier("effectPeak.channel.\(row.id).copyMaximum")
-                                    }
-                            }
-                        }
-                    }.frame(maxHeight: 90)
+                    ChannelPeakRanking(rows: rows, copy: copy)
                 }.accessibilityIdentifier("effectPeak.channels")
             }
         }
@@ -85,5 +74,42 @@ struct SelectionPeakReadout: View {
         let decibels = (20 * log10(result.peak)).formatted(.number.precision(.fractionLength(2)))
         let position = EditorTime.string(frame: result.peakFrame, rate: rate)
         return "\(decibels) dBFS at \(position), frame \(result.peakFrame.formatted()), channel \(channel + 1)"
+    }
+}
+
+/// The copy buttons and contextual choices share the same formatted
+/// readings. Bindings address the source channel, not its current rank.
+struct ChannelPeakRanking: View {
+    typealias Row = SelectionPeakReadout.PeakRow
+    let rows: [Row]
+    let copy: (String) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { rank, row in
+                    HStack {
+                        Text("\(rank + 1). Channel \(row.id + 1), \(row.level) at \(row.time)")
+                            .monospacedDigit()
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        actions(row).controlSize(.small).fixedSize()
+                    }
+                    .contextMenu { actions(row) }
+                }
+            }
+            .padding(4)
+        }
+        .frame(maxHeight: 94)
+    }
+
+    @ViewBuilder private func actions(_ row: Row) -> some View {
+        Button("Copy Time") { copy(row.time) }
+            .accessibilityIdentifier("effectPeak.channel.\(row.id).copyTime")
+            .accessibilityLabel("Copy Time for Channel \(row.id + 1)")
+        Button("Copy Maximum") { copy(row.level) }
+            .accessibilityIdentifier("effectPeak.channel.\(row.id).copyMaximum")
+            .accessibilityLabel("Copy Maximum for Channel \(row.id + 1)")
     }
 }

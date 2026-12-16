@@ -109,8 +109,9 @@ struct TrackOperationTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let existing = directory.appending(path: "Same.wav")
         try Data([128]).write(to: existing)
-        try await TimelineMixer.exportTracks(Set(project.tracks.prefix(2).map(\.id)), in: project,
-                                             destination: directory, directory: true, codec: .wave, unavailable: [])
+        let files = try await TimelineMixer.exportTracks(Set(project.tracks.prefix(2).map(\.id)), in: project,
+                                                         destination: directory, directory: true, codec: .wave, unavailable: [])
+        #expect(files.map(\.lastPathComponent) == ["Same 2.wav", "Same 3.wav"])
         #expect(try Data(contentsOf: existing) == Data([128]))
         for name in ["Same 2.wav", "Same 3.wav"] {
             let stem = try AudioFiles.read(directory.appending(path: name))

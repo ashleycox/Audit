@@ -34,7 +34,17 @@ struct TimelinePlaybackPeakHold {
     }
 
     mutating func reset() { tracks = [:]; master = [:] }
-    mutating func reset(track: UUID) { tracks[track] = nil }
+    /// A strip shows either the input or the post-gain playback signal.
+    /// Reset only that signal, preserving the other for the next mode.
+    func held(track: UUID, monitoringInput: Bool) -> MeterHold? {
+        monitoringInput ? input.held[track] : tracks[track]
+    }
+
+    mutating func reset(track: UUID, monitoringInput: Bool = false) {
+        if monitoringInput { input.reset(track: track) }
+        else { tracks[track] = nil }
+    }
+
     mutating func reset(channel: Int) { master[channel] = nil }
 
     mutating func removeMissingTracks(in ids: Set<UUID>) {

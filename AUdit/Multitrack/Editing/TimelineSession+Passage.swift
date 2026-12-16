@@ -24,20 +24,16 @@ final class ProjectEffectTarget {
             return
         }
         let passage = self.passage, revision = self.revision
-        session.busy = true
-        session.operation = WorkingFolders.task(in: session.defaults) { [weak session] in
-            defer { session?.busy = false }
-            do {
-                let result = try await passage.applying(name: name, transform: transform)
-                try Task.checkCancellation()
-                // The transform runs asynchronously. Recheck the originating revision before
-                // replacing any regions with its output.
-                guard let session, revision == session.revision else { return }
-                let previous = session.selection, head = session.position
-                if session.commit(result.project, action: name) {
-                    session.finishEdit(.effect, previous: previous, head: head, result: result.selected, cursor: session.position)
-                }
-            } catch is CancellationError {} catch { session?.errorMessage = error.localizedDescription }
+        session.runTimelineJob(name) { [weak session] _ in
+            let result = try await passage.applying(name: name, transform: transform)
+            try Task.checkCancellation()
+            // The transform runs asynchronously. Recheck the originating revision before
+            // replacing any regions with its output.
+            guard let session, revision == session.revision else { throw CancellationError() }
+            let previous = session.selection, head = session.position
+            guard session.commit(result.project, action: name) else { throw CancellationError() }
+            session.finishEdit(.effect, previous: previous, head: head, result: result.selected, cursor: session.position)
+            return []
         }
     }
 }
@@ -94,24 +90,22 @@ extension TimelineSession {
         let target = ProjectEffectTarget(session: self)
         let passage = target.passage
         let write = AudioClipboard.shared.beginWrite()
-        busy = true
-        operation = WorkingFolders.task(in: defaults) { [weak self] in
-            defer { self?.busy = false }
-            do {
-                var media = [UUID: AudioClip]()
-                var tracks = [[TimelineRegion]]()
-                for track in passage.project.tracks where passage.trackIDs.contains(track.id) {
-                    let audio = try await passage.dry(track, within: passage.range)
-                    let copy = try await ChannelEditing.selected(audio, channels: passage.channelIndices(on: track))
-                    let id = UUID()
-                    media[id] = copy
-                    tracks.append([TimelineRegion(asset: id, name: track.name, start: 0, source: 0..<copy.frameCount)])
-                }
-                try Task.checkCancellation()
-                guard self?.revision == target.revision else { return }
-                let contents = TimelineClipboard(tracks: tracks, media: media, frames: passage.range.count, rate: passage.project.sampleRate)
-                AudioClipboard.shared.finish(media.count == 1 ? media.values.first : nil, timeline: contents, for: write)
-            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+        runTimelineJob("Copy Selected Channels") { [weak self] row in
+            var media = [UUID: AudioClip]()
+            var tracks = [[TimelineRegion]]()
+            for track in passage.project.tracks where passage.trackIDs.contains(track.id) {
+                row.update("Copying " + track.name, completed: tracks.count, total: passage.trackIDs.count)
+                let audio = try await passage.dry(track, within: passage.range)
+                let copy = try await ChannelEditing.selected(audio, channels: passage.channelIndices(on: track))
+                let id = UUID()
+                media[id] = copy
+                tracks.append([TimelineRegion(asset: id, name: track.name, start: 0, source: 0..<copy.frameCount)])
+            }
+            try Task.checkCancellation()
+            guard self?.revision == target.revision else { throw CancellationError() }
+            let contents = TimelineClipboard(tracks: tracks, media: media, frames: passage.range.count, rate: passage.project.sampleRate)
+            AudioClipboard.shared.finish(media.count == 1 ? media.values.first : nil, timeline: contents, for: write)
+            return []
         }
     }
 
@@ -120,41 +114,38 @@ extension TimelineSession {
         guard let first = passage.tracks.first else { return }
         let audioWrite = command == .copyNoiseProfile ? AudioClipboard.shared.beginWrite() : nil
         if command == .applySelectionPlugins || command == .editEffectChain { halt() }
-        busy = true
-        operation = WorkingFolders.task(in: defaults) { [weak self, weak parent] in
-            defer { self?.busy = false }
-            do {
-                let source = try await passage.dry(first, within: passage.range)
-                let channels = try passage.channelIndices(on: first)
+        runTimelineJob("Prepare " + command.title) { [weak self, weak parent] _ in
+            let source = try await passage.dry(first, within: passage.range)
+            let channels = try passage.channelIndices(on: first)
+            try Task.checkCancellation()
+            guard let self, revision == target.revision else { throw CancellationError() }
+            if let audioWrite {
+                let profile = try await ChannelEditing.selected(source, channels: channels)
                 try Task.checkCancellation()
-                guard let self, revision == target.revision else { return }
-                if let audioWrite {
-                    let profile = try await ChannelEditing.selected(source, channels: channels)
-                    try Task.checkCancellation()
-                    guard revision == target.revision else { return }
-                    if AudioClipboard.shared.finish(profile, for: audioWrite) { speech.speak("Noise profile copied") }
-                    return
+                guard revision == target.revision else { throw CancellationError() }
+                if AudioClipboard.shared.finish(profile, for: audioWrite) { speech.speak("Noise profile copied") }
+                return []
+            }
+            guard let parent else { throw CancellationError() }
+            let prefix = try AudioClip.silence(frames: passage.range.lowerBound, sampleRate: source.sampleRate, channels: source.channelCount)
+            let input = try prefix.replacing(prefix.frameCount..<prefix.frameCount, with: source)
+            let editor = EditorSession(clip: input, displayName: first.name, speech: speech.forAnotherEditor(), defaults: defaults)
+            editor.projectTarget = target
+            editor.select(passage.range)
+            editor.navigation.channelScope = channels.count == source.channelCount ? nil : IndexSet(channels)
+            if let effect = command.passageEffect {
+                EffectWindows.show(effect, editor: editor, in: parent)
+            } else if command == .editEffectChain {
+                EffectChainWindow.show(editor, in: parent)
+            } else {
+                let preview = PluginAudition(audio: source, channels: channels, target: target.summary, passage: passage,
+                                             playhead: position - passage.range.lowerBound, options: EffectPreviewOptions(defaults: defaults))
+                PluginWindows.shared.edit([], title: "Selection Plug-in Chain", owner: analysisDocument, preview: preview, defaults: defaults) { chain in
+                    guard !chain.isEmpty else { return }
+                    target.apply(name: "Selection Plug-in Chain") { try await PluginRenderer.render($0, inserts: chain) }
                 }
-                guard let parent else { return }
-                let prefix = try AudioClip.silence(frames: passage.range.lowerBound, sampleRate: source.sampleRate, channels: source.channelCount)
-                let input = try prefix.replacing(prefix.frameCount..<prefix.frameCount, with: source)
-                let editor = EditorSession(clip: input, displayName: first.name, speech: speech.forAnotherEditor(), defaults: defaults)
-                editor.projectTarget = target
-                editor.select(passage.range)
-                editor.navigation.channelScope = channels.count == source.channelCount ? nil : IndexSet(channels)
-                if let effect = command.passageEffect {
-                    EffectWindows.show(effect, editor: editor, in: parent)
-                } else if command == .editEffectChain {
-                    EffectChainWindow.show(editor, in: parent)
-                } else {
-                    let preview = PluginAudition(audio: source, channels: channels, target: target.summary, passage: passage,
-                                                 playhead: position - passage.range.lowerBound, options: EffectPreviewOptions(defaults: defaults))
-                    PluginWindows.shared.edit([], title: "Selection Plug-in Chain", owner: analysisDocument, preview: preview, defaults: defaults) { chain in
-                        guard !chain.isEmpty else { return }
-                        target.apply(name: "Selection Plug-in Chain") { try await PluginRenderer.render($0, inserts: chain) }
-                    }
-                }
-            } catch is CancellationError {} catch { self?.errorMessage = error.localizedDescription }
+            }
+            return []
         }
     }
 }

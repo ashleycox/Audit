@@ -354,6 +354,7 @@ final class InterfaceShortcuts: NSObject {
         var visited: [ObjectIdentifier: AnyObject] = [:]
         var occurrences: [String: Int] = [:]
         let scope = context(for: window)
+        result = ShortcutFocus.actions(in: window, scope: scope)
         let catalogueFrames = ShortcutCatalogueMarker.frames(in: window)
         var nativeControls = Set<ObjectIdentifier>()
         func visit(_ element: AnyObject, group: String, inToolbar: Bool = false) {
@@ -419,6 +420,7 @@ final class InterfaceShortcuts: NSObject {
                     else if identifier.hasPrefix("compareEdit.") { stableScope = EditComparisonView.scope }
                     else if identifier.hasPrefix("clipboards.") { stableScope = EditingSheetShortcuts.clipboards }
                     else if identifier.hasPrefix("waveform.") || identifier.hasPrefix("settingReview.") { stableScope = scope }
+                    else if identifier.hasPrefix("effectPeak.") || identifier.hasPrefix("meter.reset.") { stableScope = scope }
                     else if RecordingShortcutCatalogue.isStable(identifier) { stableScope = scope }
                     else if identifier.hasPrefix("takes.") { stableScope = EditingSheetShortcuts.takes }
                     else if identifier.hasPrefix("stagedEdits.") { stableScope = StagedEditsView.scope }
@@ -433,7 +435,8 @@ final class InterfaceShortcuts: NSObject {
                     // controls in the shortcut catalogue.
                     let focused = element === window.firstResponder ||
                         (AUditAttribute(element, "AXFocused") as? NSNumber)?.boolValue == true
-                    result.append(Action(target: target, enabled: AUditControlEnabled(element), focused: focused) {
+                    let previous = EditingSheetShortcuts.previous(scope: scope, name: identifier, verb: verb)
+                    result.append(Action(target: target, previousTarget: previous, enabled: AUditControlEnabled(element), focused: focused) {
                         AUditControlEnabled(element) && perform()
                     })
                 }

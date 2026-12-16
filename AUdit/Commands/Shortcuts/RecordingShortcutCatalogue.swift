@@ -37,7 +37,7 @@ import Foundation
     ]
 
     static func isStable(_ id: String) -> Bool {
-        id.hasPrefix("analysisRun.") || id.hasPrefix("analysisRecipe.") || id.hasPrefix("captionCheck.") || ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
+        id.hasPrefix("activity.") || id.hasPrefix("analysisRun.") || id.hasPrefix("analysisRecipe.") || id.hasPrefix("captionCheck.") || ["generator.speech.language", "generator.speech.example", "generator.speech.listen", SpeechVoicePlan.key,
          "generator.length", "generator.toneChannels", "generator.relativePhase"].contains(id) ||
             id == "meter.example" || id.hasPrefix("storage.") || ["history.restore", "history.archive", "history.reveal", "recording.reviewTake"].contains(id) ||
             id.hasPrefix("recordPath.") || id == "recording.warningType" || id.hasPrefix("equipment.") || id.hasPrefix("calibration.") ||
@@ -82,6 +82,6 @@ import Foundation
             result.insert(.init(kind: "control", context: scope, name: "generator.toneChannels", action: "Activate", label: "Channel signals"))
             result.insert(.init(kind: "control", context: scope, name: "generator.relativePhase", action: "Focus", label: "Phase per channel (degrees)"))
         }
-        return result.union(CaptionCheckView.targets).union(AnalysisRunView.targets)
+        return result.union(CaptionCheckView.targets).union(AnalysisRunView.targets).union(ActivityView.targets)
     }
 }

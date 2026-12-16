@@ -49,7 +49,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case setPreviewRange, markPreviewStart, markPreviewFinish, clearPreviewRange
     case selectionEnds, toggleFindingsLane, markFindingToReview, keepFinding, markFindingRepaired, repairClipping
     case shortcutHelp, shortcutPractice, assignFocusedShortcut
-    case showEditStatus, runCommand, measureCut, measureCutAllTracks
+    case showEditStatus, showActivity, runCommand, measureCut, measureCutAllTracks
     case compareEdit, toggleSelectionControls, toggleTransportControls, togglePreviewRangeTool, restoreVisibleControls
     case toggleTimelineTrackHeaders, increaseTimelineTrackHeight, decreaseTimelineTrackHeight, resetTimelineTrackHeight
     case configureTimelineTrackHeaders
@@ -219,7 +219,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readPluginDisplay: "Read Plug-in Display"
         case .cancelProcessing: "Cancel Audio Processing"
         case .playbackOutput: "Playback Output…"
-        case .resetMeterPeaks: "Reset Source Peak Hold"
+        case .resetMeterPeaks: "Reset Peak Hold"
         case .pasteFileStart: "Paste at File Beginning"
         case .pasteFileEnd: "Paste at File End"
         case .pasteFinish: "Paste at Selection Finish"
@@ -420,6 +420,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .markPreviewFinish: "Set Preview Finish"
         case .clearPreviewRange: "Clear Preview Range"
         case .showEditStatus: "Show Edit Status"
+        case .showActivity: "Activity"
         case .shortcutHelp: "Shortcut Help"
         case .shortcutPractice: "Open Keyboard Practice Sound"
         case .assignFocusedShortcut: "Assign Shortcut to Focused Control…"

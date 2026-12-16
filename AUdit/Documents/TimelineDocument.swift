@@ -46,7 +46,8 @@ final class TimelineDocument: ConcurrentDocument {
     }
 
     override func save(to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType,
-                       completionHandler: @escaping (Error?) -> Void) {
+                       completionHandler completion: @escaping (Error?) -> Void) {
+        let completionHandler = ActivityLedger.shared.saving(self, to: url, operation: operation, completion: completion)
         do { try TimelineArchive.checkPackageDestination(url) }
         catch { completionHandler(error); return }
         let savesDocument = operation == .saveOperation || operation == .saveAsOperation

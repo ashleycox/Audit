@@ -504,7 +504,19 @@ extension TrackHeaderInterfaceTests {
         #expect((session.selectedTrack?.gainDB ?? 0) < 0)
         try await activate("master.gain.slider", "Decrease")
         #expect(session.project.masterGainDB < 0)
+        session.playbackPeakHold.update(.init(tracks: session.trackLevels, master: session.masterLevels), at: 0, profiles: .init())
+        await Task.yield()
         try captureQualityWindow(panel, name: "mixer", appearance: .aqua)
+        try await activate("meter.reset.master.1")
+        #expect(session.playbackPeakHold.master[1] == nil && session.playbackPeakHold.master[0]?.peak == 0.52)
+        let track = project.tracks[1].id
+        session.playbackPeakHold.input.update(.init(values: [track: 0.82]), at: 0)
+        session.checkingInputs = true
+        await Task.yield()
+        try await activate("strip.reset")
+        #expect(session.playbackPeakHold.input.held[track] == nil && session.playbackPeakHold.tracks[track]?.peak == 0.18)
+        session.checkingInputs = false
+        await Task.yield()
         try await activate("mixer.bankForward")
         #expect(session.selectedTrack?.id == project.tracks[4].id)
         try await activate("mixer.bankBack")

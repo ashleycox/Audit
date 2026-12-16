@@ -120,7 +120,8 @@ struct AnalysisResults {
     var reviewFilter: FindingReview? { didSet { if oldValue != reviewFilter { rebuildList() } } }
     var proposal: AnalysisRequest?
     var request = "" { didSet { proposal = nil } }
-    var status = "Choose an analysis to begin."
+    @ObservationIgnored private var activity: DocumentActivity?
+    var status = "Choose an analysis to begin." { didSet { activity?.update(status) } }
     var selectedID: UUID?
     private(set) var visible: [AnalysisFinding] = []
     private var visibleByTrack: [UUID?: [AnalysisFinding]] = [:]
@@ -634,7 +635,15 @@ struct AnalysisResults {
         let chosenTracks = requestedTracks ?? source.timeline?.selectedTracks ?? []
         let sourceName = source.document?.displayName ?? (source.timeline == nil ? "Waveform" : "Project")
         if method == .similar && requested.isEmpty { status = "Mark an example in the editor first."; return }
-        work("Running " + method.rawValue, announceResult: true) { [self] in
+        let original = key
+        work("Running " + method.rawValue, announceResult: true, retry: { [weak self] in
+            // A retry may follow a new selection. Use the original range and
+            // microphone tracks only while the same source remains current.
+            guard let self, current, !busy, key == original else { return false }
+            run(method, reference: reference, find: queryAfter, topic: query,
+                bounds: restricted || method == .similar ? requested : nil, tracks: chosenTracks)
+            return busy
+        }) { [self] in
             let trackDuration = source.timeline?.project.tracks.first(where: { $0.id == track })?.duration
             let extent = 0..<(trackDuration ?? source.duration)
             let range = restricted && method != .similar ? requested.clamped(to: extent) : extent
@@ -675,8 +684,9 @@ struct AnalysisResults {
                 let tracks = timeline.project.tracks.filter { chosenTracks.contains($0.id) && $0.duration > range.lowerBound }
                 guard !tracks.isEmpty else { throw ToolFailure.problem("Select one or more tracks that contain audio in this range.") }
                 analysedTracks = Set(tracks.map(\.id))
-                for track in tracks {
+                for (index, track) in tracks.enumerated() {
                     try validateOperation()
+                    activity?.update(completed: index, total: tracks.count)
                     status = "Transcribing " + track.name + "…"
                     if let channel, channel >= source.channelCount(track: track.id) {
                         throw ToolFailure.problem("The selected channel is missing from " + track.name + ".")
@@ -858,7 +868,8 @@ struct AnalysisResults {
         guard current else { throw ToolFailure.problem("The audio changed. Run the analysis again.") }
     }
 
-    func work(_ label: String, announceResult: Bool = false, _ body: @escaping @MainActor () async throws -> Void) {
+    func work(_ label: String, announceResult: Bool = false, destination: URL? = nil, trackActivity: Bool = true,
+              retry: (() -> Bool)? = nil, _ body: @escaping @MainActor () async throws -> Void) {
         guard !busy, current else { return }
         // The operation ID protects completion handling across cancellation and replacement. A stale task may
         // finish after its replacement starts, but only the current action can clear the busy flag or publish
@@ -867,16 +878,30 @@ struct AnalysisResults {
         operationID = id
         operationError = nil
         if announceResult { lastAnalysisMessage = nil }
+        let row = trackActivity ? ActivityLedger.shared.begin(.analysis, label, document: source.document,
+                                                              destination: destination) { [weak self] in
+            guard self?.operationID == id else { return }
+            self?.cancel()
+        } : nil
+        activity = row
         busy = true; status = label + "…"
         task = Task { [weak self] in
-            do { try await body() }
-            catch {
+            // Always conclude this row, even when a new operation owns
+            // the workspace. Only the new task may change its status.
+            do {
+                try Task.checkCancellation()
+                try await body()
+                if destination == nil { try Task.checkCancellation() }
+                row?.finish(.completed, row?.stage ?? "Finished.", outputs: destination.map { [$0] } ?? [])
+            } catch {
+                row?.failed(error, recovery: "Check the source and analysis options before trying again.", retry: retry)
                 if let self, id == operationID {
                     status = Task.isCancelled ? "Cancelled" : error.localizedDescription
                     operationError = status
                 }
             }
             if let self, id == operationID {
+                activity = nil
                 task = nil
                 busy = false
                 if announceResult {
@@ -894,12 +919,12 @@ struct AnalysisResults {
     }
 
     func archive(to url: URL, saving: Bool) {
-        work(saving ? "Saving analysis" : "Opening analysis") { [self] in
+        work(saving ? "Saving analysis" : "Opening analysis", destination: saving ? url : nil) { [self] in
             let audio = try await audio()
             if saving {
                 try await AnalysisArchive.save(results, for: audio, to: url)
-                try validateOperation()
-                status = "Saved analysis."
+                // Publication succeeded even if the editor changed during the write.
+                if current && !Task.isCancelled { status = "Saved analysis." }
             } else {
                 let restored = try await AnalysisArchive.load(url, for: audio)
                 try validateOperation()
@@ -948,6 +973,7 @@ struct AnalysisResults {
 
     func cancel() {
         operationID = UUID()
+        activity = nil
         task?.cancel()
         task = nil
         if busy { status = "Cancelled"; operationError = status }
@@ -960,7 +986,7 @@ struct AnalysisResults {
 
     func audition(_ range: Range<Int>, loop: Bool = false, trackID: UUID? = nil, channelID: Int? = nil) {
         guard !busy, current, !range.isEmpty else { return }
-        work("Preparing audition") { [self] in
+        work("Preparing audition", trackActivity: false) { [self] in
             let audio: AudioClip
             let targetTrack = trackID ?? track, targetChannel = channelID ?? channel
             // Reuse the cached multichannel render when the finding only narrows its channel. An explicitly
