@@ -17,8 +17,8 @@ Clone the repository or your fork and start a branch from the default branch. Op
 Use the shared **AUdit** scheme. Run the checks that cover the code you changed. For example, build the app or run the background keyboard routing tests from the repository root.
 
 ```sh
-xcodebuild -project AUdit.xcodeproj -scheme AUdit -destination 'platform=macOS' build
-xcodebuild -project AUdit.xcodeproj -scheme AUdit -destination 'platform=macOS' \
+xcodebuild -project AUdit.xcodeproj -scheme AUdit -destination "platform=macOS,arch=$(uname -m)" build
+xcodebuild -project AUdit.xcodeproj -scheme AUdit -destination "platform=macOS,arch=$(uname -m)" \
   -only-testing:AUditTests/LocalKeyboardRoutingTests test
 ```
 

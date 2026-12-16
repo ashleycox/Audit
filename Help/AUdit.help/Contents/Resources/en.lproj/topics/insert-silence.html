@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Insert silence</title>
@@ -10,11 +10,13 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#generate-audio">Generate audio</a></nav>
 <main>
-<h1 id="insert-silence">Insert silence</h1>
-<p>Click the spot where the pause should start. Choose <strong>Tools → Generate → Insert Silence…</strong>. Set <strong>Duration in seconds</strong>. The field starts at 1. Click <strong>Insert</strong>. AUdit adds silence to all channels and selects it.</p>
-<figure><a href="../images/insert-silence.png" class="screenshot-link" aria-label="View full size. Insert Silence at Playhead with the duration set to one second and Insert ready."><img src="../images/insert-silence.png" alt="Insert Silence at Playhead with the duration set to one second and Insert ready." loading="lazy" decoding="async" /></a></figure>
+<h1 id="insert-silence"><a name="insert-silence"></a>Insert silence</h1>
+<p>Move the playhead to the start of the pause. Choose <strong>Tools → Generate → Insert Silence…</strong>. Enter <strong>Duration (seconds)</strong>. The reset arrow restores one second. To match the length of the marked passage, choose <strong>Insertion length → Selection when marked</strong>. Click <strong>Insert</strong>. AUdit inserts silence on all channels and selects the new gap.</p>
+<figure><a href="../images/insert-silence.png" class="screenshot-link" aria-label="View full size. Insert Silence at Playhead using the exact length of the marked passage."><img src="../images/insert-silence.png" alt="Insert Silence at Playhead using the exact length of the marked passage." loading="lazy" decoding="async" /></a></figure>
+<p>For a pause you use often, set <strong>Insertion length</strong> to <strong>Duration</strong>, enter the number of seconds, type a <strong>Preset name</strong> and choose <strong>Save Preset</strong>. Choose that name in <strong>Presets</strong> to use it again. Saving <strong>Selection when marked</strong> keeps the rule, so the pause matches the next selection you make.</p>
+<figure><a href="../images/generator-presets.png" class="screenshot-link" aria-label="View full size. A quarter-second silence saved as Short pause, with the Presets menu, name field, Save Preset and Remove Preset."><img src="../images/generator-presets.png" alt="A quarter-second silence saved as Short pause, with the Presets menu, name field, Save Preset and Remove Preset." loading="lazy" decoding="async" /></a></figure>
 <p>To mute a cough and keep its place, mark it and choose <strong>Edit → Replace → Selection with Silence</strong>. This keeps the duration and silences the target channels.</p>
-<p>Set the starting duration in <strong>AUdit → Settings… → Generators → Silence</strong>. <strong>Edit → Undo</strong> removes an inserted pause.</p>
+<p>Set the starting duration in <strong>AUdit → Settings… → Effects → Generators → Silence</strong>. <strong>Edit → Undo</strong> removes an inserted pause.</p>
 </main>
 </body>
 </html>

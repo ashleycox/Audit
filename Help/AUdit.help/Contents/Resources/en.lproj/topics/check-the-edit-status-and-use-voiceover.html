@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Check the edit status and use VoiceOver</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#get-started">Get started</a></nav>
+<main>
+<h1 id="check-the-edit-status-and-use-voiceover"><a name="check-the-edit-status-and-use-voiceover"></a>Check the edit status and use VoiceOver</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#read-and-hear-the-current-edit">Read and hear the current edit</a></li>
+    <li><a href="#explore-the-waveform-with-voiceover">Explore the waveform with VoiceOver</a></li>
+    <li><a href="#choose-what-to-hear-while-editing">Choose what to hear while editing</a></li>
+  </ul>
+</nav>
+<h2 id="read-and-hear-the-current-edit"><a name="read-and-hear-the-current-edit"></a>Read and hear the current edit</h2>
+<p>If playback or an edit fails, the warning appears at the bottom of that document. You can continue editing. Choose <strong>Details</strong> to read or copy the full messages, then <strong>Hide Details</strong> to return to one line. Choose <strong>Dismiss Warnings</strong> (×) to clear the list. Starting playback again clears the playback warning.</p>
+<figure><a href="../images/editor-warning.png" class="screenshot-link" aria-label="View full size. A warning expanded below the waveform, with Hide Details and Dismiss Warnings beside the message."><img src="../images/editor-warning.png" alt="A warning expanded below the waveform, with Hide Details and Dismiss Warnings beside the message." loading="lazy" decoding="async" /></a></figure>
+<p>VoiceOver announces a new recording problem once per input and channel during a take. A later time for the same warning does not trigger another announcement. If you have set a repeat interval for clipping, you can still hear a reminder. Use <strong>Edit Status</strong> to review warnings.</p>
+<p>For a summary you can read, copy or follow on a Braille display, turn on <strong>AUdit → Settings… → Accessibility → Enable Edit Status readout</strong>. With a sound or project open, choose <strong>Window → Show Edit Status</strong> or press <strong>Control+Shift+I</strong>.</p>
+<figure><a href="../images/edit-status.png" class="screenshot-link" aria-label="View full size. Edit Status shows the paused playhead, selection, edit target, last edit and a warning that input 2 reached full scale."><img src="../images/edit-status.png" alt="Edit Status shows the paused playhead, selection, edit target, last edit and a warning that input 2 reached full scale." loading="lazy" decoding="async" /></a></figure>
+<p>The window shows the playback state and position, selection start, finish and length, edit target, last edit and any warnings. By default these values stay still while you read.</p>
+<ul>
+<li>Choose <strong>Refresh</strong> to take a new reading. To follow playback automatically, turn on <strong>Update Edit Status during playback</strong> in Accessibility settings. This disables <strong>Refresh</strong>.</li>
+<li>Choose <strong>Copy Status</strong> to copy the displayed text. Click <strong>Close</strong> or press Escape to return to the editor.</li>
+</ul>
+<h2 id="explore-the-waveform-with-voiceover"><a name="explore-the-waveform-with-voiceover"></a>Explore the waveform with VoiceOver</h2>
+<p>With VoiceOver, interact with <strong>Full File Overview</strong> to hear the duration, channel format, visible range, strongest peak and where the sound starts and ends above the activity threshold. The threshold is −60 dBFS by default. Interact with <strong>Waveform Editor</strong> to hear the playhead, brackets, selection length, selected channels and peaks in view. Zoom in to check a shorter passage. AUdit identifies empty sounds and digital silence.</p>
+<h2 id="choose-what-to-hear-while-editing"><a name="choose-what-to-hear-while-editing"></a>Choose what to hear while editing</h2>
+<p>In <strong>AUdit → Settings… → Accessibility</strong>, choose a <strong>Transport state</strong> and turn the events you want to hear on or off. By default, VoiceOver confirms bracket and delete commands in all states. When playback is paused or stopped it also reads the playhead position after a seek. Hold an arrow key to hear the first move and the position where you release it. Drag in the overview to hear where the playhead lands.</p>
+<p>Choose seconds or sample frames, the precision in seconds and whether bracket and marker announcements include a position. Add marker, track and channel details in the order you want to hear them. Use <strong>Hear Example</strong> to check the format, <strong>Hear Announcement Example</strong> to check events for the selected state and <strong>Hear Waveform Example</strong> to check the activity threshold.</p>
+<p>You can also <a href="settings-reference.html#accessibility">choose how often to hear positions, levels and clipping warnings</a>. To request a reading at any time, use <strong>Tools → Read Aloud</strong>. In a project, <strong>Read Channel Levels</strong> gives peaks for the master outputs and selected tracks at the playhead. The master reading includes master gain and inserts.</p>
+</main>
+</body>
+</html>

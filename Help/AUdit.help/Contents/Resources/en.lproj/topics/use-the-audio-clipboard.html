@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Use the audio clipboard</title>
@@ -10,10 +10,11 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
 <main>
-<h1 id="use-the-audio-clipboard">Use the audio clipboard</h1>
+<h1 id="use-the-audio-clipboard"><a name="use-the-audio-clipboard"></a>Use the audio clipboard</h1>
 <nav class="topic-contents" aria-labelledby="topic-contents-heading">
   <p id="topic-contents-heading">On this page</p>
   <ul>
+    <li><a href="#save-a-sound-in-a-clipboard-slot">Save a sound in a clipboard slot</a></li>
     <li><a href="#paste-into-a-waveform">Paste into a waveform</a></li>
     <li><a href="#copy-or-paste-clips-on-a-timeline">Copy or paste clips on a timeline</a></li>
     <li><a href="#trim-the-ends-or-blend-a-join">Trim the ends or blend a join</a></li>
@@ -21,20 +22,36 @@
 </nav>
 <p>Drag over the sound to mark what you want. Click <strong>Copy</strong> in the waveform toolbar or press <strong>Command+C</strong> or <strong>Control+C</strong>. Waveforms and projects share the last audio you copied or cut.</p>
 <figure><a href="../images/clipboard-toolbar.png" class="screenshot-link" aria-label="View full size. Cut, Copy and Paste in the waveform toolbar."><img src="../images/clipboard-toolbar.png" alt="Cut, Copy and Paste in the waveform toolbar." loading="lazy" decoding="async" /></a></figure>
-<h2 id="paste-into-a-waveform">Paste into a waveform</h2>
-<p>Set the start bracket where you want the copy to go. Choose <strong>Edit → Paste</strong>. Under <strong>Edit → Clipboard Operations</strong>, use <strong>Paste at File Beginning</strong>, <strong>Paste at File End</strong>, <strong>Paste at Selection Finish</strong> or <strong>Paste into New Sound</strong> to choose a different place. For edits within the sound, use these commands:</p>
+<h2 id="save-a-sound-in-a-clipboard-slot"><a name="save-a-sound-in-a-clipboard-slot"></a>Save a sound in a clipboard slot</h2>
+<ol>
+<li>Copy the sound or project passage. Press <strong>Command+Shift+V</strong> or choose <strong>Edit → Audio Clipboards…</strong>.</li>
+<li>Pick one of the nine slots with the arrow keys. With VoiceOver, interact with <strong>Saved clipboards</strong> to hear the name, duration, channel count and sample rate. Type a name in <strong>Clipboard name</strong>. Leave it blank to use the slot number.</li>
+<li>Click <strong>Store Current Clipboard</strong>. If the slot is occupied, confirm <strong>Replace</strong>. You can rename a stored sound later with <strong>Rename</strong> or delete it with <strong>Clear…</strong>. If a slot says <strong>Unreadable</strong>, clear it to reuse the slot. This deletes any audio still in it.</li>
+<li>Choose <strong>Play</strong> to hear the slot independently of the current clipboard. Turn on <strong>Loop</strong> before you play to repeat it. Choose <strong>Stop</strong> to finish.</li>
+<li>Press Return or choose <strong>Recall</strong> to make the slot the current audio clipboard. You can now paste into any document. <strong>Cancel</strong> closes the window without recalling audio. It leaves any slots you’ve already saved in place.</li>
+</ol>
+<p>Use <strong>Search Clipboards</strong> to find a number, name or audio format. <strong>Sort by</strong> offers <strong>Slot</strong>, <strong>Name</strong>, <strong>Duration</strong> and <strong>Reverse order</strong>. <strong>Reveal</strong> shows the stored waveform. Choose <strong>Hide</strong> to collapse it. Searching, looking at a slot or listening leaves the current clipboard alone.</p>
+<p>After <strong>Store Current Clipboard</strong> or <strong>Recall</strong>, the editor shows the active slot beside the time readout. In a small window, point to its number or use VoiceOver to hear the name, duration, channels and rate. Click the readout to return to the list. Copying other audio clears the link to the slot and leaves the saved sound in place.</p>
+<figure><a href="../images/audio-clipboards.png" class="screenshot-link" aria-label="View full size. Nine clipboard slots with the selected sound’s name, storage, playback and paste controls."><img src="../images/audio-clipboards.png" alt="Nine clipboard slots with the selected sound’s name, storage, playback and paste controls." loading="lazy" decoding="async" /></a></figure>
+<p>To use a slot straight away, choose <strong>Paste</strong> or <strong>Mix</strong>. In a waveform you can also choose <strong>Replace Selection</strong> or <strong>Overwrite</strong>. These actions recall the slot and close the window. In a project, <strong>Mix</strong> adds a separate track at the playhead. <strong>Paste</strong> inserts the original clips and gaps when the project rate matches. At another rate, or in a waveform, AUdit uses a mix of the copied tracks.</p>
+<p>Slots stay on this Mac after you quit. A project slot keeps the source files for its clips, including sound outside the copied range. Clear the slot if you no longer need those recordings. <a href="default-keyboard-shortcuts.html#keys-in-audio-clipboards">Clipboard keys</a> work when you’re outside the name field.</p>
+<h2 id="paste-into-a-waveform"><a name="paste-into-a-waveform"></a>Paste into a waveform</h2>
+<p>Position the start bracket where you want to insert the copied audio and choose <strong>Edit → Paste</strong>. For other destinations, open <strong>Edit → Clipboard Operations</strong> and choose <strong>Paste at File Beginning</strong>, <strong>Paste at File End</strong>, <strong>Paste at Selection Finish</strong> or <strong>Paste into New Sound</strong>.</p>
+<p>The same submenu offers three ways to paste over existing audio.</p>
 <ul>
 <li><strong>Replace with Clipboard</strong> swaps the marked span for the copy.</li>
 <li><strong>Overwrite with Clipboard</strong> starts at the start bracket and writes over the same length as the copy.</li>
 <li><strong>Mix Clipboard</strong> adds the sound to the audio at the start bracket.</li>
 </ul>
 <p>AUdit changes the pasted sound to match the file’s sample rate and channels. When you paste all channels, named markers come with the sound. They also follow edits that move time across all channels, such as Reverse. If a moved mark lands on one you left intact, the mark at that spot keeps its name. Edits on just some channels keep the shared marks in place.</p>
-<h2 id="copy-or-paste-clips-on-a-timeline">Copy or paste clips on a timeline</h2>
+<h2 id="copy-or-paste-clips-on-a-timeline"><a name="copy-or-paste-clips-on-a-timeline"></a>Copy or paste clips on a timeline</h2>
 <p>Mark a range and select the tracks you want to copy. <strong>Edit → Copy</strong> keeps their clips and gaps. Move the playhead and choose <strong>Edit → Paste</strong>. You can press <strong>Command+V</strong> during play to place the copy where you hear it.</p>
-<p>A copy from a waveform becomes one clip on the first selected track, or makes a track in an empty project. If the rates differ, AUdit pauses to convert it and keeps the paste point. Copy from one track to paste its sound into a waveform or use it in Noise Reduction or Censor Tone. The copy includes clip gain, fades, overlaps and gaps. A copy of several tracks stays available for a paste on a timeline.</p>
-<h2 id="trim-the-ends-or-blend-a-join">Trim the ends or blend a join</h2>
-<p><strong>Trim Beginning</strong> cuts what comes before the start bracket. <strong>Trim End</strong> cuts what follows the finish. With just some channels selected, trim leaves silence in those parts. This keeps all channels lined up. <strong>Copy Selection to File</strong> saves the marked time and edit channels in their own file.</p>
+<p>When you paste a waveform into a project, AUdit creates a clip on the first selected track. In an empty project it creates a track. If the sample rates differ, AUdit converts the sound in the background and keeps the paste point where you set it.</p>
+<p>Copy a single track to paste its audio into a waveform or use it in <strong>Noise Reduction</strong> or <strong>Censor Tone</strong>. The copy includes clip gain, fades, overlaps and gaps. If you copy several tracks, paste them into a timeline.</p>
+<h2 id="trim-the-ends-or-blend-a-join"><a name="trim-the-ends-or-blend-a-join"></a>Trim the ends or blend a join</h2>
+<p><strong>Trim Beginning</strong> removes audio before the start bracket. <strong>Trim End</strong> removes audio after the finish bracket. If you select only some channels, trimming replaces the unwanted audio with silence so the channels stay in sync. <strong>File → Save Selection As…</strong> saves the selected passage and channels in a separate file.</p>
 <p>To smooth the join after a cut, choose <strong>Edit → Selection → Blend at Bracket…</strong>. Pick <strong>Start</strong>, <strong>Finish</strong> or <strong>Both</strong>. Set the overlap in seconds and choose a linear or equal-power fade. If all channels are selected, each join shortens the file by the amount of overlap. <strong>Start</strong> also works when both brackets sit at the cut.</p>
+<figure><a href="../images/waveform-blend.png" class="screenshot-link" aria-label="View full size. Blend at Bracket showing the available overlap and fade curve."><img src="../images/waveform-blend.png" alt="Blend at Bracket showing the available overlap and fade curve." loading="lazy" decoding="async" /></a></figure>
 </main>
 </body>
 </html>

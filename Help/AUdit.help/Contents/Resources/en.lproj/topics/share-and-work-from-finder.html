@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Share and work from Finder</title>
@@ -10,10 +10,20 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#save-export-and-share">Save, export and share</a></nav>
 <main>
-<h1 id="share-and-work-from-finder">Share and work from Finder</h1>
+<h1 id="share-and-work-from-finder"><a name="share-and-work-from-finder"></a>Share and work from Finder</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#share-a-selection-or-a-mix-before-saving">Share a selection or a mix before saving</a></li>
+    <li><a href="#exchange-timelines-with-other-editors">Exchange timelines with other editors</a></li>
+    <li><a href="#share-an-editable-project">Share an editable project</a></li>
+    <li><a href="#start-a-batch-from-finder">Start a batch from Finder</a></li>
+    <li><a href="#preview-a-project-in-finder">Preview a project in Finder</a></li>
+  </ul>
+</nav>
 <p>To see where an open sound or project is saved, choose <strong>File → Show Document in Finder</strong>. From Finder, use <strong>Open With → AUdit</strong> on a sound file or double-click a project.</p>
 <p>For a finished export, choose <strong>Share…</strong> beside the file in <strong>Export Audio…</strong> results. Pick a service from the macOS share picker.</p>
-<p>You can share sound before you save the edit.</p>
+<h2 id="share-a-selection-or-a-mix-before-saving"><a name="share-a-selection-or-a-mix-before-saving"></a>Share a selection or a mix before saving</h2>
 <ol>
 <li>
 <p>Mark the audio. Choose <strong>File → Share → Share Selection…</strong>. A project selection uses the marked range and chosen tracks. To share the whole project mix, choose <strong>Share Project Mix…</strong>.</p>
@@ -26,15 +36,56 @@
 <p>Check the file under <strong>Ready to share</strong> and choose <strong>Share…</strong>. If you change the encoder settings, prepare the file again.</p>
 </li>
 </ol>
-<p>For an editable copy of a project, choose <strong>Share Project Archive…</strong>. AUdit makes a ZIP with the project and its source audio. On the other Mac, open the ZIP and then open the <code>.auditproject</code> inside it.</p>
-<p>To start a batch from Finder, create a shortcut in the macOS Shortcuts app.</p>
+<h2 id="exchange-timelines-with-other-editors"><a name="exchange-timelines-with-other-editors"></a>Exchange timelines with other editors</h2>
+<p>Choose <strong>File → Export Timeline…</strong> in a project. Choose <strong>Final Cut Pro XML</strong>, <strong>AAF</strong> or <strong>OpenTimelineIO</strong> and check <strong>Transfer details</strong>. Keep your AUdit project if you’ll need the original takes, track folders, processing settings or edit history.</p>
+<figure><a href="../images/export-timeline.png" class="screenshot-link" aria-label="View full size. Export Timeline with Final Cut Pro XML, editable clips and two seconds of handles selected."><img src="../images/export-timeline.png" alt="Export Timeline with Final Cut Pro XML, editable clips and two seconds of handles selected." loading="lazy" decoding="async" /></a></figure>
+<p>Choose what the other editor needs under <strong>Audio</strong>. <strong>Output rate</strong> starts at the project rate unless you’ve set a fixed rate in Files. Changing it converts the exported audio and timing together. <strong>Transfer details</strong> shows the audio files in order, their lengths and the frames before and after each clip, all at the output rate. Check which tracks, effects and automation will travel with them.</p>
+<ul>
+<li><strong>Editable clips</strong> keeps clip positions and trim points. <strong>Handles (seconds)</strong> includes that much extra audio on each side, where available. Set it to zero to send just the used audio, or select <strong>Include complete sources</strong> to allow trimming anywhere in the original recordings. Overlapping clips use separate lanes. If you enter an invalid length, choose <strong>Restore Last Value</strong> or correct the field. The field only affects trimmed clips. <strong>Include source metadata</strong> adds source tags and markers. It and <strong>Include complete sources</strong> start off each time. Timeline names, project markers and media timing may still identify a recording.</li>
+<li><strong>Rendered tracks</strong> makes one WAV file per track with audio or retained time, including muted tracks and tracks excluded by a solo. Use it when the other editor lacks your plug-ins. It leaves out master effects.</li>
+<li><strong>Rendered mix</strong> includes the audible tracks and the master processing in a single file.</li>
+</ul>
+<p>If the review flags audio outside the mix, check the recording and clip names. <strong>Trim to Clips</strong> removes the handles and turns off complete sources. It still sends clips on muted tracks. <strong>Use Mix</strong> switches to the audible result.</p>
+<p>Choose <strong>Export…</strong>, select a destination and choose <strong>Export Here</strong>. <strong>Show in Finder</strong> reveals the timeline. Send the whole folder, including <strong>Media</strong>. AUdit adjusts Broadcast WAV time references for trimmed sources. The exported audio includes the sound of a clip’s rack.</p>
+<p>Final Cut Pro XML uses audio roles for track names. AAF uses linked 24-bit WAV audio. Render to keep clip gain in an AAF. OpenTimelineIO stores individual fades and gain in AUdit metadata, which other editors may ignore. Check the joins and levels after importing.</p>
+<p>Choose <strong>File → Import → Import Timeline…</strong>, then <strong>Choose Timeline…</strong>. Open an <strong>.fcpxml</strong>, <strong>.aaf</strong> or <strong>.otio</strong> file and set <strong>Project rate</strong>. Read the warnings under <strong>Timeline details</strong>. AUdit converts recordings at other rates to the project rate. If you change the rate, check the new list before choosing files.</p>
+<ol>
+<li>Select a source in <strong>Required media</strong>. Each entry lists the clips that use it. Compare the required frames, channel count and listed length with the recordings on the right.</li>
+<li>If audio has moved, click <strong>Locate Folder…</strong>. AUdit checks that folder and its subfolders for matching names. Choose <strong>Locate File…</strong> to check a recording with a different name.</li>
+<li>If two files have the same name or the length differs, check the paths and choose <strong>Use file</strong>. A recording that ends before the last trim or lacks a required channel cannot be used. After replacing a file, click <strong>Check Media</strong>. Unchanged choices stay in place.</li>
+<li>When the unresolved count reaches zero, click <strong>Open Project</strong>. AUdit opens an unsaved project and leaves the original files in place.</li>
+</ol>
+<figure><a href="../images/import-timeline.png" class="screenshot-link" aria-label="View full size. Import Timeline with two recordings named audit-demo.wav awaiting a choice."><img src="../images/import-timeline.png" alt="Import Timeline with two recordings named audit-demo.wav awaiting a choice." loading="lazy" decoding="async" /></a></figure>
+<p>Use linked audio for AAF. For nested edits, video effects or transitions, ask for an audio-only timeline or rendered tracks. Play the result and check the first and last sync points before saving.</p>
+<h2 id="share-an-editable-project"><a name="share-an-editable-project"></a>Share an editable project</h2>
+<p>Choose <strong>File → Share → Share Project Archive…</strong>. Before clicking <strong>Prepare</strong>, check <strong>Archive contents</strong> and <strong>Transfer details</strong>. You can see which tracks are muted, which recordings belong to earlier edits and which include a rack original.</p>
+<p>For a copy with no original recordings, turn on <strong>Create a redacted project</strong>. AUdit renders the audible mix to one track in <strong>Mix.auditproject</strong>. The copy omits the original names, markers, settings, edit history, plug-ins and analysis. Listen to the mix first. Redaction can’t remove speech that’s audible in it. Leave this option off to share the original tracks and choose what goes with them.</p>
+<ul>
+<li>
+<p><strong>Include edit list and saved versions</strong> is on by default. Clear it to omit decisions, previous arrangements and recordings referenced only by those versions.</p>
+</li>
+<li>
+<p><strong>Include saved analysis and transcript</strong> is off by default. To make it available, <a href="find-hear-and-edit-passages-with-audio-analysis.html#save-an-analysis-with-a-project-or-in-a-separate-file">store the analysis in the project</a>.</p>
+</li>
+<li>
+<p><strong>Include project settings</strong> starts off. Select it to send any preferences saved with this project. Folder permissions stay on your Mac.</p>
+</li>
+<li>
+<p><strong>Include listening preview</strong> is off by default. The preview contains the first eight seconds of the mix, or the whole mix if it’s shorter.</p>
+</li>
+</ul>
+<figure><a href="../images/project-sharing.png" class="screenshot-link" aria-label="View full size. Project sharing with the edit list included, analysis and preview off, and a count of source recordings."><img src="../images/project-sharing.png" alt="Project sharing with the edit list included, analysis and preview off, and a count of source recordings." loading="lazy" decoding="async" /></a></figure>
+<p>AUdit makes a ZIP with the project and its source audio. Whole recordings can contain speech outside the clips you hear. Names, review titles and markers may include private text. Share an exported mix if the recipient should hear only the result. On the other Mac, open the ZIP and then open the <code>.auditproject</code> inside it.</p>
+<h2 id="start-a-batch-from-finder"><a name="start-a-batch-from-finder"></a>Start a batch from Finder</h2>
+<p>Create a shortcut in the macOS Shortcuts app.</p>
 <ol>
 <li>Set the shortcut to receive <strong>Files</strong> from Finder and turn on <strong>Use as Quick Action</strong>.</li>
 <li>Add <strong>Process Audio Files in AUdit</strong> and pass <strong>Shortcut Input</strong> to <strong>Audio Files</strong>. If needed, turn on the shortcut in the Finder extensions in System Settings.</li>
-<li>Select one or more sounds in Finder. Run the shortcut from <strong>Quick Actions</strong>. AUdit opens <strong>Batch Processing</strong> with those sounds. Check the files, recipe and output folder before you start.</li>
+<li>Select one or more recordings in Finder and run the shortcut from <strong>Quick Actions</strong>. AUdit opens <strong>Batch Processing…</strong> with those recordings. Check the input list, recipe and output folder before starting the batch.</li>
 </ol>
-<p>To check a project in Finder, select its <code>.auditproject</code> and press Space for Quick Look. It shows the saved length, rate, track and clip counts, and missing media. With VoiceOver, interact with the track list for details. Finder can also show the timeline in the thumbnail.</p>
-<p>For sound in Quick Look, turn on <strong>Settings → Files &amp; Export → Include listening preview in saved projects</strong> and save the project. The package keeps up to the first eight seconds of the saved mix. Use <strong>Play Listening Preview</strong> and <strong>Stop Listening Preview</strong>. To take the sound out of the package, turn off the setting and save again.</p>
+<h2 id="preview-a-project-in-finder"><a name="preview-a-project-in-finder"></a>Preview a project in Finder</h2>
+<p>Select the <code>.auditproject</code> file and press <strong>Space</strong> for Quick Look. Check the saved duration, sample rate, track and clip counts and any missing media. With VoiceOver, interact with the track list for details. Finder can also display the timeline in the thumbnail.</p>
+<p>For sound in Quick Look, turn on <strong>Settings → Files → Include listening preview in saved projects</strong> and save the project. The package keeps up to the first eight seconds of the saved mix. Use <strong>Play Listening Preview</strong> and <strong>Stop Listening Preview</strong>. To take the sound out of the package, turn off the setting and save again.</p>
 </main>
 </body>
 </html>

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Process a folder of recordings</title>
@@ -10,14 +10,14 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
 <main>
-<h1 id="process-a-folder-of-recordings">Process a folder of recordings</h1>
+<h1 id="process-a-folder-of-recordings"><a name="process-a-folder-of-recordings"></a>Process a folder of recordings</h1>
 <nav class="topic-contents" aria-labelledby="topic-contents-heading">
   <p id="topic-contents-heading">On this page</p>
   <ul>
     <li><a href="#run-a-saved-recipe-from-terminal">Run a saved recipe from Terminal</a></li>
   </ul>
 </nav>
-<p>Save any edits you want to include, then open <strong>Tools → Batch Processing</strong>. It reads the saved files from disk.</p>
+<p><strong>Tools → Batch Processing…</strong> reads files from disk. Save any edits you want to include before opening the tool.</p>
 <ol>
 <li>
 <p>Choose <strong>Add Files…</strong> or <strong>Add Folder…</strong>. To scan folders within a folder, turn on <strong>Include subfolders</strong> before you choose it. AUdit sorts the paths and adds each one once. It skips hidden items, symbolic links and packages. To take a file out of the list, select it and choose <strong>Remove</strong>.</p>
@@ -27,7 +27,8 @@
 <p>Choose <strong>Output encoding</strong>. Open <strong>Encoder Settings…</strong> to set the rate, channel layout and codec options for this batch. Leave <strong>Processing steps</strong> blank to change just the format. For example, add a folder of lossless files and choose MP3 to make listening copies.</p>
 </li>
 <li>
-<p>For a built-in effect, choose <strong>Add Step → Effect…</strong>. Pick the effect in <strong>Operation</strong> and set its values. Choose <strong>Apply</strong> to add it or <strong>Cancel</strong> to close the step editor. For an effect that uses clipboard audio, copy the reference before you open Batch Processing. This applies to clipboard noise reduction, modulation, censorship and voice effects.</p>
+<p>For a built-in effect, choose <strong>Add Step → Effect…</strong>. Pick the effect in <strong>Operation</strong>. <strong>Step Presets</strong> can load a saved setting or reset the step. Change the values you need, including those under <strong>Advanced</strong>. Correct or reset any unfinished field. Choose <strong>Apply</strong> to add it or <strong>Cancel</strong> to close the step editor. For an effect that uses clipboard audio, copy the reference before you open Batch Processing. This applies to clipboard noise reduction, modulation, censorship and voice effects.</p>
+<figure><a href="../images/batch-step.png" class="screenshot-link" aria-label="View full size. Change Volume in a batch step with Step Presets, a gain field and a reset button."><img src="../images/batch-step.png" alt="Change Volume in a batch step with Step Presets, a gain field and a reset button." loading="lazy" decoding="async" /></a></figure>
 </li>
 <li>
 <p>To cut, keep or mute a stretch of audio, choose <strong>Add Step → Edit…</strong>. <strong>Keep Time Range</strong>, <strong>Delete Time Range</strong> and <strong>Silence Time Range</strong> use <strong>Start (seconds)</strong> and <strong>Duration (seconds)</strong>. Keep saves just that part. Delete closes the gap. Silence keeps the same timing. <strong>Prepend Silence</strong> and <strong>Append Silence</strong> use just the duration. You can enter 0 to 604,800 seconds. AUdit rounds to frames and stops at the end of the file.</p>
@@ -42,15 +43,25 @@
 <p>To keep the steps for another batch, choose <strong>Save Recipe…</strong>. The JSON file keeps the step order, values, output format and encoder options. <strong>Load Recipe…</strong> fills in those choices and leaves the input list as it is. If an older recipe names only the format, the window uses your current encoder defaults.</p>
 </li>
 <li>
-<p>Choose <strong>Process to Folder…</strong> and pick the output folder. AUdit checks each file it writes and adds a number to the name if needed. Activate a completed filename in the results to show it in Finder. If a file fails, the report names it. AUdit can still finish the rest of the batch. <strong>Cancel</strong> stops the work left to do and keeps completed files.</p>
+<p>Choose <strong>Process to Folder…</strong> and pick the output folder. In <strong>Review Batch</strong>, read <strong>Processing order</strong> and the counts at the top. Select a file to check its source, sample rate, channels and destination. The log explains skipped files and names numbered to avoid collisions.</p>
+</li>
+<li>
+<p>To test an input, select a ready file and click <strong>Rehearse Selected</strong>. AUdit processes the recording, encodes a temporary copy, opens it to check the result and removes the copy. Read the resulting frame count, rate and channels in <strong>Log</strong>.</p>
+</li>
+<li>
+<p>Click <strong>Write Ready Files</strong>. Use <strong>Stop</strong> to interrupt the batch. Completed outputs stay in place. After a failure or interruption, fix the reported problem and click <strong>Check Remaining</strong> to check failed or unstarted files again. Review any new names before clicking <strong>Write Ready Files</strong>. AUdit leaves written files, skipped inputs and original recordings alone.</p>
+</li>
+<li>
+<p>Click <strong>Done</strong> to return to Batch Processing. Activate a completed filename to show it in Finder.</p>
 </li>
 </ol>
-<h2 id="run-a-saved-recipe-from-terminal">Run a saved recipe from Terminal</h2>
+<figure><a href="../images/batch-review.png" class="screenshot-link" aria-label="View full size. Review Batch with two ready inputs, one skipped file, a numbered destination and a sample rate conversion."><img src="../images/batch-review.png" alt="Review Batch with two ready inputs, one skipped file, a numbered destination and a sample rate conversion." loading="lazy" decoding="async" /></a></figure>
+<h2 id="run-a-saved-recipe-from-terminal"><a name="run-a-saved-recipe-from-terminal"></a>Run a saved recipe from Terminal</h2>
 <p>Run the executable inside AUdit.app. Replace each path with the path on your Mac. Give at least one input file or folder. Create the output folder before you run the command.</p>
 <pre><code class="language-sh">&quot;/path/to/AUdit.app/Contents/MacOS/AUdit&quot; --batch --recipe &quot;/path/to/Recipe.json&quot; --output &quot;/path/to/Outputs&quot; --recursive &quot;/path/to/Recordings&quot;
 </code></pre>
-<p>Use <strong>--recursive</strong> to scan subfolders. For an effect that needs clipboard audio, give <strong>--clipboard</strong> followed by the reference file. To pass a filename that starts with a dash, put <strong>--</strong> before it to end the options. Run <strong>--batch --help</strong> to see the syntax.</p>
-<p>The command prints the paths it writes. Status 0 includes files you chose to skip. A status of 1 means one or more inputs failed. A status of 2 means an argument or job error. With an older recipe that leaves out encoder options, the command uses the original encoder defaults.</p>
+<p>Use <code>--recursive</code> to include subfolders. If an effect needs clipboard audio, pass <code>--clipboard</code> followed by the reference file. Put <code>--</code> before a filename that starts with a dash to end option processing. Use <code>--batch --help</code> for the command syntax.</p>
+<p>The command prints each output path. Exit status <code>0</code> means the batch completed, including any intentional skips. Status <code>1</code> means one or more inputs failed. If an input file or folder is missing, AUdit prints its path and continues with the other inputs. Status <code>2</code> indicates an argument or job error. If an older recipe omits encoder options, the command uses the original encoder defaults.</p>
 </main>
 </body>
 </html>

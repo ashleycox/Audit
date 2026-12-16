@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import dataclass, field
 from html import escape
+import json
 from pathlib import Path
 import re
 from urllib.parse import quote, unquote, urlsplit
@@ -24,10 +25,12 @@ TOPIC_GROUPS = {
         "open-a-sound-or-a-project",
         "file-and-window-commands",
         "arrange-the-waveform-window",
-        "use-voiceover-and-customise-shortcuts",
+        "find-commands-and-customise-shortcuts",
+        "check-the-edit-status-and-use-voiceover",
     ),
     "Edit a waveform": (
         "trim-a-passage-by-ear",
+        "review-edits-by-ear",
         "navigate-the-waveform",
         "transport-and-playback-ranges",
         "mark-recall-and-measure-a-selection",
@@ -64,6 +67,7 @@ TOPIC_GROUPS = {
         "chain-built-in-effects-and-plug-ins",
         "process-a-folder-of-recordings",
         "split-a-batch-of-recordings",
+        "assemble-an-album-or-restore-a-transfer",
         "join-files-split-chapters-and-read-cds",
     ),
     "Analyse audio": (
@@ -189,8 +193,15 @@ def prepare_topics(topics: list[Topic]) -> dict[Path, Path]:
     screenshots: dict[Path, Path] = {}
     for topic in topics:
         for index, token in enumerate(topic.tokens):
+            # Each manual screenshot becomes a figure with a full-size
+            # link. A missing blank line after a list makes Markdown treat
+            # the image as part of the preceding item instead.
+            is_figure = (token.type == "inline" and len(token.children or []) == 1 and
+                         token.children[0].type == "image" and topic.tokens[index - 1].type == "paragraph_open")
             for child in token.children or []:
                 if child.type == "image":
+                    if not is_figure:
+                        raise ValueError(f"Put the screenshot in its own paragraph in {topic.title} ({child.attrGet('src')})")
                     destination, original = prepare_screenshot(child, topic)
                     screenshots[destination] = original
                     continue
@@ -206,8 +217,7 @@ def prepare_topics(topics: list[Topic]) -> dict[Path, Path]:
                     raise ValueError(f"Unresolved help link in {topic.title}: {href}")
                 prefix = "" if destination is topic else f"{destination.slug}.html"
                 child.attrSet("href", f"{prefix}#{url.fragment}")
-            if (token.type == "inline" and len(token.children or []) == 1 and
-                    token.children[0].type == "image" and topic.tokens[index - 1].type == "paragraph_open"):
+            if is_figure:
                 for edge in (topic.tokens[index - 1], topic.tokens[index + 1]):
                     edge.tag = "figure"
                     edge.hidden = False
@@ -233,10 +243,12 @@ def page(title: str, body: str, *, group: str = "") -> str:
             '<a href="../index.html">Contents</a>'
             f'<a href="../index.html#{group_slug}">{escape(group)}</a></nav>\n'
         )
+    # Foundation's HTML reader needs the full content type to decode UTF-8
+    # punctuation in command names, preset names and keyboard shortcuts.
     return f"""<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
 {metadata}  <title>{escape(title)}</title>
@@ -299,11 +311,69 @@ def render_topic(markdown: MarkdownIt, topic: Topic) -> str:
     )
 
 
+def context_anchors(topics: list[Topic]) -> dict[str, str]:
+    """Give Help Viewer a named destination for each topic and setting.
+
+    A label can occur in several panes. Keep the pane in its key and
+    prefer the first explanation over later cross-references.
+    """
+    index: dict[str, str] = {}
+
+    def identifier(value: str) -> str:
+        return "".join(char for char in value.lower() if char.isalnum())
+
+    def named(anchor: str) -> Token:
+        link = Token("html_inline", "", 0)
+        link.content = f'<a name="{escape(anchor)}"></a>'
+        return link
+
+    for topic in topics:
+        pane = ""
+        for position, token in enumerate(topic.tokens):
+            if token.type != "inline" or not token.children:
+                continue
+            opening = topic.tokens[position - 1]
+            if opening.type == "heading_open":
+                slug = opening.attrGet("id")
+                token.children.insert(0, named(slug))
+                index[slug] = slug
+                # Each secondary form has its own search and shortcut
+                # scope, even though it shares a category in the sidebar.
+                section = identifier(heading_text(token))
+                secondary = opening.tag == "h3" and section in {"newdocuments", "analysis", "storage", "generators"}
+                if topic.slug == "settings-reference" and (opening.tag == "h2" or secondary):
+                    pane = section
+                    index["pane." + pane] = slug
+                continue
+            if not pane:
+                continue
+            links = []
+            for start, child in enumerate(token.children):
+                if child.type != "strong_open":
+                    continue
+                words = []
+                for word in token.children[start + 1:]:
+                    if word.type == "strong_close":
+                        break
+                    if word.type == "text":
+                        words.append(word.content)
+                label = identifier("".join(words))
+                key = f"setting.{pane}.{label}"
+                if len(label) < 3 or key in index:
+                    continue
+                anchor = f"setting-{pane}-{label}"
+                links.append(named(anchor))
+                index[key] = anchor
+            token.children[:0] = links
+    return index
+
+
 def render_help() -> dict[Path, bytes]:
     markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
     topics = read_topics(markdown.parse(MANUAL.read_text(encoding="utf-8")))
     screenshots = prepare_topics(topics)
     groups = group_topics(topics)
+    destinations = context_anchors(topics)
 
     pages = {LOCALIZATION / "index.html": page("AUdit Help", render_contents(groups))}
     for group, topics_in_group in groups.items():
@@ -311,6 +381,8 @@ def render_help() -> dict[Path, bytes]:
             body = render_topic(markdown, topic)
             pages[LOCALIZATION / "topics" / f"{topic.slug}.html"] = page(topic.title, body, group=group)
     return {
+        LOCALIZATION / "topics.json": (json.dumps({t.slug: t.title for t in topics}, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+        LOCALIZATION / "destinations.json": (json.dumps(destinations, sort_keys=True, indent=2) + "\n").encode("utf-8"),
         **{path: html.encode("utf-8") for path, html in pages.items()},
         **{path: source.read_bytes() for path, source in screenshots.items()},
     }

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Mark, recall and measure a selection</title>
@@ -10,7 +10,7 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
 <main>
-<h1 id="mark-recall-and-measure-a-selection">Mark, recall and measure a selection</h1>
+<h1 id="mark-recall-and-measure-a-selection"><a name="mark-recall-and-measure-a-selection"></a>Mark, recall and measure a selection</h1>
 <nav class="topic-contents" aria-labelledby="topic-contents-heading">
   <p id="topic-contents-heading">On this page</p>
   <ul>
@@ -21,15 +21,21 @@
   </ul>
 </nav>
 <p>Drag across the waveform to mark a passage. You can click to move the playhead and keep the brackets where they are.</p>
-<p>To enter exact times, click the selection readout or choose <strong>Edit → Selection → Set Selection…</strong>. Under <strong>Units</strong>, choose <strong>Sample frames</strong> or <strong>Seconds</strong>. Enter <strong>Selection start</strong> and <strong>Selection finish</strong>, then click <strong>Apply</strong>. AUdit rounds seconds to the nearest frame. The finish can match the start or follow it. You can set either to the end of the file. To move the playhead by typing a position, choose <strong>Controls → Navigate → Go to Position…</strong>, use either unit and click <strong>Go</strong>.</p>
-<figure><a href="../images/selection.png" class="screenshot-link" aria-label="View full size. Set Selection fields showing frame 163200 for Selection start and frame 338400 for Selection finish."><img src="../images/selection.png" alt="Set Selection fields showing frame 163200 for Selection start and frame 338400 for Selection finish." loading="lazy" decoding="async" /></a></figure>
-<h2 id="check-the-start-and-finish">Check the start and finish</h2>
+<p>To enter exact times, click the selection readout or choose <strong>Edit → Selection → Set Selection…</strong>. Enter <strong>Selection start</strong> and <strong>Selection finish</strong>, then click <strong>Apply</strong>. Finish is the first sample outside the selection. It can be the end of the file. Enter the same value twice to mark an insertion point.</p>
+<p>Choose <strong>Units</strong> before typing. <strong>Sample frames</strong> counts from zero. <strong>Seconds</strong> accepts fractions, which AUdit rounds to the nearest sample. For <strong>Time</strong>, enter minutes and seconds or hours, minutes and seconds, such as 1:02:03.5. When the document has a programme clock, <strong>Timecode</strong> uses its picture rate and start label. Entering a timecode chooses the first audio sample of that picture frame.</p>
+<ul>
+<li>Begin with + or − to move from the field’s original position. For instance, enter +1 in <strong>Sample frames</strong> to move the finish one frame later. You can also type +1f for a frame or −0.5s for half a second earlier.</li>
+<li>Open <strong>Converted positions</strong> to check the frames, time and, where available, timecode. Switching units keeps the exact frames, even when both ends display the same picture timecode. Finish an incomplete entry before changing units.</li>
+</ul>
+<p>To move the playhead without changing the selection, choose <strong>Transport → Navigate → Go to Position…</strong>. Choose the units, enter a position and click <strong>Go</strong>.</p>
+<figure><a href="../images/selection.png" class="screenshot-link" aria-label="View full size. Set Selection marking a single sample from frame 44100 to frame 44101 in a 44,100 Hz project."><img src="../images/selection.png" alt="Set Selection marking a single sample from frame 44100 to frame 44101 in a 44,100 Hz project." loading="lazy" decoding="async" /></a></figure>
+<h2 id="check-the-start-and-finish"><a name="check-the-start-and-finish"></a>Check the start and finish</h2>
 <ol>
 <li>
-<p>Mark a range with audio and click <strong>Selection Ends…</strong>, or find it under <strong>Edit → Selection</strong>. Each side has a close-up of the wave and shows its time and frame.</p>
+<p>Select a passage, then choose <strong>Edit → Selection → Selection Ends…</strong>. Each panel shows a close-up of one boundary with its time and frame number.</p>
 </li>
 <li>
-<p>Set <strong>Context on Each Side</strong> to 10 ms, 50 ms, 250 ms, 1 second or 3 seconds. The default is 250 ms. Use <strong>Earlier</strong> or <strong>Later</strong> in the side you want to move. These use <strong>Fine nudge</strong>. If that step is a percentage, it uses the span of that panel. You can see the bracket move as you work. While paused, you can hear a short clip near the new point.</p>
+<p>Set <strong>Context on Each Side</strong> to 10 ms, 50 ms, 250 ms (the default), 1 second or 3 seconds. Use <strong>Earlier</strong> or <strong>Later</strong> in either panel to move that bracket by the <strong>Fine nudge</strong> step. Percentage steps use the time span of that panel. While paused, you’ll hear a short preview at the new position.</p>
 <figure><a href="../images/selection-ends.png" class="screenshot-link" aria-label="View full size. Selection Ends with separate waveforms, times and play buttons for the start and finish."><img src="../images/selection-ends.png" alt="Selection Ends with separate waveforms, times and play buttons for the start and finish." loading="lazy" decoding="async" /></a></figure>
 </li>
 <li>
@@ -37,33 +43,36 @@
 </li>
 </ol>
 <p>With VoiceOver, read the frame and peak level for each side. You can bind the nudge and play buttons in <strong>Keyboard Shortcuts…</strong>.</p>
-<h2 id="compare-two-versions-of-a-passage">Compare two versions of a passage</h2>
+<h2 id="compare-two-versions-of-a-passage"><a name="compare-two-versions-of-a-passage"></a>Compare two versions of a passage</h2>
 <ol>
-<li>Click <strong>Compare Edit…</strong> below the waveform or choose it in <strong>Edit → Selection</strong>. The panel sits beside a wide editor and opens as a sheet in a small window. The two close-ups show the original audio. Check the edit target at the top.</li>
+<li>Choose <strong>Edit → Compare Edit…</strong>. The panel sits beside a wide editor and opens as a sheet in a small window. The two close-ups show the original audio. Check the edit target at the top.</li>
 <li>Use <strong>Close Gap</strong> to choose how the cut works. It starts with your edit preference. Turn it off to keep the timing and leave silence. With it on, <strong>Use Short Crossfade</strong> works when there is room on both sides of a cut across all waveform channels. It also works at a join that can crossfade on one project track.</li>
 <li>Click <strong>Play Original</strong> and <strong>Play Proposed</strong> to hear how the join changes. Both play all waveform channels or the full project mix. Switch while you listen to compare the same part of the sound. The panel shows the old and new lengths and how far later audio will move. Check peak, RMS, join and loudness readings where the panel has them.</li>
-<li>Click <strong>Stop</strong> to end playback. Click <strong>Apply Edit</strong> to make the change. If you change your mind, <strong>Undo</strong> reverses it in one step. Click <strong>Close</strong> to leave the sound as it was. Search for <strong>Compare Edit</strong> in <strong>Keyboard Shortcuts…</strong> to assign keys to its controls.</li>
 </ol>
-<h2 id="change-a-marked-range">Change a marked range</h2>
+<p><strong>Left</strong> and <strong>Right</strong> play the context on either side. <strong>Difference</strong> is available when both versions have the same timing. The panel keeps the two boundaries centred, reports each adjustment in frames and tells you when it has less context at a file edge. Use the arrows under either plot to move that boundary one frame. <strong>Undo Nudge</strong> reverses an adjustment. <strong>Previous Suspect</strong> and <strong>Next Suspect</strong> check other candidate cuts for a jump above the threshold in Transport settings.
+4. Click <strong>Stop</strong> to end playback. <strong>Apply Edit</strong> makes the change. <strong>Close</strong> leaves the audio alone and restores the selection you started with. Once you’ve applied a change, <strong>Undo</strong> reverses it in one step.</p>
+<p>To assign keys to these controls, search for <strong>Compare Edit</strong> in <strong>Keyboard Shortcuts…</strong>.</p>
+<h2 id="change-a-marked-range"><a name="change-a-marked-range"></a>Change a marked range</h2>
 <ul>
 <li><strong>Select All</strong> marks the full sound. <strong>Set Selection Start</strong> and <strong>Set Selection Finish</strong> use the playhead. <strong>Nudge Start Earlier/Later</strong> and <strong>Nudge Finish Earlier/Later</strong> use the fine step. For larger moves use <strong>Nudge Start Earlier by Coarse Step</strong>, <strong>Nudge Start Later by Coarse Step</strong>, <strong>Nudge Finish Earlier by Coarse Step</strong> or <strong>Nudge Finish Later by Coarse Step</strong>. A bracket stops at the edge of the file or the other bracket.</li>
-<li>For a waveform, <strong>Edit → Selection</strong> and the waveform’s context menu have <strong>Snap Start to Zero Crossing</strong>, <strong>Snap Finish to Zero Crossing</strong> and <strong>Snap Both Brackets to Zero Crossings</strong>. The commands use the reference channel and search radius in <strong>Settings → Editing</strong>. AUdit reports the new position or tells you if it found no crossing. Listen to <strong>Preview Cut</strong> to check the join.</li>
+<li>In a waveform, open <strong>Adjust Selection</strong> in the <strong>Edit</strong> menu or the waveform’s context menu. Choose <strong>Snap Start to Zero Crossing</strong>, <strong>Snap Finish to Zero Crossing</strong> or <strong>Snap Both Brackets to Zero Crossings</strong>. The commands use the reference channel and search radius in <strong>Settings → Editing</strong>. AUdit reports the new position or tells you if it found no crossing. Listen to <strong>Preview Cut</strong> to check the join.</li>
 <li><strong>Move Start to Beginning</strong> or <strong>Move Finish to End</strong> extends the range to that edge of the file. <strong>Move Start to Finish</strong> or <strong>Move Finish to Start</strong> puts both brackets at the chosen point.</li>
-<li><strong>View → Selection → Select Visible Range</strong> marks the part on screen. <strong>Previous Selection</strong> puts back the last pair of brackets. <strong>Store Selection Range</strong> remembers one range in the open waveform. Use <strong>Recall Selection Range</strong> to get it back after working elsewhere. To keep a point with a supported audio file, use a named marker.</li>
+<li><strong>Edit → Selection → Select Visible Range</strong> marks the part on screen. <strong>Previous Selection</strong> puts back the last pair of brackets. <strong>Store Selection Range</strong> remembers one range in the open waveform. Use <strong>Recall Selection Range</strong> to get it back after working elsewhere. To keep a point with a supported audio file, use a named marker.</li>
 <li><strong>Select Channels…</strong> lets you choose which channels to edit or hear. Choices take effect as you make them. At least one stays on. <strong>Select All</strong> restores the full set. Click <strong>Done</strong> to close it. In a supported file you can also use <strong>Select All Channels</strong>, <strong>Left Only</strong>, <strong>Right Only</strong>, <strong>Toggle Left Channel</strong> or <strong>Toggle Right Channel</strong>.</li>
-<li>To keep just a phrase, mark it, check it with <strong>Play Selection</strong>, and choose <strong>Trim to Selection</strong>. <strong>Trim Beginning</strong> cuts what comes before <strong>Start</strong>. <strong>Trim End</strong> cuts what follows <strong>Finish</strong>. <strong>Copy Selection to File…</strong> writes the phrase to a new file and keeps the open sound intact. To trim quiet ends, use the threshold and preview in <strong>Trim Silence…</strong>.</li>
+<li>To keep just a phrase, mark it, check it with <strong>Play Selection</strong>, and choose <strong>Trim to Selection</strong>. <strong>Trim Beginning</strong> cuts what comes before <strong>Start</strong>. <strong>Trim End</strong> cuts what follows <strong>Finish</strong>. <strong>File → Save Selection As…</strong> writes the phrase to a new file and keeps the open sound intact. To trim quiet ends, use the threshold and preview in <strong>Trim Silence…</strong>.</li>
 <li>Under <strong>Edit → Replace</strong>, <strong>Selection with Silence</strong> clears the marked audio and keeps its length. <strong>Selection with Tone…</strong> or <strong>Selection with Noise…</strong> opens a generator set to that length. Use these when other tracks must keep their timing.</li>
 </ul>
-<h2 id="save-and-recall-named-ranges">Save and recall named ranges</h2>
+<h2 id="save-and-recall-named-ranges"><a name="save-and-recall-named-ranges"></a>Save and recall named ranges</h2>
 <p>Mark a passage in a waveform or project. Choose <strong>Edit → Selection → Save Named Range…</strong>, enter a <strong>Range name</strong> and click <strong>Save</strong>. Ranges can overlap. To find one again, open <strong>View → Named Ranges…</strong> and use <strong>Search Named Ranges</strong> with a name, time or frame. Select a row to see its bounds and length.</p>
+<p>Use <strong>Sort by</strong> to order the list by <strong>Position</strong>, <strong>Name</strong>, <strong>Duration</strong> or <strong>Reverse order</strong>. <strong>Reveal</strong> fits the chosen passage in the editor without changing the brackets. <strong>Recall Range</strong> sets the brackets. Choosing another row ends an audition.</p>
 <figure><a href="../images/named-ranges.png" class="screenshot-link" aria-label="View full size. Named Ranges with two saved passages and buttons to recall, play or export them."><img src="../images/named-ranges.png" alt="Named Ranges with two saved passages and buttons to recall, play or export them." loading="lazy" decoding="async" /></a></figure>
 <ul>
 <li><strong>Recall Range</strong> moves the brackets and keeps the playhead and edit target. <strong>Audition Range</strong> plays the selected channels or project mix. <strong>Loop Range</strong> repeats until you click <strong>Stop Audition</strong>.</li>
 <li>Use <strong>Rename Range…</strong> to change the name or <strong>Set Range Bounds…</strong> to change the <strong>Range start</strong> and <strong>Range finish</strong> in frames or seconds. Click <strong>Apply</strong> to keep the new bounds. <strong>Delete Range</strong> removes the row. You can undo these changes.</li>
-<li>Click <strong>Export Range…</strong> for one or <strong>Export Named Ranges…</strong> for a set. For a set, clear any boxes you want to leave out. Pick the formats and folder. AUdit uses the range name for each file. Click <strong>Close</strong> to go back to the list.</li>
+<li>Choose <strong>Export Range…</strong> for a single range or <strong>Export Named Ranges…</strong> for several. Clear the checkboxes for any ranges you want to omit. Choose the formats and destination folder. AUdit uses the range names for the files. Click <strong>Close</strong> to return to the list.</li>
 </ul>
 <p>Save the document to keep its ranges. An audio file stores them in a macOS extended attribute. Use a disk that supports these attributes and keep them when you move the file. Projects store the list inside the project file.</p>
-<p>When you insert time, later ranges move and a range that spans the new audio grows. When you cut time, affected ranges shrink or go away and later ranges move back. If you change the length on just some tracks or some waveform channels, the shared range times stay in place. Undo puts back the ranges with the audio.</p>
+<p>Inserting audio moves later ranges forward and extends any range that spans the insertion. Removing audio moves later ranges back and shortens or removes any ranges within the cut. If you change the length of only some tracks or channels, shared ranges keep their original times. Undo restores the ranges along with the audio.</p>
 </main>
 </body>
 </html>

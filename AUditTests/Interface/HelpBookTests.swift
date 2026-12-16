@@ -46,6 +46,47 @@ import Testing
         }
     }
 
+    /// Follow the bold menu paths in the shipped instructions through the
+    /// visible menu tree. Use a fresh menu bar, including optional updates,
+    /// so this check works without a document or a network connection.
+    @Test func documentedMenuPathsMatchTheInstalledMenus() throws {
+        let english = try englishResources(in: helpBook())
+        let pages = try FileManager.default.contentsOfDirectory(
+            at: english.appending(path: "topics"), includingPropertiesForKeys: nil
+        )
+        var paths = Set<String>()
+        try withInstalledMenus(MenuUpdateStub()) { _, _, _ in
+            func visit(_ menu: NSMenu, under prefix: [String]) {
+                for item in menu.items where !item.isSeparatorItem && !item.isHidden && !item.isAlternate {
+                    let components = prefix + [item.submenu?.title ?? item.title]
+                    paths.insert(components.joined(separator: " → "))
+                    if let child = item.submenu { visit(child, under: components) }
+                }
+            }
+            visit(try #require(NSApp.mainMenu), under: [])
+        }
+        var checked = Set<String>()
+        for page in pages where page.pathExtension == "html" {
+            let topic = try html(at: page)
+            for label in try topic.nodes(forXPath: "//strong").compactMap(\.stringValue) {
+                let parts = label.components(separatedBy: " → ")
+                guard parts.count > 1, paths.contains(parts[0]) else { continue }
+                // Further steps inside Settings name controls, not submenus.
+                // AppKit appends the last operation to Undo while editing.
+                let path: String
+                if label.hasPrefix("AUdit → Settings… → ") { path = "AUdit → Settings…" }
+                else if label.hasPrefix("Edit → Undo ") { path = "Edit → Undo" }
+                else { path = label }
+                if checked.insert(path).inserted {
+                    #expect(paths.contains(path), "Check \(page.lastPathComponent) for “\(label)”.")
+                }
+            }
+        }
+        // Also catch a change in Help markup that silently skips all links.
+        #expect(checked.contains("File → Open…"))
+        #expect(checked.contains("Edit → Selection → Set Selection…"))
+    }
+
     @Test func shortcutReferenceTablesHaveAccessibleNamesAndScopedHeaders() throws {
         let english = try englishResources(in: helpBook())
         let topic = try html(at: english.appending(path: "topics/default-keyboard-shortcuts.html"))
@@ -63,6 +104,84 @@ import Testing
             }
         }
         #expect(try topic.nodes(forXPath: "//tbody/tr[th[normalize-space(.) = 'AUdit Help'] and td[normalize-space(.) = 'F1']]").count == 1)
+    }
+
+    @Test func shortcutReferenceMatchesTheFactoryLayout() throws {
+        let english = try englishResources(in: helpBook())
+        let topic = try html(at: english.appending(path: "topics/default-keyboard-shortcuts.html"))
+        let factory = ShortcutPreset.factory.bindings
+        var documented = Set<String>()
+
+        // Compare the shipped tables with the app's catalogue. The same label can mean
+        // different things in the editor and the review window, particularly Stop.
+        for table in try topic.nodes(forXPath: "//table") {
+            let section = try #require(table.nodes(forXPath: "./@aria-labelledby").first?.stringValue)
+            for row in try table.nodes(forXPath: "./tbody/tr") {
+                let action = try #require(row.nodes(forXPath: "th").first?.stringValue)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let keys = try #require(row.nodes(forXPath: "td").first?.stringValue)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard keys != "unassigned" else { continue }
+                let id: String?
+                if section == "review-staged-edits-and-repair-centre" {
+                    let title = "\(StagedEditsView.scope) › \(action) — Activate"
+                    id = StagedEditsView.shortcutTargets.first { $0.title == title }?.id
+                } else if section == "keys-in-audio-clipboards" || section == "keys-in-takes-and-comping" {
+                    let scope = section == "keys-in-audio-clipboards" ? EditingSheetShortcuts.clipboards : EditingSheetShortcuts.takes
+                    let title = "\(scope) › \(action) — Activate"
+                    id = EditingSheetShortcuts.targets.first { $0.title == title }?.id
+                } else {
+                    id = EditorCommand.allCases.first { $0.title == action }?.rawValue
+                        ?? NativeMenuShortcut(rawValue: action)?.target.id
+                }
+                let identifier = try #require(id, "Unknown action in \(section): \(action)")
+                let bindings = try #require(factory[identifier], "\(action) has no factory shortcut.")
+                let inserted = documented.insert(identifier).inserted
+                #expect(inserted, "Duplicate entry for \(action) in \(section).")
+                let printed = keys.components(separatedBy: " or ").map { shortcutWords($0) }
+                let expected = bindings.map { shortcutWords($0.spokenLabel) }
+                #expect(printed.sorted() == expected.sorted(), "\(section) — \(action)")
+            }
+        }
+        // Check the reverse direction too, including commands described as unassigned.
+        #expect(documented == Set(factory.keys))
+    }
+
+    // The printed guide spells out punctuation and omits “Arrow”. Allow either order
+    // for simultaneous modifiers, but keep the order of a held key and its trigger.
+    private func shortcutWords(_ value: String) -> String {
+        // Match whole key names so “Comma” never changes the modifier “Command”.
+        let punctuation = ["Comma": ",", "Backslash": "\\"]
+        let parts = value.replacingOccurrences(of: "Press and release ", with: "")
+            .split { $0 == "+" || $0 == " " }
+            .filter { $0 != "Arrow" }
+            .map { punctuation[String($0)] ?? String($0) }
+        let modifiers = parts.prefix { ["Command", "Control", "Option", "Shift"].contains($0) }
+        return (modifiers.sorted() + parts.dropFirst(modifiers.count)).joined(separator: " ")
+    }
+
+    @Test func effectPresetIndexMatchesTheFactoryMenus() throws {
+        let english = try englishResources(in: helpBook())
+        let topic = try html(at: english.appending(path: "topics/factory-effect-preset-index.html"))
+        // Include both the bundled parameter library and the presets supplied in Swift.
+        // Personal presets must never change the expected contents of the manual.
+        var entries: [String: [String]] = [:]
+        for paragraph in try topic.nodes(forXPath: "//p[strong]") {
+            let text = try #require(paragraph.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = text.components(separatedBy: " — ")
+            guard parts.count == 2 else { continue }
+            let effect = parts[0]
+            try #require(parts[1].hasSuffix("."), "Incomplete preset list for \(effect).")
+            #expect(entries[effect] == nil, "Duplicate preset list for \(effect).")
+            entries[effect] = String(parts[1].dropLast()).components(separatedBy: " · ").sorted()
+        }
+        for effect in EffectDefinition.all {
+            let names = EffectPresetStore.factory(for: effect).keys.sorted()
+            guard !names.isEmpty else { continue }
+            let listed = entries.removeValue(forKey: effect.title)
+            #expect(listed == names, "\(effect.title)")
+        }
+        #expect(entries.isEmpty, "Unknown effects in the index: \(entries.keys.sorted())")
     }
 
     @Test func systemHelpMenuAndF1UseTheSameCommandWithoutADocument() throws {

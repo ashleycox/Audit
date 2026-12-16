@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Volume, filters and stereo effects</title>
@@ -10,26 +10,61 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
 <main>
-<h1 id="volume-filters-and-stereo-effects">Volume, filters and stereo effects</h1>
+<h1 id="volume-filters-and-stereo-effects"><a name="volume-filters-and-stereo-effects"></a>Volume, filters and stereo effects</h1>
 <nav class="topic-contents" aria-labelledby="topic-contents-heading">
   <p id="topic-contents-heading">On this page</p>
   <ul>
-    <li><a href="#effects-volume">Effects → Volume</a></li>
-    <li><a href="#effects-filter-and-effects-trim">Effects → Filter and Effects → Trim</a></li>
-    <li><a href="#effects-stereo">Effects → Stereo</a></li>
+    <li><a href="#clean-up-a-recording-with-effects-restoration">Clean up a recording with Effects → Restoration</a></li>
+    <li><a href="#effects-volume-and-fades">Effects → Volume and Fades</a></li>
+    <li><a href="#effects-filters-and-eq">Effects → Filters and EQ</a></li>
+    <li><a href="#effects-channels-and-stereo">Effects → Channels and Stereo</a></li>
   </ul>
 </nav>
-<h2 id="effects-volume">Effects → Volume</h2>
+<h2 id="clean-up-a-recording-with-effects-restoration"><a name="clean-up-a-recording-with-effects-restoration"></a>Clean up a recording with Effects → Restoration</h2>
+<p>Mark the problem passage with some clean audio on both sides. Select just the affected channels if necessary. Choose one of the five tools below in <strong>Effects → Restoration</strong>, then choose <strong>Preview</strong> and switch between <strong>Original</strong> and <strong>Processed</strong>. <strong>Play Difference</strong> lets you hear what the repair changes. If you hear parts of words or notes you want to keep, reduce the treatment or lower <strong>Restored audio (%)</strong>. This control blends the original at 0% with the full repair at 100%, the default.</p>
+<figure><a href="../images/restoration.png" class="screenshot-link" aria-label="View full size. Reconstruct Damaged Audio set to repair dropouts and clipped peaks, with separate thresholds, Advanced and Play Difference."><img src="../images/restoration.png" alt="Reconstruct Damaged Audio set to repair dropouts and clipped peaks, with separate thresholds, Advanced and Play Difference." loading="lazy" decoding="async" /></a></figure>
+<p>Leave <strong>Output difference only</strong> off to apply the repair. Turn it on only to keep the difference signal instead. The other preview button then reads <strong>Play Restored Audio</strong>. Click <strong>Apply to Audio</strong> and listen again at both ends. Undo and change the settings if the treatment is too strong.</p>
 <ul>
-<li><strong>Auto Gain</strong> follows changes in level. Set <strong>Target peak (dBFS)</strong> from −36 to 0. <strong>Maximum gain (dB)</strong> limits the boost from 0 to 60. <strong>Response time (ms)</strong> sets how fast the gain changes. <strong>Peak update interval (ms, zero for continuous)</strong> sets the measurement period. Use 0 to follow the signal at all times. <strong>Ignore levels below (dBFS)</strong> keeps very quiet sound from driving the gain up. While previewing, expand <strong>Preview gain by channel</strong> to see the measured gain. Try a small cap on the gain in an interview so the room tone stays low.</li>
-<li><strong>Shape Volume</strong> uses a curve across the marked time. Select a point and enter <strong>Position (%)</strong> and <strong>Gain (dB)</strong> (−160 to +24). Choose <strong>Linear amplitude</strong> or <strong>Linear decibels</strong> under <strong>Interpolation</strong>. To turn down a laugh, set a point at 0 dB on each side. Add points at the start and end of the loud part and lower them. Preview both edges.</li>
-<li><strong>Match Volume</strong> uses <strong>RMS target (dBFS)</strong>. RMS measures the average energy of the samples. Use <strong>Measure RMS</strong> to read it. <strong>Loudness</strong> measures with frequency weights and gates. Set <strong>Integrated loudness target (LUFS)</strong>. <strong>Measure Loudness and Range</strong> reads integrated loudness and range if there is enough sound. Loudness needs at least 400 ms of audio to apply. Both effects take targets from −60 to 0. Expand <strong>Channel readings and predicted peaks</strong> to check each channel at the chosen gain.</li>
-<li>In both matching effects, set <strong>Maximum sample peak (dBFS)</strong> from −24 to 0. Under <strong>Peak handling</strong>, choose <strong>Reduce gain to stay below ceiling</strong> if headroom matters most. You may end up below the target loudness. <strong>Allow peaks above ceiling</strong> uses the full gain. <strong>Abort if ceiling is exceeded</strong> leaves the sound as it was if the gain would exceed the ceiling. The ceiling measures sample peaks. To match speakers, measure each and apply the same loudness target with headroom. Then listen to the join.</li>
+<li><strong>Adaptive Noise Reduction</strong> follows a changing background without a separate noise sample. <strong>Noise tracking time (s)</strong> starts at 1.2. Shorter times follow changes faster but can dull sustained notes. <strong>Noise estimate (%)</strong> starts at 100. Lower it to protect quiet detail. <strong>Maximum reduction (dB)</strong> limits the cut to 12 dB by default.</li>
+<li><strong>Remove Hum</strong> cuts a fundamental frequency and its harmonics. Start with <strong>50 Hz mains</strong> or <strong>60 Hz mains</strong>. Adjust <strong>Fundamental (Hz)</strong> if the pitch drifts from the nominal frequency. <strong>Harmonics including fundamental</strong> starts at 6. Set it to 1 for a single tone. Widen <strong>Notch width (Hz)</strong> from 3 only as far as necessary. Wider notches also remove more of the surrounding sound.</li>
+<li><strong>Reduce Reverb</strong> turns down lingering reflections. Match <strong>Room decay (ms)</strong> to the time it takes sound to die away, starting at 600. Increase <strong>Protect early sound (ms)</strong> from 40 if the starts of words sound thin. <strong>Maximum reduction (dB)</strong> starts at 12.</li>
+<li><strong>Remove Mouth Clicks</strong> finds short, sharp changes against the surrounding speech. <strong>Click to background ratio</strong> starts at 8. Raise it to leave more consonants alone. Lower <strong>Minimum click level (dBFS)</strong> from −42 to catch quieter clicks. <strong>Maximum click length (ms)</strong> starts at 2.</li>
+<li><strong>Reconstruct Damaged Audio</strong> estimates missing samples from the sound on either side. Under <strong>Repair</strong>, choose <strong>Dropouts and clipped peaks</strong>, <strong>Dropouts</strong> or <strong>Clipped peaks</strong>. The relevant thresholds appear for each choice. <strong>Dropout ceiling (dBFS)</strong> starts at −90 and <strong>Clipping threshold (dBFS)</strong> at −0.1. <strong>Maximum damage length (ms)</strong> starts at 8. Longer gaps, isolated zero crossings and defects without surrounding samples stay as they are. Check the repaired peaks before export.</li>
 </ul>
-<h2 id="effects-filter-and-effects-trim">Effects → Filter and Effects → Trim</h2>
+<h2 id="effects-volume-and-fades"><a name="effects-volume-and-fades"></a>Effects → Volume and Fades</h2>
 <ul>
 <li>
-<p><strong>Equalizer</strong> cuts or boosts bands. Choose <strong>Equalizer layout</strong>. Ten bands use 31, 62, 125, 250, 500, 1,000, 2,000, 4,000, 8,000 and 16,000 Hz, each with ±18 dB of gain. Seven bands use 60, 150, 400, 1,000, 2,400, 6,000 and 15,000 Hz, each from −48 to +24 dB. <strong>Master gain (dB)</strong> sets the level of the whole result. For a boomy voice, cut one low band a little. Use Switch A/B with matched loudness before you change another band.</p>
+<p><strong>Auto Gain</strong> follows changes in level. Set <strong>Target peak (dBFS)</strong> from −36 to 0. <strong>Maximum gain (dB)</strong> limits the boost from 0 to 60. <strong>Response time (ms)</strong> sets how fast the gain changes. <strong>Peak update interval (ms, zero for continuous)</strong> sets the measurement period. Use 0 to follow the signal at all times. <strong>Ignore levels below (dBFS)</strong> keeps very quiet sound from driving the gain up. While previewing, expand <strong>Preview gain by channel</strong> to see the measured gain. Try a small cap on the gain in an interview so the room tone stays low.</p>
+</li>
+<li>
+<p><strong>Shape Volume</strong> uses a curve across the marked time. Select a point and enter <strong>Position (%)</strong> and <strong>Gain (dB)</strong> (−160 to +24). Choose <strong>Linear amplitude</strong> or <strong>Linear decibels</strong> under <strong>Interpolation</strong>. To turn down a laugh, set a point at 0 dB on each side. Add points at the start and end of the loud part and lower them. Preview both edges.</p>
+</li>
+<li>
+<p><strong>Match Volume</strong> sets an <strong>RMS target (dBFS)</strong> from −60 to 0 (default −18). Under <strong>RMS measurement</strong>, choose <strong>All samples</strong> to include pauses. This is the default. <strong>Exclude windows below −44 dBFS</strong> omits quiet 50 ms windows. A partial final window contributes only the samples it contains. Click <strong>Measure RMS</strong> after changing the setting. The prediction and applied gain use the same measurement.</p>
+<figure><a href="../images/match-volume.png" class="screenshot-link" aria-label="View full size. Match Volume with the RMS measurement menu, target, peak ceiling and Measure RMS button."><img src="../images/match-volume.png" alt="Match Volume with the RMS measurement menu, target, peak ceiling and Measure RMS button." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p><strong>Loudness</strong> sets an <strong>Integrated loudness target (LUFS)</strong> from −60 to 0 (default −23). This measurement uses frequency weighting and gating. For a labelled multichannel programme, AUdit weights the surround channels and excludes the low-frequency effects (LFE) channel. It measures a solo channel on its own. Click <strong>Measure Loudness and Range</strong> to check the results. Applying the effect requires at least 400 ms of audio.</p>
+</li>
+</ul>
+<h3 id="keep-peaks-under-control"><a name="keep-peaks-under-control"></a>Keep peaks under control</h3>
+<p>In either effect, expand <strong>Channel readings and predicted peaks</strong> to check the result at the chosen gain. Set <strong>Maximum sample peak (dBFS)</strong> from −24 to 0. This ceiling applies to sample peaks. Choose how to handle an overshoot under <strong>Peak handling</strong>.</p>
+<ul>
+<li>
+<p><strong>Reduce gain to stay below ceiling</strong> protects headroom. The result may fall short of the target.</p>
+</li>
+<li>
+<p><strong>Allow peaks above ceiling</strong> applies the full gain.</p>
+</li>
+<li>
+<p><strong>Abort if ceiling is exceeded</strong> leaves the audio unchanged if the predicted gain would take a peak above the ceiling.</p>
+</li>
+</ul>
+<p>To match two speakers, measure each passage separately, apply the same loudness target with enough headroom, then listen across the join.</p>
+<h2 id="effects-filters-and-eq"><a name="effects-filters-and-eq"></a>Effects → Filters and EQ</h2>
+<ul>
+<li>
+<p><strong>Equalizer</strong> cuts or boosts bands. Choose <strong>Equalizer layout</strong>. Ten bands use 31, 62, 125, 250, 500, 1,000, 2,000, 4,000, 8,000 and 16,000 Hz, each with ±18 dB of gain. Seven bands use 60, 150, 400, 1,000, 2,400, 6,000 and 15,000 Hz, each from −48 to +24 dB. <strong>Master gain (dB)</strong> sets the level of the whole result. For a boomy voice, cut one low band a little. Turn on <strong>Match loudness</strong> and compare <strong>Original</strong> with <strong>Processed</strong> before changing another band.</p>
 <figure><a href="../images/equalizer.png" class="screenshot-link" aria-label="View full size. Equalizer with Ten bands selected and controls for inspecting gain and comparing frequency bands."><img src="../images/equalizer.png" alt="Equalizer with Ten bands selected and controls for inspecting gain and comparing frequency bands." loading="lazy" decoding="async" /></a></figure>
 </li>
 <li>
@@ -40,26 +75,32 @@
 <p><strong>Bandpass</strong> keeps sound in a band and cuts the rest. <strong>Bandstop</strong> cuts the sound in the band. Set <strong>Centre frequency (Hz)</strong> and <strong>Q</strong> to place and size it. To set the edges, turn on <strong>Set lower and upper frequencies</strong>. Enter <strong>Lower frequency (Hz)</strong> then <strong>Upper frequency (Hz)</strong>. These edges are 3 dB down. Keep them below half the sample rate. Set <strong>Filter stages</strong> from 1 to 15 for steeper edges. <strong>Sweep frequency range</strong> adds <strong>Final lower frequency (Hz)</strong> and <strong>Final upper frequency (Hz)</strong>. The band moves from the first pair to the last across the range.</p>
 </li>
 <li>
-<p><strong>Spectrum Filter</strong> uses <strong>Frequency (Hz)</strong> and <strong>Gain (dB)</strong> points, with gain from −100 to +30. <strong>Master gain (dB)</strong> shifts the full curve. <strong>FFT window (samples)</strong> and <strong>Window overlap</strong> set the analysis detail. To change the curve as audio plays, turn on <strong>Change filter shape over time</strong>. Choose a <strong>Filter keyframe</strong> and edit its curve. <strong>Add Keyframe</strong> puts one between its neighbours. <strong>Keyframe position (%)</strong> moves a keyframe between the ends. <strong>Remove Keyframe</strong> removes it. Start and end stay at 0% and 100%. Use <strong>Reset Invalid Keyframes</strong> if the saved data cannot be used.</p>
+<p><strong>Spectrum Filter</strong> uses <strong>Frequency (Hz)</strong> and <strong>Gain (dB)</strong> points, with gain from −100 to +30. <strong>Master gain (dB)</strong> shifts the full curve. <strong>FFT window (samples)</strong> and <strong>Window overlap</strong> set the analysis detail. To change the curve as audio plays, turn on <strong>Change filter shape over time</strong>. Choose a <strong>Filter keyframe</strong> and edit its curve. <strong>Add Keyframe</strong> puts one between its neighbours. Type <strong>Keyframe position (%)</strong> to move a keyframe between its neighbours. Its reset arrow places it halfway between them. <strong>Remove Keyframe</strong> removes it. Start and end stay at 0% and 100%. Use <strong>Reset Invalid Keyframes</strong> if the saved data cannot be used.</p>
 </li>
 <li>
-<p><strong>Pop/Click</strong> uses nearby samples to fix short spikes. <strong>Impulse threshold (dBFS)</strong> (−100 to −3) sets how far the spike must be from its neighbours. <strong>Tolerance (%)</strong> (100–10,000) compares the spike with nearby changes. A lower value can fix smaller spikes and can change sharp notes. Mark a short test, use A/B, then treat more of the sound if words and sharp notes stay clear.</p>
+<p><strong>Effects → Restoration → Pop/Click…</strong> uses nearby samples to fix short spikes. <strong>Impulse threshold (dBFS)</strong> (−100 to −3) sets how far the spike must be from its neighbours. <strong>Tolerance (%)</strong> (100–10,000) compares the spike with nearby changes. A lower value can fix smaller spikes and can change sharp notes. Mark a short test, use A/B, then treat more of the sound if words and sharp notes stay clear.</p>
 </li>
 <li>
 <p><strong>Smoother</strong> averages each sample with its neighbours. Set <strong>Samples on each side</strong> from 1 to 128. Turn on <strong>Set exact filter length</strong> to set <strong>Filter length (samples)</strong> from 1 to 256. A longer span takes out more high-frequency detail. <strong>Output gain (dB)</strong> sets the level after the filter.</p>
 </li>
 <li>
-<p><strong>Silence Reduction</strong> makes quiet gaps shorter. Set <strong>Silence threshold (dBFS)</strong> from −100 to −10. <strong>Minimum silence (s)</strong> (0.001–30) sets which gaps to change. <strong>Maximum silence to keep (s)</strong> (0–10) caps the part to keep. <strong>Silence to retain (%)</strong> caps it as a share of the gap. The smaller cap wins. Under <strong>Join reduced silences</strong>, choose <strong>Short crossfade</strong> (up to 100 ms), <strong>Full crossfade</strong> across the silence you keep or <strong>Direct join</strong>. For gaps of at least one second, try 1, 0.4 and 100% to keep up to 0.4 seconds. Preview a breath and a pause you meant to leave.</p>
+<p><strong>Effects → Silence → Silence Reduction…</strong> shortens quiet gaps. Set <strong>Silence threshold (dBFS)</strong> from −100 to −10 and <strong>Minimum silence (s)</strong> from 0.001 to 30. AUdit keeps the shorter of <strong>Maximum silence to keep (s)</strong> (0–10) and <strong>Silence to retain (%)</strong> of the original gap. To shorten gaps of a second or more to 0.4 seconds, use 1 s, 0.4 s and 100% respectively. Under <strong>Join reduced silences</strong>, choose <strong>Short crossfade</strong> (up to 100 ms), <strong>Full crossfade</strong> across the retained silence or <strong>Direct join</strong>. Listen to a breath and an intentional pause before applying.</p>
 </li>
 <li>
-<p><strong>Effects → Trim → Trim Silence</strong> takes quiet sound off the edges of the marked range. Set <strong>Silence threshold (dBFS)</strong>. Under <strong>Trim edges → Both</strong>, <strong>Leading only</strong> or <strong>Trailing only</strong>, choose which ends to trim. Set <strong>Padding to retain at each end (s)</strong> from 0 to 10. A low threshold and a little padding can keep a soft first sound or a reverb tail. Trim keeps pauses in the middle.</p>
+<p><strong>Effects → Silence → Trim Silence…</strong> removes quiet audio at the ends of a selection. Set <strong>Silence threshold (dBFS)</strong>. Under <strong>Trim edges</strong>, choose <strong>Both</strong>, <strong>Leading only</strong> or <strong>Trailing only</strong>. Set <strong>Padding to retain at each end (s)</strong> from 0 to 10. A low threshold and a little padding help preserve a soft opening or a reverb tail. Pauses within the selection stay intact.</p>
 </li>
 </ul>
-<h2 id="effects-stereo">Effects → Stereo</h2>
+<h2 id="effects-channels-and-stereo"><a name="effects-channels-and-stereo"></a>Effects → Channels and Stereo</h2>
 <ul>
-<li><strong>Channel Mixer</strong> has four routes from −100 to +100%. <strong>Left input to left output</strong> and <strong>Right input to right output</strong> pass each side at 100% by default. <strong>Right input to left output</strong> and <strong>Left input to right output</strong> mix across. Set 0 to mute a route or a negative value to flip its polarity. To swap the sides, set both straight routes to 0 and both cross routes to 100. To put the same mono mix on both sides, set each route to 50. The result stays stereo.</li>
-<li><strong>Stereo Center</strong> changes the shared sound with <strong>Centre gain (dB)</strong>. <strong>Left side gain (dB)</strong> and <strong>Right side gain (dB)</strong> change the sounds split off from the centre. Set <strong>From (Hz)</strong> below <strong>To (Hz)</strong>. The FFT window and overlap set frequency detail. Try lowering the centre in the speech band and listen to the change in both voice and music.</li>
-<li><strong>MaxMatch</strong> matches left and right RMS where both have sound. It then raises or lowers their shared peak to full scale. A silent side stays silent. There are no settings. Use Change Volume or Peak Normalise after it to leave headroom.</li>
+<li>
+<p><strong>Channel Mixer</strong> has four routes from −100 to +100%. <strong>Left input to left output</strong> and <strong>Right input to right output</strong> pass each side at 100% by default. <strong>Right input to left output</strong> and <strong>Left input to right output</strong> mix across. Set 0 to mute a route or a negative value to flip its polarity. To swap the sides, set both straight routes to 0 and both cross routes to 100. To put the same mono mix on both sides, set each route to 50. The result stays stereo.</p>
+</li>
+<li>
+<p><strong>Stereo Center</strong> changes the shared sound with <strong>Centre gain (dB)</strong>. <strong>Left side gain (dB)</strong> and <strong>Right side gain (dB)</strong> change the sounds split off from the centre. Set <strong>From (Hz)</strong> below <strong>To (Hz)</strong>. The FFT window and overlap set frequency detail. Try lowering the centre in the speech band and listen to the change in both voice and music.</p>
+</li>
+<li>
+<p><strong>MaxMatch</strong> matches left and right RMS where both have sound. It then raises or lowers their shared peak to full scale. A silent side stays silent. There are no settings. Use Change Volume or Peak Normalise after it to leave headroom.</p>
+</li>
 </ul>
 </main>
 </body>

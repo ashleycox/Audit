@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Processing effects</title>
@@ -10,7 +10,7 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
 <main>
-<h1 id="processing-effects">Processing effects</h1>
+<h1 id="processing-effects"><a name="processing-effects"></a>Processing effects</h1>
 <nav class="topic-contents" aria-labelledby="topic-contents-heading">
   <p id="topic-contents-heading">On this page</p>
   <ul>
@@ -19,15 +19,17 @@
     <li><a href="#voice-modulation-and-spectral-effects">Voice, modulation and spectral effects</a></li>
   </ul>
 </nav>
-<p>Mark the passage, then choose <strong>Effects → Processing</strong>. Effects with controls can have presets.</p>
-<h2 id="level-and-channel-processing">Level and channel processing</h2>
+<p>Mark the passage. Open <strong>Effects</strong>, or press <strong>Command+Shift+P</strong> and type the effect’s name. Effects with controls can have presets.</p>
+<h2 id="level-and-channel-processing"><a name="level-and-channel-processing"></a>Level and channel processing</h2>
+<p>Open <strong>Effects → Dynamics</strong> for compression, expansion and limiting. For <strong>Multichannel Mixer</strong> or <strong>Offset</strong>, use <strong>Effects → Channels and Stereo</strong>. For <strong>Interpolate</strong>, use <strong>Effects → Restoration</strong>.</p>
 <ul>
 <li>
 <p><strong>Dynamics</strong> uses a curve to map input samples to output samples. Set <strong>Input amplitude (%)</strong> and <strong>Output amplitude (%)</strong> from −100 to +100 at each point. A straight diagonal passes the sound as it is. Flatten the outside parts to soften peaks. Keep zero input at zero output to avoid a DC offset.</p>
 </li>
 <li>
-<p><strong>Compressor/Expander</strong> has four <strong>Mode</strong> choices. <strong>Ratio above threshold</strong> acts on sound above <strong>Threshold (dBFS)</strong>. Set <strong>Ratio (below 1 expands)</strong> from 0.25 to 20. It uses Compressor’s <strong>Knee (dB)</strong> and <strong>Detector</strong> options. <strong>Multiply loud audio</strong> and <strong>Multiply quiet audio</strong> apply <strong>Threshold multiplier (dB)</strong> to the chosen side of the threshold. In those two modes, use <strong>Anticipate attack</strong> to look ahead and <strong>Smooth gain changes</strong> for softer transitions.</p>
-<p>In all three modes, set <strong>Attack (ms)</strong> and <strong>Release (ms)</strong> for the timing. <strong>Output gain (dB)</strong> sets the level of the processed sound. Use <strong>Processed mix (%)</strong> to blend in the original. <strong>Sample peak limiter</strong> caps samples at <strong>Threshold (dBFS)</strong>. <strong>Release (ms)</strong> sets the recovery. Set 0 to update the gain at each frame. The <strong>Hard limit at -6dB</strong> preset caps peaks at −6 dBFS. In any mode, use <strong>Process channels independently</strong> for separate gain per channel. Keep them linked to hold their balance.</p>
+<p><strong>Compressor/Expander</strong> offers four choices under <strong>Mode</strong>. <strong>Ratio above threshold</strong> acts above <strong>Threshold (dBFS)</strong>. Set <strong>Ratio (below 1 expands)</strong> from 0.25 to 20. The <strong>Knee (dB)</strong> and <strong>Detector</strong> controls work as in <a href="more-effects.html#compressor">Compressor</a>. <strong>Multiply loud audio</strong> and <strong>Multiply quiet audio</strong> apply <strong>Threshold multiplier (dB)</strong> above or below the threshold respectively. In these two modes, <strong>Anticipate attack</strong> looks ahead and <strong>Smooth gain changes</strong> softens transitions.</p>
+<p>In the first three modes, <strong>Attack (ms)</strong> and <strong>Release (ms)</strong> control timing. Use <strong>Output gain (dB)</strong> to adjust the processed level and <strong>Processed mix (%)</strong> to blend in the original.</p>
+<p>The fourth mode, <strong>Sample peak limiter</strong>, caps samples at <strong>Threshold (dBFS)</strong>. <strong>Release (ms)</strong> sets the recovery time. Set 0 to update the gain at every frame. The <strong>Hard limit at -6dB</strong> preset caps peaks at −6 dBFS. In all four modes, <strong>Process channels independently</strong> gives each channel separate gain. Leave the channels linked to preserve their balance.</p>
 </li>
 <li>
 <p><strong>Multiband Compressor</strong> splits the sound. Set <strong>Number of bands</strong> to <strong>Three</strong> or <strong>Four</strong>. A crossover divides two bands. Enter <strong>Lower crossover (Hz)</strong>, <strong>Middle crossover (Hz)</strong> and, for four bands, <strong>Upper crossover (Hz)</strong> in ascending order. <strong>Synchronize band settings</strong> copies changes to the same controls in other bands. <strong>Process channels independently</strong> separates their detectors. Set <strong>Shared attack (ms)</strong> and <strong>Shared release (ms)</strong> to time all bands. Turn on <strong>Individual band timing</strong> to set each one. <strong>Processed mix (%)</strong> starts at 100%. Lower it to keep more of the input dynamics at the same crossover phase.</p>
@@ -40,16 +42,17 @@
 <p><strong>Offset</strong> adds a fixed value to each sample. Set <strong>Shift (% of full scale)</strong> from −100% to +100% for all channels. Turn on <strong>Set each channel independently</strong> for separate shifts. <strong>Scan Offset</strong> measures each channel’s mean and fills in an equal shift in the other direction. Check the fields. Then preview and apply.</p>
 </li>
 <li>
-<p><strong>Interpolate</strong> draws a straight line from the first frame to the last in each selected channel. It has no settings. To fix one bad sample, select it with one good frame at each end. Preview and apply. All detail between the ends of the range will be replaced.</p>
+<p><strong>Interpolate</strong> replaces the samples between the first and last frames with a straight line in each selected channel. To repair one bad sample, select it with one good frame on either side. Preview before you apply the repair. All detail between those good frames will be lost.</p>
 </li>
 </ul>
-<h2 id="time-pitch-and-rate">Time, pitch and rate</h2>
+<h2 id="time-pitch-and-rate"><a name="time-pitch-and-rate"></a>Time, pitch and rate</h2>
+<p>Open <strong>Effects → Time and Pitch</strong> for <strong>Playback Rate</strong>, <strong>Resample</strong>, <strong>Pitch</strong> and <strong>Time</strong>. For <strong>Doppler</strong>, use <strong>Effects → Delay and Modulation</strong>.</p>
 <ul>
 <li>
 <p><strong>Playback Rate</strong> changes the rate used to play the same samples. Set <strong>Interpret samples at (Hz)</strong> from 8,000 to 384,000. A higher rate plays them faster and at a higher pitch. Use it to fix a file with the wrong rate.</p>
 </li>
 <li>
-<p><strong>Resample</strong> sets a new <strong>Output sample rate (Hz)</strong> from 8,000 to 384,000. It works out new samples to keep the timing and pitch. Both effects change the whole waveform. To set a rate just for export, use <strong>Encoder Settings…</strong>.</p>
+<p><strong>Resample</strong> calculates new samples at the <strong>Output sample rate (Hz)</strong> you choose (8,000–384,000 Hz) while preserving timing and pitch. Like <strong>Playback Rate</strong>, it changes the entire waveform. To change the rate only for export, use <strong>Encoder Settings…</strong>.</p>
 </li>
 <li>
 <p><strong>Pitch</strong> offers <strong>Semitones and cents</strong> or <strong>Percentage</strong> under <strong>Set pitch by</strong>. Set <strong>Pitch shift (semitones)</strong> from −24 to +24 and <strong>Fine tune (cents)</strong> from −100 to +100. There are 100 cents in a semitone. For a ratio, set <strong>Pitch scale (%)</strong> from 25 to 400. At 200 the pitch doubles. Turn on <strong>Preserve tempo</strong> to hold the length. With it on, <strong>Use adjustable FFT synthesis</strong> shows the FFT window and overlap. With Preserve tempo off, the length also changes.</p>
@@ -63,7 +66,8 @@
 <p><strong>Doppler</strong> changes pitch and speed together over time. Set each <strong>Position (%)</strong> in the source and <strong>Speed (%)</strong> from 25 to 200. A speed above 100 raises pitch and takes less time to play those samples. To hear an approach and retreat, start fast and finish slow. The new length can differ from the source.</p>
 </li>
 </ul>
-<h2 id="voice-modulation-and-spectral-effects">Voice, modulation and spectral effects</h2>
+<h2 id="voice-modulation-and-spectral-effects"><a name="voice-modulation-and-spectral-effects"></a>Voice, modulation and spectral effects</h2>
+<p>Open <strong>Effects → Voice and Censoring</strong> for <strong>Voice Over</strong> and <strong>Censor Tone</strong>. For <strong>Mechanize</strong> or <strong>Flanger</strong>, use <strong>Effects → Delay and Modulation</strong>. For <strong>Frequency Blend</strong>, use <strong>Effects → Filters and EQ</strong>.</p>
 <ul>
 <li><strong>Voice Over</strong> mixes the clipboard with the marked background. Copy the speech and mark the background where the voice should start. Open the effect. <strong>Background level under voice (dB)</strong> sets how far the music drops. <strong>Foreground gain (dB)</strong> sets the voice level. <strong>Foreground silence threshold (dBFS)</strong> helps tell a word from room tone. <strong>Fade background down (s)</strong> and <strong>Fade background up (s)</strong> set the ramps. <strong>Silence allowed (s)</strong> keeps the music down during short gaps. If the voice runs longer, the result grows to fit. Use separate tracks if you plan to change the mix later.</li>
 <li><strong>Censor Tone</strong> masks or replaces a passage. Under <strong>Censor source</strong>, choose <strong>Tone</strong>, <strong>Buzz</strong>, <strong>Siren</strong>, <strong>Static</strong>, <strong>Gibberish</strong> (scrambled source), <strong>Clipboard</strong>, <strong>Ding</strong> or <strong>Ding dong</strong>. Tone, Buzz and Siren use <strong>Tone frequency (Hz)</strong> from 40 to 8,000 and below half the sample rate. Clipboard repeats the copied sound as needed. <strong>Censor level (dB)</strong> and <strong>Original level (dB)</strong> set the blend. <strong>Transition (ms)</strong> blends at the edges. To hide a word, mark the full word and set the original level to −160 dB. Preview both edges, since the blend can keep some of the word.</li>

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Start a Quick Recording</title>
@@ -10,28 +10,50 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#record-audio">Record audio</a></nav>
 <main>
-<h1 id="start-a-quick-recording">Start a Quick Recording</h1>
+<h1 id="start-a-quick-recording"><a name="start-a-quick-recording"></a>Start a Quick Recording</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#choose-another-input-or-sample-rate">Choose another input or sample rate</a></li>
+    <li><a href="#schedule-a-take-or-keep-the-start-of-a-word">Schedule a take or keep the start of a word</a></li>
+  </ul>
+</nav>
+<p>To record a new sound, press <strong>Command+Shift+R</strong> or choose <strong>Transport → Quick Recording → Quick Record</strong>. You can also choose <strong>Quick Record</strong> from AUdit’s Dock menu. Allow microphone access if prompted. Recording starts as soon as the input is ready.</p>
+<p>With no preset, AUdit uses the sound input selected in <strong>System Settings → Sound</strong> at the device’s current sample rate. A single input records in mono. With two or more inputs, AUdit records channels 1 and 2 as a stereo pair. This leaves your preferred waveform and dictation inputs unchanged.</p>
+<figure><a href="../images/quick-recording-first.png" class="screenshot-link" aria-label="View full size. Quick Recording before you save a preset, with the Mac sound input and the Quick Record button."><img src="../images/quick-recording-first.png" alt="Quick Recording before you save a preset, with the Mac sound input and the Quick Record button." loading="lazy" decoding="async" /></a></figure>
 <ol>
-<li>
-<p>Choose <strong>Controls → Quick Recording → Recording Presets…</strong>. You can also click <strong>Recording Presets…</strong> in the Quick Recording window. Both open <strong>Settings → Recording</strong>. Choose <strong>New Preset…</strong> and fill in <strong>Name</strong>, <strong>Input</strong>, <strong>First channel</strong> and <strong>Sample rate</strong>. To use two adjacent inputs, turn on <strong>Record stereo pair</strong>. To see an app in the input list, first play sound in it. Choose <strong>Create Preset</strong>.</p>
-<figure><a href="../images/settings-recording.png" class="screenshot-link" aria-label="View full size. Recording settings with the Quick Recording group highlighted, including New Preset and the menu bar toggle."><img src="../images/settings-recording.png" alt="Recording settings with the Quick Recording group highlighted, including New Preset and the menu bar toggle." loading="lazy" decoding="async" /></a></figure>
-</li>
-<li>
-<p>If you have several presets, choose <strong>Default Quick Record preset</strong>. To change or remove one, select it there and choose <strong>Edit Preset…</strong> or <strong>Delete Preset…</strong>. Deleting a preset keeps its takes.</p>
-</li>
-<li>
-<p>Turn on <strong>Show AUdit Recording in the menu bar</strong>. While AUdit is open, click its status menu and choose <strong>Quick Record</strong>. You can also use the Dock menu or <strong>Controls → Quick Recording → Quick Record</strong>. Grant audio access if asked. It starts its own take with the preset’s input and rate. It starts as soon as the device is ready, with no count-in or pre-roll.</p>
-<figure><a href="../images/quick-recording.png" class="screenshot-link" aria-label="View full size. Quick Recording set to the Mac audio preset with Ready status and the Open Latest Take and Quick Record buttons."><img src="../images/quick-recording.png" alt="Quick Recording set to the Mac audio preset with Ready status and the Open Latest Take and Quick Record buttons." loading="lazy" decoding="async" /></a></figure>
-</li>
-<li>
-<p>Reopen the status menu to check the name, input, state and time. Use <strong>Pause Recording</strong> or <strong>Resume Recording</strong> to stop or start writing. <strong>Set Recording Marker</strong> marks the last frame. <strong>Stop Recording</strong> ends the take. <strong>Open Recording</strong> shows the same controls and the input peak in a window. You can close that window or switch apps while the take runs.</p>
-</li>
-<li>
-<p>Stop a Quick Recording to open a new sound with the markers you set. The raw take stays under <strong>Recorded Takes</strong>. Use <strong>Open Latest Take</strong> in the status, Dock or <strong>Controls → Quick Recording</strong> menu to open the latest completed take. If AUdit stopped while writing, check what it saved in <strong>Settings → Storage &amp; Recovery → Review Recoverable Takes…</strong>. If you quit AUdit, it finishes the active Quick Recording in the recording folder.</p>
-</li>
+<li>Open <strong>Transport → Quick Recording → Quick Recording…</strong> to check the input, elapsed time and peak level. If you use the menu bar item, choose <strong>Open Recording</strong> there. You can close the window or switch apps while you record.</li>
+<li>Use <strong>Pause Recording</strong> and <strong>Resume Recording</strong> to leave a passage out. Choose <strong>Set Recording Marker</strong> to mark the last recorded frame.</li>
+<li>Choose <strong>Stop Recording</strong>. AUdit opens the take in a new waveform with your markers in place. The original remains in <strong>Recorded Takes</strong>. To reopen it, choose <strong>Open Latest Take</strong> from the status menu, the Dock menu or <strong>Transport → Quick Recording</strong>. If AUdit reports a problem, choose <strong>Recording Problems</strong> in the Quick Recording window to review the latest take.</li>
 </ol>
+<h2 id="choose-another-input-or-sample-rate"><a name="choose-another-input-or-sample-rate"></a>Choose another input or sample rate</h2>
+<ol>
+<li>Choose <strong>Transport → Quick Recording → Recording Presets…</strong>. The <strong>Recording Presets…</strong> button in the recording window opens the same group, <strong>Settings → Recording → Quick Recording and triggers</strong>.</li>
+<li>Choose <strong>New Preset…</strong> and fill in <strong>Name</strong>, <strong>Input</strong>, <strong>First channel</strong> and <strong>Sample rate</strong>. To record two adjacent inputs, turn on <strong>Record stereo pair</strong>. To see an app in the input list, first play sound in it. Choose <strong>Create Preset</strong>.</li>
+<li>Choose the <strong>Default Quick Record preset</strong>. The keyboard command, Dock and status menu all use it. If that input is unavailable, reconnect it or select another preset. AUdit won’t switch to a different input during setup.</li>
+</ol>
+<figure><a href="../images/settings-recording.png" class="screenshot-link" aria-label="View full size. Quick Recording and triggers in Recording settings, with the menu bar option and controls to create, edit and delete presets."><img src="../images/settings-recording.png" alt="Quick Recording and triggers in Recording settings, with the menu bar option and controls to create, edit and delete presets." loading="lazy" decoding="async" /></a></figure>
+<p>Turn on <strong>Show AUdit Recording in the menu bar</strong> to start a take from another app. To rename, change or remove a preset, select it and choose <strong>Edit Preset…</strong> or <strong>Delete Preset…</strong>. Deleting a preset keeps its takes. With no presets left, the next Quick Record uses the Mac’s sound input again.</p>
+<figure><a href="../images/quick-recording.png" class="screenshot-link" aria-label="View full size. Quick Recording set to the Interview preset with Ready status and the Open Latest Take and Quick Record buttons."><img src="../images/quick-recording.png" alt="Quick Recording set to the Interview preset with Ready status and the Open Latest Take and Quick Record buttons." loading="lazy" decoding="async" /></a></figure>
+<p>Quitting AUdit finishes the active Quick Recording in the recording folder. After an interruption, check <strong>Settings → General → Recovery → Review Recoverable Takes…</strong> for any audio AUdit was able to save.</p>
 <p>For a document take, <strong>Open Recording</strong> returns to its editor. Waveform and dictation takes offer Pause and Resume. Project takes offer Stop so they stay in time with the backing tracks. Document takes offer <strong>Set Recording Marker</strong> when they have live caption history.</p>
-<p>Choose <strong>Quick Recording…</strong> under <strong>Controls → Quick Recording</strong> to show the controls in a window. Assign keys to its actions in <strong>Keyboard Shortcuts…</strong>.</p>
+<p>To assign shortcuts to the recording controls, search for <strong>Quick Recording</strong> in <strong>Keyboard Shortcuts…</strong>.</p>
+<h2 id="schedule-a-take-or-keep-the-start-of-a-word"><a name="schedule-a-take-or-keep-the-start-of-a-word"></a>Schedule a take or keep the start of a word</h2>
+<p>First <a href="#choose-another-input-or-sample-rate">choose a recording preset</a>. Open <strong>Transport → Quick Recording → Quick Recording…</strong> and expand <strong>Recording Options</strong>. Use the button in this window to start a scheduled or triggered take. <strong>Quick Record</strong> in the Dock or a menu always starts immediately.</p>
+<p>A preset can suggest <strong>When I start writing</strong> or <strong>At input level</strong>. When you create or edit it, turn on <strong>Suggest a trigger and history</strong> and set <strong>Suggested trigger</strong>, <strong>Suggested threshold (dBFS)</strong> for a level trigger, and <strong>Suggested history (seconds)</strong>. These use the same limits and starting values as the recording window. Choose <strong>Load Trigger</strong> there to use the suggestion. It never schedules a start or sets a stop time. <strong>Quick Record</strong> from the menu, Dock or a shortcut still starts immediately.</p>
+<ol>
+<li>To divide the take, choose <strong>Split take files</strong> and set the <a href="audio-devices-recording-defaults-and-recovery.html#find-a-take-or-direct-storage-to-another-drive">duration or file size</a>. This choice applies to future recordings. Set <strong>Write audio</strong> to <strong>Immediately</strong> (the default), <strong>When I start writing</strong> or <strong>At input level</strong>. For a level trigger, set <strong>Threshold in dBFS</strong> between −96 and 0. The default is −36. Either channel of the selected stereo pair can trigger recording. Other inputs on the interface cannot.</li>
+<li>For a manual or level trigger, set <strong>Keep preceding seconds</strong> from 0 to 10. The default is 2 seconds. Once the input opens, AUdit keeps this much recent audio in memory so you can capture the start of a word. If AUdit reports that the buffer would exceed 256 MB, reduce this setting.</li>
+<li>To open the input later, turn on <strong>Schedule input</strong> and use <strong>Start input</strong> to choose a future date and time, to the nearest minute. Keep AUdit running and the Mac awake. Allow time for device setup and any permission prompts. If the event has a fixed start time, schedule the input early and use a trigger. AUdit can only retain sound it has already received.</li>
+<li>To stop automatically, turn on <strong>Limit take to seconds</strong>. Set <strong>Maximum seconds</strong> between 0.01 and 604,800 (seven days). The default is 60. The limit includes audio retained before the trigger and excludes pauses. For a short take, AUdit shortens the retained audio to leave room for at least the triggering sample.</li>
+<li>Click <strong>Schedule</strong>, <strong>Arm Input</strong> or <strong>Quick Record</strong>, depending on your settings. Check <strong>Status</strong>. <strong>Scheduled</strong> means the input will open at the chosen time. <strong>Armed</strong> means the input is open and waiting for <strong>Write Now</strong>. At <strong>Waiting for level</strong>, recording begins when the signal reaches the threshold or you choose <strong>Write Now</strong>. The peak meter works while the input is open.</li>
+<li>When the status changes to <strong>Recording</strong>, AUdit is saving audio. Once triggered, recording continues through quiet passages. You can pause, resume or add a marker. <strong>Stop Recording</strong> discards the buffer if you stop before the trigger. After the trigger, it finishes the take. The next take defaults to immediate recording with no time limit.</li>
+</ol>
+<figure><a href="../images/armed-recording.png" class="screenshot-link" aria-label="View full size. Quick Recording set to start at a chosen input level and stop after 60 seconds."><img src="../images/armed-recording.png" alt="Quick Recording set to start at a chosen input level and stop after 60 seconds." loading="lazy" decoding="async" /></a></figure>
+<p>If a value is outside its range, correct the field next to the warning. The start button becomes available once the settings are valid. To record without a time limit, turn off <strong>Limit take to seconds</strong>.</p>
+<figure><a href="../images/quick-recording-limit.png" class="screenshot-link" aria-label="View full size. Quick Recording shows the range of valid limits under a zero value. Quick Record is unavailable."><img src="../images/quick-recording-limit.png" alt="Quick Recording shows the range of valid limits under a zero value. Quick Record is unavailable." loading="lazy" decoding="async" /></a></figure>
+<p>While you wait for a signal, check the input meter. Click <strong>Write Now</strong> to start recording before the sound reaches the threshold.</p>
+<figure><a href="../images/recording-waiting.png" class="screenshot-link" aria-label="View full size. Quick Recording waiting for a level trigger, with two seconds of preceding audio and Write Now above the input meter."><img src="../images/recording-waiting.png" alt="Quick Recording waiting for a level trigger, with two seconds of preceding audio and Write Now above the input meter." loading="lazy" decoding="async" /></a></figure>
 </main>
 </body>
 </html>

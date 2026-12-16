@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Browse and restore edit history</title>
@@ -10,26 +10,35 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#edit-a-waveform">Edit a waveform</a></nav>
 <main>
-<h1 id="browse-and-restore-edit-history">Browse and restore edit history</h1>
-<p>Choose <strong>Edit → Undo History…</strong> in an open sound or project. The <strong>Edits</strong> list shows each edit and its time, newest first. <strong>Starting State</strong> is the sound before the first edit. <strong>Current</strong> marks what’s in the editor, and <strong>Saved</strong> marks the last saved version if it’s still in the list. Choose an <strong>Undo</strong> row to go back or a <strong>Redo</strong> row to go forward.</p>
+<h1 id="browse-and-restore-edit-history"><a name="browse-and-restore-edit-history"></a>Browse and restore edit history</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#resume-a-waveform-session">Resume a waveform session</a></li>
+  </ul>
+</nav>
+<p>Choose <strong>Edit → Undo History…</strong>. The <strong>Edits</strong> list shows the most recent change first. <strong>Starting State</strong> is the document before the first edit. <strong>Current</strong> identifies the version in the editor. <strong>Saved</strong> identifies the last saved version if it’s still in the list. Select an <strong>Undo</strong> row to go back or a <strong>Redo</strong> row to go forward.</p>
 <figure><a href="../images/history.png" class="screenshot-link" aria-label="View full size. Undo History with a version selected and the playback and Restore Version controls under the waveform."><img src="../images/history.png" alt="Undo History with a version selected and the playback and Restore Version controls under the waveform." loading="lazy" decoding="async" /></a></figure>
 <ol>
-<li>
-<p>Type part of a name into <strong>Search Edits</strong> to narrow the list. Click a row or use the arrow keys when the list has focus. With VoiceOver, interact with the list to read the rows and their status. <strong>Show Current</strong> clears the search and picks the version in the editor.</p>
-</li>
-<li>
-<p>Compare <strong>Selected Version</strong> and <strong>Current Version</strong>. Both show the same time scale, the brackets, the preview range and a moving playhead. A stereo waveform shows two lanes, and a waveform with three or more channels shows them in one lane. A project can show up to eight lanes, with track names when there’s room. Larger projects share the lanes. A filled clip plays in the mix, an outline marks an inactive clip and a dashed line means the source file is missing.</p>
-<p>With VoiceOver, move from the version’s duration to its overview to read the channel or track count, playhead and any partial selection. When each track has its own lane, you can also read its name and whether it’s active.</p>
-</li>
-<li>
-<p>Click <strong>Play Selected</strong> and <strong>Play Current</strong> to hear the two versions. AUdit plays up to eight seconds in a partial selection or from the playhead. At the end of a file it starts a little earlier. Change <strong>Preview Start</strong> and check the times beside it to hear another spot. Switch versions while playing to keep your place if it fits the other version. Each project preview uses that version’s tracks, mix and inserts. Preview pauses the editor. Click <strong>Stop Preview</strong> or go to another window to stop.</p>
-</li>
-<li>
-<p>Check the number of undo or redo steps beside <strong>Restore Version</strong>. Click it to move to the chosen version. You can redo later steps until you make a new edit. <strong>Edit → Undo</strong> and <strong>Edit → Redo</strong> move one step at a time in the editor or in Undo History when focus is outside the search field. Finish any recording or processing first. If an open project is missing media, locate it before you preview or restore.</p>
-</li>
+<li>Type part of a name into <strong>Search Edits</strong> to narrow the list. Click a row or use the arrow keys when the list has focus. With VoiceOver, interact with the list to read the rows and their status. <strong>Show Current</strong> clears the search and picks the version in the editor.</li>
+<li>Compare <strong>Selected Version</strong> and <strong>Current Version</strong>. Both show the same time scale, the brackets, the preview range and a moving playhead. A stereo waveform shows two lanes, and a waveform with three or more channels shows them in one lane. A project can show up to eight lanes, with track names when there’s room. Larger projects share the lanes. A filled clip plays in the mix, an outline marks an inactive clip and a dashed line means the source file is missing.</li>
 </ol>
-<p>The list starts over when you reopen a document. When you have the version you want, return to the editor and use <strong>File → Save</strong>. Use <strong>Save As…</strong> or <strong>Save Project As…</strong> to keep a separate copy. Saving to an audio file writes the mix. Save as a project to keep the tracks and mark that version <strong>Saved</strong>.</p>
+<p>The summary under the two views describes the change from the current version to the selected one. Compare lengths, channel or track counts, markers and other differences here. When the sample rates match, a change in length also appears in frames.</p>
+<p>With VoiceOver, move from the version’s duration to its overview to read the channel or track count, playhead and any partial selection. When each track has its own lane, you can also read its name and whether it’s active.
+3. Choose <strong>Play Selected</strong> or <strong>Play Current</strong>. Both playheads follow the same clock. Switch versions during playback to compare the same moment. AUdit shows which version you’re hearing and warns if one ends before the end of the preview. Move <strong>Preview Start</strong> earlier if there’s no audio at that point. A preview lasts up to eight seconds in a partial selection or from the playhead. Near the end it starts a little earlier. Each project preview uses that version’s tracks, mix and inserts. Preview pauses the editor. Choose <strong>Stop Preview</strong> or go to another window to stop.
+4. To try an edit separately, choose <strong>Open Copy</strong>. The selected version opens in an unsaved document with its playhead and selection. Save it under a new name if you want to keep it. The original document and its history stay open.
+5. Check the number of undo or redo steps beside <strong>Restore Version</strong>. Click it to move to the chosen version. You can redo later steps until you make a new edit. <strong>Edit → Undo</strong> and <strong>Edit → Redo</strong> move one step at a time in the editor or in Undo History when focus is outside the search field. Finish any recording or processing first. If an open project is missing media, locate it before you preview or restore.</p>
+<p>By default, Undo History starts afresh when you reopen a document. To keep earlier versions in a project, press <strong>Shift+B</strong> to open <strong>Review Staged Edits</strong>. Use <strong>Save Version</strong> or turn on <strong>Keep the last 50 project edits</strong>, then save the project. See <a href="review-edits-by-ear.html#review-edits-by-ear">Review edits by ear</a>.</p>
+<p>When you have the version you want, return to the editor and choose <strong>File → Save</strong> (<strong>Save Mix</strong> if you’ve added tracks to an existing sound file). To keep a separate copy, use <strong>Save As…</strong> in a waveform, <strong>Save Mix or Project As…</strong> after adding tracks, or <strong>Save Project As…</strong> in a project. Saving to an audio file writes the mix. Save as a project to keep the tracks and mark that version <strong>Saved</strong>.</p>
 <p>Search for <strong>Undo History</strong> in <strong>Keyboard Shortcuts…</strong> to bind its menu item and controls. <strong>Search Edits — Focus</strong> takes you to the search box. <strong>Edits — Focus</strong> returns to the list. You can assign keys to focus or change the <strong>Preview Start</strong> slider.</p>
+<h2 id="resume-a-waveform-session"><a name="resume-a-waveform-session"></a>Resume a waveform session</h2>
+<p>Turn on <strong>AUdit → Settings… → Files → Storage → Remember waveform sessions</strong>. Open a sound, mark a passage, zoom in and stage a cut. Close the window and reopen the same file. AUdit restores the playhead, brackets, zoom and channel selection. Press <strong>Shift+B</strong> to check your proposals, including any you bypassed. The selected row stays selected.</p>
+<figure><a href="../images/waveform-sessions.png" class="screenshot-link" aria-label="View full size. Storage and Recovery settings with Remember waveform sessions and Manage Saved Sessions above the folder choices."><img src="../images/waveform-sessions.png" alt="Storage and Recovery settings with Remember waveform sessions and Manage Saved Sessions above the folder choices." loading="lazy" decoding="async" /></a></figure>
+<p>Save any audio changes you want to keep before closing. The session belongs to the saved file. Choosing to discard changes leaves those edits out of the session. An untitled sound needs a filename first. Opening a moved, renamed or externally replaced file starts a fresh session. Crash recovery is separate.</p>
+<p>Use <strong>Edit → Undo</strong> and <strong>Edit → Redo</strong> as usual after reopening. An edit that passes between a waveform and a layered project needs the project to preserve its arrangement. Save those versions in the project.</p>
+<p>A session can include audio you cut out. AUdit keeps this material in your account on this Mac, outside the audio file. To remove a session, close the waveform and choose <strong>Manage Saved Sessions…</strong> in <strong>Files → Storage</strong>. Check the name, date, size and number of undo steps. A lock marks an open document or the original audio for an effects rack. You can’t select either for removal.</p>
+<figure><a href="../images/sessions-review.png" class="screenshot-link" aria-label="View full size. Saved Sessions on This Mac showing a protected rack original, an open recording and a session available for removal."><img src="../images/sessions-review.png" alt="Saved Sessions on This Mac showing a protected rack original, an open recording and a session available for removal." loading="lazy" decoding="async" /></a></figure>
+<p>Select the checkboxes for the sessions you want to remove. With the keyboard, move to a checkbox and press <strong>Space</strong>. Check the count and total size, choose <strong>Move to Trash…</strong>, review the names and confirm <strong>Move to Trash</strong>. AUdit leaves the audio files and project versions in place. Choose <strong>Refresh</strong> if the list has changed. Choose <strong>Done</strong> to close it. Turn off <strong>Remember waveform sessions</strong> to stop saving new sessions.</p>
 </main>
 </body>
 </html>

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>More Effects</title>
@@ -10,40 +10,56 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
 <main>
-<h1 id="more-effects">More Effects</h1>
-<p>Open <strong>Effects → More Effects</strong> after you mark the sound. Use <strong>Preview</strong> to check your changes before you apply them.</p>
+<h1 id="more-effects"><a name="more-effects"></a>More Effects</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#fades-polarity-and-dc-offset">Fades, polarity and DC offset</a></li>
+    <li><a href="#low-pass-and-high-pass-filters">Low-pass and high-pass filters</a></li>
+    <li><a href="#noise-gate">Noise Gate</a></li>
+    <li><a href="#compressor">Compressor</a></li>
+    <li><a href="#echo">Echo</a></li>
+    <li><a href="#reverb">Reverb</a></li>
+    <li><a href="#stereo-pan-and-reduce-centre">Stereo Pan and Reduce Centre</a></li>
+  </ul>
+</nav>
+<p>Select a passage and open <strong>Effects</strong>. You can also press <strong>Command+Shift+P</strong>, type the name of an effect and press <strong>Return</strong>. Choose <strong>Preview</strong> and switch between <strong>Processed</strong> and <strong>Original</strong> to check the result.</p>
+<h2 id="fades-polarity-and-dc-offset"><a name="fades-polarity-and-dc-offset"></a>Fades, polarity and DC offset</h2>
 <ul>
 <li>
-<p><strong>Fade In</strong> and <strong>Fade Out</strong> move from <strong>Start level (dB)</strong> to <strong>End level (dB)</strong>. Both fields run from −160 to +24. At first, Fade In goes from silence to unity. Fade Out does the reverse. Under <strong>Interpolation → Linear amplitude</strong>, the sample gain changes by the same amount per frame. <strong>Linear decibels</strong> uses equal steps in dB. For a six-second fade out, mark the last six seconds and open Fade Out.</p>
+<p>Under <strong>Volume and Fades</strong>, <strong>Fade In</strong> and <strong>Fade Out</strong> move from <strong>Start level (dB)</strong> to <strong>End level (dB)</strong>. Both fields accept −160 to +24 dB. By default, Fade In rises from silence to unity gain and Fade Out does the reverse. Under <strong>Interpolation</strong>, choose <strong>Linear amplitude</strong> for equal changes in amplitude per frame or <strong>Linear decibels</strong> for equal steps in dB. For a six-second fade-out, select the last six seconds and choose <strong>Fade Out</strong>.</p>
 <figure><a href="../images/fade-in.png" class="screenshot-link" aria-label="View full size. Fade In with the start level set to minus 160 dB and the end level at 0 dB."><img src="../images/fade-in.png" alt="Fade In with the start level set to minus 160 dB and the end level at 0 dB." loading="lazy" decoding="async" /></a></figure>
 </li>
 <li>
-<p><strong>Invert</strong> flips the polarity of each target channel. To fix one side of a stereo sound, target that side first. <strong>Reverse</strong> plays the marked samples back to front. Both effects have preview and apply controls and no number fields.</p>
+<p><strong>Channels and Stereo → Invert…</strong> flips the polarity of each target channel. To fix one side of a stereo sound, target that side first. <strong>Time and Pitch → Reverse…</strong> plays the marked samples back to front. Both effects have preview and apply controls and no number fields.</p>
 </li>
 <li>
-<p><strong>Remove DC Offset</strong> takes out each channel’s average value to centre its waveform at zero. Set <strong>Track changes over (s, zero for whole selection)</strong> to 0 for one correction, or up to 60 seconds to follow changes in bias.</p>
+<p><strong>Restoration → Remove DC Offset…</strong> takes out each channel’s average value to centre its waveform at zero. Set <strong>Track changes over (s, zero for whole selection)</strong> to 0 for one correction, or up to 60 seconds to follow changes in bias.</p>
 </li>
-<li>
-<p><strong>Low-pass Filter</strong> cuts sound above <strong>Cutoff (Hz)</strong>. <strong>High-pass Filter</strong> cuts below it. The cutoff is 3 dB down. Set it from 20 to 20,000 Hz, below half the sample rate. Choose a <strong>Filter slope</strong> of 6, 12, 24, 48, 60 or 120 dB per octave. Turn on <strong>Use second-order cascade filters</strong> to set <strong>Filter stages</strong> from 1 to 20. More stages make a steeper edge. <strong>Sweep cutoff over selection</strong> moves from the cutoff to <strong>Final cutoff (Hz)</strong>. To cut rumble, try a high-pass cutoff from 60 to 100 Hz. Listen for any loss of body in the voice.</p>
-</li>
-<li>
-<p><strong>Noise Gate</strong> turns down sound below <strong>Threshold (dBFS)</strong> (−80 to 0). <strong>Open time (ms)</strong> sets how fast full level returns. <strong>Close time (ms)</strong> sets how fast the cut takes hold. Set <strong>Hysteresis (dB)</strong> from 0 to 24. It lets the signal drop further before the gate closes. At 0 the gate opens and closes at the same level. <strong>Maximum reduction (%)</strong> sets the cut when closed. At 100% the gate can go silent. Use <strong>Ignore sounds shorter than (ms)</strong> to stop brief spikes from opening it. <strong>Ignore silence shorter than (ms)</strong> keeps it open through short gaps. Set the threshold between room noise and the quietest sounds in a word. Listen to word starts and ends.</p>
-</li>
-<li>
-<p><strong>Compressor</strong> cuts level above <strong>Threshold (dBFS)</strong> (−80 to 0). Set <strong>Compression ratio</strong> from 1 to 100. At 4:1, a rise of 4 dB above threshold gives about 1 dB at the output once the detector settles. <strong>Knee (dB)</strong> softens the change as the signal crosses the threshold. Set up to 24 dB, or 0 for a hard knee. <strong>Detector → Peak</strong> is the default and follows peaks. <strong>RMS</strong> follows average signal energy. <strong>Attack (ms)</strong> (0.1–500) sets how fast the gain reacts. <strong>Release (ms)</strong> (1–5,000) sets how fast it comes back. The loudest channel sets the gain for all, unless you turn on <strong>Process channels independently</strong>. <strong>Output gain (dB)</strong> goes from −24 to +24 and starts at 0. <strong>Processed mix (%)</strong> starts at 100%. Lower it to blend in the source.</p>
-</li>
-<li>
-<p><strong>Echo</strong> adds delayed repeats. Under <strong>Delay timing</strong>, choose <strong>Milliseconds</strong> for a <strong>Delay (ms)</strong> of 10 to 1,500. Choose <strong>Tempo</strong> to set <strong>Tempo (BPM)</strong> from 20 to 400 (120 at first) and <strong>Note length</strong> from a sixteenth to a whole note. The list includes dotted and triplet notes and starts at a quarter note. Set <strong>Echo level (%)</strong> for the repeats and <strong>Source level (%)</strong> for the direct sound. Both run from 0 to 200. Source starts at 100. Set <strong>Feedback (%)</strong> from −99 to +99 to feed the delay back into itself. A negative value flips its polarity. <strong>Number of echoes</strong> sets 1–128 repeats. The usual mode gives one echo at zero feedback. <strong>Apply echo level to each successive repeat</strong> compounds the level at each tap and uses feedback for decay. <strong>Alternate stereo channels</strong> sends repeats across the two sides. <strong>Generate tail</strong> gives the echoes time to ring out. Leave it off to keep the marked duration.</p>
-</li>
-<li>
-<p><strong>Reverb</strong> adds reflections. Set their level with <strong>Amount (%)</strong> and the direct sound with <strong>Source level (%)</strong> (0–200, starts at 100). Set <strong>Reverb time (s)</strong> from 0.05 to 20 seconds for the decay. <strong>Pre-delay (ms)</strong> sets the pause before the first reflections. It goes up to 500 ms and starts at 0. <strong>Delay scale (%)</strong> changes the space between delays, from 10 to 400. Higher values can sound like a larger room. <strong>High-frequency damping (Hz)</strong> sets where the repeated sound gets darker (500–20,000 Hz, starts at 6,000). For stereo, <strong>Stereo width (%)</strong> goes from mono at 0 to wide at 150. It starts at 100. <strong>Generate tail</strong> adds time for the decay and starts off. On a long range, set the preview to start at the end to hear the tail.</p>
-</li>
-<li>
-<p><strong>Stereo Pan</strong> applies a <strong>Balance (%)</strong> curve to each pair of selected channels. Use −100 for left, 0 for centre and +100 for right. <strong>Change volume only</strong> lowers the opposite side. Clear it to mix some of the opposite side into the chosen channel. Expand <strong>Show Input Balance</strong>. Choose a <strong>Stereo pair</strong> when offered and move <strong>Measure balance at position</strong> to check the source balance.</p>
-</li>
-<li>
-<p><strong>Reduce Centre</strong> cuts what left and right share, such as a vocal in the middle. Set <strong>Amount (%)</strong> for the basic cut. <strong>Mix cancellation with bandstop-filtered stereo</strong> adds the filtered original at <strong>Bandstop gain (dB)</strong> to the stereo difference at <strong>Cancellation gain (dB)</strong>. <strong>Bandstop from (Hz)</strong> and <strong>Bandstop to (Hz)</strong> set which part of the source it cuts. At an upper edge of half the sample rate, the filtered sound keeps only the frequencies below the lower edge. The effect can also change drums, bass and other sounds in the centre. Preview a sound you know.</p>
-</li>
+</ul>
+<h2 id="low-pass-and-high-pass-filters"><a name="low-pass-and-high-pass-filters"></a>Low-pass and high-pass filters</h2>
+<p>Open <strong>Effects → Filters and EQ</strong>. <strong>Low-pass Filter</strong> attenuates frequencies above <strong>Cutoff (Hz)</strong>. <strong>High-pass Filter</strong> attenuates frequencies below it. At the cutoff the level is 3 dB down. Set the cutoff between 20 and 20,000 Hz and below half the sample rate. To reduce rumble in speech, start with a high-pass cutoff of 60–100 Hz and listen for any loss of warmth.</p>
+<p>Choose a <strong>Filter slope</strong> of 6, 12, 24, 48, 60 or 120 dB per octave. Turn on <strong>Use second-order cascade filters</strong> to set <strong>Filter stages</strong> from 1 to 20. More stages give a steeper slope. <strong>Sweep cutoff over selection</strong> moves the cutoff to <strong>Final cutoff (Hz)</strong> over the selected passage.</p>
+<h2 id="noise-gate"><a name="noise-gate"></a>Noise Gate</h2>
+<p>Choose <strong>Effects → Dynamics → Noise Gate…</strong>. Set <strong>Threshold (dBFS)</strong> between the level of the room noise and the quietest parts of the words you want to keep. The range is −80 to 0 dBFS. <strong>Open time (ms)</strong> controls how quickly the sound returns to full level. <strong>Close time (ms)</strong> controls how quickly it fades when the gate closes. <strong>Maximum reduction (%)</strong> sets how much the gate attenuates the signal. At 100% it can mute the signal completely.</p>
+<p>If the gate opens and closes repeatedly, increase <strong>Hysteresis (dB)</strong> (0–24). This lowers the closing threshold relative to the opening threshold. Use <strong>Ignore sounds shorter than (ms)</strong> to prevent brief spikes from opening the gate and <strong>Ignore silence shorter than (ms)</strong> to keep it open through short gaps. Listen for missing consonants at the start and end of words.</p>
+<h2 id="compressor"><a name="compressor"></a>Compressor</h2>
+<p>Choose <strong>Effects → Dynamics → Compressor…</strong>. The compressor reduces changes in level above <strong>Threshold (dBFS)</strong> (−80 to 0). Set <strong>Compression ratio</strong> from 1 to 100. At 4:1, a 4 dB rise above the threshold produces about a 1 dB rise at the output once the detector settles. <strong>Knee (dB)</strong> softens the transition around the threshold. Set 0 for a hard knee or up to 24 dB for a softer one.</p>
+<p><strong>Detector</strong> follows peaks by default. Choose <strong>RMS</strong> for a response based on average signal energy. <strong>Attack (ms)</strong> (0.1–500) sets how quickly gain falls. <strong>Release (ms)</strong> (1–5,000) sets how quickly it recovers. The loudest channel controls the gain for all channels unless you turn on <strong>Process channels independently</strong>.</p>
+<p><strong>Output gain (dB)</strong> ranges from −24 to +24 and defaults to 0. <strong>Processed mix (%)</strong> starts at 100%. Lower it to blend in the original sound.</p>
+<h2 id="echo"><a name="echo"></a>Echo</h2>
+<p>Choose <strong>Effects → Delay and Modulation → Echo…</strong>. Under <strong>Delay timing</strong>, choose <strong>Milliseconds</strong> to set <strong>Delay (ms)</strong> from 10 to 1,500. For echoes in time with music, choose <strong>Tempo</strong>. Set <strong>Tempo (BPM)</strong> from 20 to 400 (default 120) and <strong>Note length</strong> from a sixteenth to a whole note. The list includes dotted notes and triplets. The default is a quarter note.</p>
+<p>Set <strong>Echo level (%)</strong> for the repeats and <strong>Source level (%)</strong> for the direct sound. Both range from 0 to 200. Source level defaults to 100. <strong>Feedback (%)</strong> (−99 to +99) feeds the delayed signal back into the effect. Negative feedback inverts its polarity. <strong>Number of echoes</strong> limits the effect to 1–128 repeats. Normally, zero feedback gives one echo. <strong>Apply echo level to each successive repeat</strong> compounds the level at each tap and uses feedback for decay.</p>
+<p><strong>Alternate stereo channels</strong> moves repeats between left and right. Turn on <strong>Generate tail</strong> to let repeats continue beyond the selection. Leave it off to keep the original duration.</p>
+<h2 id="reverb"><a name="reverb"></a>Reverb</h2>
+<p>Choose <strong>Effects → Delay and Modulation → Reverb…</strong>. <strong>Amount (%)</strong> controls the level of the reflections. <strong>Source level (%)</strong> controls the direct sound (0–200, default 100). <strong>Reverb time (s)</strong> sets the decay from 0.05 to 20 seconds. <strong>Pre-delay (ms)</strong> sets the interval before the first reflections, from 0 (the default) to 500 ms.</p>
+<p>Increase <strong>Delay scale (%)</strong> (10–400) to spread out the reflections and suggest a larger space. <strong>High-frequency damping (Hz)</strong> controls where the reflections begin to lose brightness (500–20,000 Hz, default 6,000). For stereo, <strong>Stereo width (%)</strong> ranges from mono at 0 to wide at 150, with a default of 100.</p>
+<p>Turn on <strong>Generate tail</strong> to let the reverb decay beyond the selection. It’s off by default. To check the tail on a long selection, set the preview to start at the end.</p>
+<h2 id="stereo-pan-and-reduce-centre"><a name="stereo-pan-and-reduce-centre"></a>Stereo Pan and Reduce Centre</h2>
+<p>Open <strong>Effects → Channels and Stereo</strong>.</p>
+<ul>
+<li><strong>Stereo Pan</strong> applies a <strong>Balance (%)</strong> curve to each selected pair. Use −100 for left, 0 for centre and +100 for right. <strong>Change volume only</strong> lowers the opposite side. Clear it to mix some of the opposite side into the chosen channel. To inspect the source, expand <strong>Show Input Balance</strong>, choose a <strong>Stereo pair</strong> if offered and move <strong>Measure balance at position</strong>.</li>
+<li><strong>Reduce Centre</strong> cuts what left and right share, such as a vocal in the middle. Set <strong>Amount (%)</strong> for the basic cut. <strong>Mix cancellation with bandstop-filtered stereo</strong> adds the filtered original at <strong>Bandstop gain (dB)</strong> to the stereo difference at <strong>Cancellation gain (dB)</strong>. <strong>Bandstop from (Hz)</strong> and <strong>Bandstop to (Hz)</strong> set which part of the source it cuts. At an upper edge of half the sample rate, the filtered sound keeps only the frequencies below the lower edge. The effect can also change drums, bass and other sounds in the centre. Preview a sound you know.</li>
 </ul>
 </main>
 </body>

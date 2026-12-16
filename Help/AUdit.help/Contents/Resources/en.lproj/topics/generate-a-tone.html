@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Generate a tone</title>
@@ -10,24 +10,35 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#generate-audio">Generate audio</a></nav>
 <main>
-<h1 id="generate-a-tone">Generate a tone</h1>
-<p>Open a waveform or choose <strong>File → New → New Sound</strong>. Put the playhead where the tone should start and choose the edit channels. <strong>Tools → Generate → Tone…</strong> inserts at the playhead even when a selection is marked. Set <strong>Duration (seconds)</strong> to a length from one frame to 24 hours. AUdit rounds to the nearest frame. To fill a selection with a tone, choose <strong>Edit → Replace → Selection with Tone…</strong>. The sheet shows how many frames it will fill.</p>
+<h1 id="generate-a-tone"><a name="generate-a-tone"></a>Generate a tone</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#save-and-recall-generator-presets">Save and recall generator presets</a></li>
+  </ul>
+</nav>
+<p>Open a waveform or choose <strong>File → New → New Sound</strong>. Put the playhead where the tone should start and choose the edit channels. <strong>Tools → Generate → Tone…</strong> inserts at the playhead even when a selection is marked. Set <strong>Duration (seconds)</strong> to a length from one frame to 24 hours. AUdit rounds to the nearest frame. To insert a tone of exactly the marked length, set <strong>Insertion length</strong> to <strong>Selection when marked</strong>. To fill a selection with a tone, choose <strong>Edit → Replace → Selection with Tone…</strong>. The sheet shows how many frames it will fill.</p>
 <ol>
 <li>
 <p>For a tuning tone, open <strong>Tools → Generate → Tone…</strong>. Set <strong>Duration (seconds)</strong> to 1 and <strong>Waveform</strong> to <strong>Sine</strong>. Set <strong>Frequency sweep</strong> to <strong>None</strong>, <strong>Frequency (Hz)</strong> to 440 and <strong>Amplitude (dBFS)</strong> to −12. Sine has one frequency. <strong>Triangle</strong> sounds brighter. <strong>Square</strong> has strong odd harmonics. <strong>Sawtooth</strong> has odd and even harmonics.</p>
-<figure><a href="../images/tone.png" class="screenshot-link" aria-label="View full size. Generate Tone set to a one-second sine wave at 440 Hz and minus 12 dBFS."><img src="../images/tone.png" alt="Generate Tone set to a one-second sine wave at 440 Hz and minus 12 dBFS." loading="lazy" decoding="async" /></a></figure>
+<figure><a href="../images/tone.png" class="screenshot-link" aria-label="View full size. Generate Tone set to the marked length with a 90-degree phase difference between channels."><img src="../images/tone.png" alt="Generate Tone set to the marked length with a 90-degree phase difference between channels." loading="lazy" decoding="async" /></a></figure>
 </li>
 <li>
-<p>For a wave with unequal halves, choose <strong>Pulse</strong>. Set <strong>Pulse width (%)</strong> above 0 and below 100. At 50% both halves last the same time. To set each harmonic, choose <strong>Custom harmonics</strong>. Type 1–128 <strong>Harmonic weights</strong> with spaces between them, starting with the fundamental. Zero skips that part. Use at least one nonzero weight. With <code>1 0.5@90 0.25</code>, the second harmonic has half weight and a 90-degree phase shift. The third has quarter weight. AUdit skips parts at or above half the sample rate.</p>
+<p>For a <strong>Pulse</strong> wave, set <strong>Pulse width (%)</strong> above 0 and below 100. At 50%, the two halves of each cycle have equal duration. To build a tone from individual harmonics, choose <strong>Custom harmonics</strong>. Enter 1–128 <strong>Harmonic weights</strong> separated by spaces, starting with the fundamental. Zero omits a harmonic. In <code>1 0.5@90 0.25</code>, the second harmonic has half the weight of the fundamental and a 90° phase shift. The third has a quarter of its weight. AUdit omits harmonics at or above half the sample rate.</p>
 </li>
 <li>
 <p>To sweep up or down, choose <strong>Linear</strong> for equal hertz per second or <strong>Logarithmic</strong> for equal ratios per second. Set <strong>Start frequency (Hz)</strong> and <strong>End frequency (Hz)</strong> above zero and below half the sample rate. Set the end lower than the start for a downward sweep.</p>
 </li>
 <li>
-<p>Set <strong>Starting phase (degrees)</strong> to pick where to start in the wave cycle. Set <strong>Amplitude (dBFS)</strong> from −180 to 0. AUdit gives each target channel the same tone. Choose <strong>Insert</strong> or <strong>Replace</strong> and play the selected sound.</p>
+<p>Set <strong>Amplitude (dBFS)</strong> from −180 to 0. Open <strong>Additional Options</strong> and use <strong>Starting phase (degrees)</strong> to choose where in the cycle the tone begins. The target channels start in phase. For a different starting point on each channel, set <strong>Channel signals</strong> to <strong>Phase offset</strong>. Enter <strong>Phase per channel (degrees)</strong>. With a starting phase of 0 and an offset of 90, the first three selected channels start at 0, 90 and 180 degrees. Choose <strong>Insert</strong> or <strong>Replace</strong> and play the selected sound.</p>
 </li>
 </ol>
-<p><strong>Insert</strong> selects the tone and shifts later audio on the target channels. AUdit pads shorter channels with silence. <strong>Replace</strong> keeps the time of the audio that follows. <strong>Cancel</strong> closes the sheet. <strong>Edit → Undo</strong> reverses the edit. Set your defaults in <strong>AUdit → Settings… → Generators → Tone</strong>.</p>
+<p>Choose <strong>Preview</strong> to hear the start of the tone. AUdit uses the preview length in <strong>Settings → Effects</strong>, up to 30 seconds. A sweep keeps the speed it will have in the full tone. When replacing audio, use <strong>Play Original</strong> to hear the same passage before the change. Use the reset arrow beside a control to restore its factory value.</p>
+<p><strong>Insert</strong> selects the tone and shifts later audio on the target channels. AUdit pads shorter channels with silence. <strong>Replace</strong> keeps the time of the audio that follows. <strong>Cancel</strong> closes the sheet. <strong>Edit → Undo</strong> reverses the edit. Set your defaults in <strong>AUdit → Settings… → Effects → Generators → Tone</strong>.</p>
+<h2 id="save-and-recall-generator-presets"><a name="save-and-recall-generator-presets"></a>Save and recall generator presets</h2>
+<p>Tone, Noise, Silence and Text to Speech each have a <strong>Presets</strong> menu. To save a sound, set the controls, type a <strong>Preset name</strong> and choose <strong>Save Preset</strong>. You can save more than one version by giving each a different name. To change a saved version, choose its name in <strong>Presets</strong>, adjust the controls, click <strong>Save Preset</strong> and confirm <strong>Replace Preset</strong>.</p>
+<p>Choose a name in <strong>Presets</strong> to recall the settings. With keyboard navigation on, Tab to <strong>Presets</strong>, press Space, choose a name with the arrow keys and press Return. If the new sound has a lower sample rate, check the frequencies before previewing. <strong>Presets → Starting Values</strong> returns to the settings the sheet uses when it opens. Saving or recalling a preset leaves your generator defaults alone.</p>
+<p>To delete a preset, choose it and click the minus button, <strong>Remove Preset</strong>. Confirm <strong>Remove Preset</strong>. In a project, choosing a preset marked <strong>(Application)</strong> saves a copy marked <strong>(Project)</strong>. Editing or removing that copy leaves the application preset intact.</p>
 </main>
 </body>
 </html>

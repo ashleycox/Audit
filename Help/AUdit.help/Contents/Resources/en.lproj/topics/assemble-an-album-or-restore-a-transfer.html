@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Assemble an album or restore a transfer</title>
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#apply-effects-and-process-files">Apply effects and process files</a></nav>
+<main>
+<h1 id="assemble-an-album-or-restore-a-transfer"><a name="assemble-an-album-or-restore-a-transfer"></a>Assemble an album or restore a transfer</h1>
+<nav class="topic-contents" aria-labelledby="topic-contents-heading">
+  <p id="topic-contents-heading">On this page</p>
+  <ul>
+    <li><a href="#check-a-transfer">Check a transfer</a></li>
+    <li><a href="#set-titles-levels-and-gaps">Set titles, levels and gaps</a></li>
+    <li><a href="#check-track-details">Check track details</a></li>
+    <li><a href="#compare-a-reference">Compare a reference</a></li>
+    <li><a href="#save-and-verify-delivery">Save and verify delivery</a></li>
+  </ul>
+</nav>
+<p>Open the recording or project and choose <strong>Tools → Album and Transfer…</strong> before making repairs. AUdit takes a copy of the waveform or renders the current project mix. This first copy remains available for the archive while you edit the source. Save the album before closing the window. Closing discards the album draft.</p>
+<h2 id="check-a-transfer"><a name="check-a-transfer"></a>Check a transfer</h2>
+<ol>
+<li>For a recording with a calibration tone, mark 1 to 120 seconds of the steady tone with the brackets in the editor. In the album window, use Tab to reach <strong>Section</strong>, then choose <strong>Transfer</strong> with the arrow keys.</li>
+<li>Enter the nominal <strong>Test tone (Hz)</strong> and <strong>Channel</strong>. They start at 3,150 Hz and channel 1. Use 200 to 50,000 Hz, up to 45 percent of the recording rate. Choose <strong>Measure Selection</strong>. Review measured frequency, speed error, wow, flutter, weighted variation and clipped samples. Check that the tone is clean and continuous.</li>
+<li>Turn on <strong>Correct steady speed in the master</strong> to change speed and pitch together. For example, a tone one percent high makes the master about one percent longer. This option starts off and resets after a new measurement. It leaves short-term variations alone.</li>
+<li>Choose <strong>Analysis → Findings → Repair Centre…</strong> to review defects in the recording. After editing, return to the album and click <strong>Refresh Edited Audio</strong>. If the length is unchanged, check the track boundaries. A change in length rebuilds the track list. If you change the sample rate or channel count, start a new album. The original copy remains available for the archive.</li>
+<li><strong>Detect Tracks…</strong> replaces the list after confirmation. AUdit splits midway through quiet passages between sounds, retaining every source frame. <strong>Quiet (dBFS)</strong> starts at −45 and accepts −100 to −6. <strong>Minimum (s)</strong> starts at 2 and accepts 0.1 to 60. Check quiet pieces and long pauses by ear.</li>
+</ol>
+<figure><a href="../images/album-transfer.png" class="screenshot-link" aria-label="View full size. Transfer controls for measuring a marked test tone and finding tracks separated by at least two quiet seconds."><img src="../images/album-transfer.png" alt="Transfer controls for measuring a marked test tone and finding tracks separated by at least two quiet seconds." loading="lazy" decoding="async" /></a></figure>
+<h2 id="set-titles-levels-and-gaps"><a name="set-titles-levels-and-gaps"></a>Set titles, levels and gaps</h2>
+<p>The <strong>Tracks</strong> section lists named ranges in chronological order. If there are no ranges, AUdit uses marker boundaries or the entire sound. Select a track in <strong>Album order</strong> with the pointer or arrow keys. VoiceOver reads the title, start in the assembled programme, length, transition, output name and any issues. The total above the list includes added silence. Source ranges under <strong>Checks</strong> exclude the finish frame.</p>
+<ul>
+<li>Change <strong>Title</strong>, <strong>Gap after (frames)</strong> or <strong>Gain (dB)</strong>. Added silence and gain start at zero. Enter a gap up to ten minutes or gain from −96 to +24 dB. Extra silence follows speed correction.</li>
+<li>Use <strong>Move Up</strong>, <strong>Move Down</strong> or <strong>Remove</strong>. Keep at least one track. To omit a test tone, mark just the programme in the source and choose <strong>Use Selection</strong> to replace the selected bounds. <strong>Add Selection</strong> appends a new track.</li>
+<li><strong>Import CUE or Labels…</strong> replaces the list using positions in the open audio. Use a single-file audio CUE with INDEX 01 starts and optional INDEX 00 gaps, or a UTF-8 tab-separated label file with start seconds, end seconds and title. Put entries in chronological order without overlaps. A point label runs to the next boundary. Explicit spaces between regions become added silence. Check imported gaps for ambience you want to keep.</li>
+<li><strong>Play Track</strong> auditions the selected track. <strong>Play Transitions</strong> plays every join in sequence with the actual gap. <strong>Context (s)</strong> gives the time on each side, initially 2 seconds and adjustable from 0.1 to 30. Choose <strong>Stop</strong> to end playback.</li>
+</ul>
+<figure><a href="../images/album-tracks.png" class="screenshot-link" aria-label="View full size. Two marked pieces in album order with the first title selected, zero gain and no added gap."><img src="../images/album-tracks.png" alt="Two marked pieces in album order with the first title selected, zero gain and no added gap." loading="lazy" decoding="async" /></a></figure>
+<h2 id="check-track-details"><a name="check-track-details"></a>Check track details</h2>
+<p>Select a row and open <strong>Checks</strong>. <strong>Play Next Join</strong> plays across the gap into the following track. The last track has no following join.</p>
+<ul>
+<li>Leave <strong>Output name</strong> empty to number the separate WAV files in playback order. To override it, enter a name without the extension. Correct any repeated or invalid names before saving.</li>
+<li>If the recording has an <strong>ISRC</strong>, enter its 12 characters. AUdit checks the form and flags duplicates. It writes the code to the CUE sheet and report. Leave the field empty if there is no code.</li>
+<li>Check notes about short CD tracks, rounded CUE positions and chapter times. Use the label file for exact positions. If chapters are too close for the destination, increase the gap or choose another format.</li>
+</ul>
+<figure><a href="../images/album-checks.png" class="screenshot-link" aria-label="View full size. Checks shows the separate WAV filename, source frames and notes about CD timing."><img src="../images/album-checks.png" alt="Checks shows the separate WAV filename, source frames and notes about CD timing." loading="lazy" decoding="async" /></a></figure>
+<h2 id="compare-a-reference"><a name="compare-a-reference"></a>Compare a reference</h2>
+<p>Select a track and choose <strong>Reference</strong>. In <strong>Align track start with reference frame</strong>, enter the frame in the reference recording that corresponds to the start of your track. Count frames at the album sample rate. The default is frame zero. Choose <strong>Load Reference…</strong>.</p>
+<p>AUdit converts the reference for playback, uses the duration common to both recordings and matches their loudness while leaving headroom. It uses RMS for short passages. Switch between <strong>Hear Master</strong> and <strong>Hear Reference</strong> as you listen. Reload the reference after changing the track, offset, correction or sequence. The comparison levels have no effect on the saved master.</p>
+<figure><a href="../images/album-reference.png" class="screenshot-link" aria-label="View full size. Reference alignment and the two listening buttons before a reference is loaded."><img src="../images/album-reference.png" alt="Reference alignment and the two listening buttons before a reference is loaded." loading="lazy" decoding="async" /></a></figure>
+<h2 id="save-and-verify-delivery"><a name="save-and-verify-delivery"></a>Save and verify delivery</h2>
+<p>Enter an <strong>Album name</strong> (default “Album”) and choose <strong>Delivery</strong>. Enter <strong>Artist</strong> to include the performer in the tags and CUE sheet. Separate tracks carry the title, album name and track number. <strong>Include numbered WAV tracks without added gaps</strong> is on by default. For <strong>Listening copy</strong>, choose AAC (the default), MP3, Apple Lossless or None. Choose None if the encoder cannot represent the channel layout or chapters.</p>
+<p><strong>Include original transfer as 64-bit float WAV</strong> is off by default. If you turn it on, <strong>Original Transfer.wav</strong> contains all the decoded audio from the moment you opened the album window, including anything you removed later. Check it for private material before sharing. Keep the source file separately if you need an exact copy of the original file.</p>
+<p>Choose <strong>Save Album…</strong> and pick a parent folder. Use a new name. <strong>Cancel</strong> stops work before publication. Open the resulting folder from the link and check these files.</p>
+<ul>
+<li><strong>Master.wav</strong> holds the continuous 64-bit float master with track markers. <strong>Regions.txt</strong> gives precise bounds. <strong>Master.cue</strong> uses 75 positions per second and is omitted if there are more than 99 tracks, a start at 100 minutes or later, or two starts at the same CUE position.</li>
+<li><strong>Delivery.txt</strong> records order, processed frame positions, gain, gaps, speed settings and measurements for the audio files. Check any findings against the delivery settings for each format. Listen to the joins in the master and the listening copy before sharing.</li>
+</ul>
+<figure><a href="../images/album-delivery.png" class="screenshot-link" aria-label="View full size. Delivery options for numbered masters, an optional original transfer and a separate AAC listening copy."><img src="../images/album-delivery.png" alt="Delivery options for numbered masters, an optional original transfer and a separate AAC listening copy." loading="lazy" decoding="async" /></a></figure>
+</main>
+</body>
+</html>

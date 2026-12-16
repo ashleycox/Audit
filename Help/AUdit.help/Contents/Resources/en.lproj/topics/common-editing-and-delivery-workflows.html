@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Common editing and delivery workflows</title>
@@ -10,7 +10,7 @@
 <body>
 <nav class="breadcrumbs" aria-label="Help navigation"><a href="../index.html">Contents</a><a href="../index.html#workflows-and-reference">Workflows and reference</a></nav>
 <main>
-<h1 id="common-editing-and-delivery-workflows">Common editing and delivery workflows</h1>
+<h1 id="common-editing-and-delivery-workflows"><a name="common-editing-and-delivery-workflows"></a>Common editing and delivery workflows</h1>
 <nav class="topic-contents" aria-labelledby="topic-contents-heading">
   <p id="topic-contents-heading">On this page</p>
   <ul>
@@ -24,50 +24,64 @@
     <li><a href="#recover-a-project-with-missing-media-or-effects">Recover a project with missing media or effects</a></li>
   </ul>
 </nav>
-<h2 id="clean-an-interview-without-moving-the-music">Clean an interview without moving the music</h2>
+<h2 id="clean-an-interview-without-moving-the-music"><a name="clean-an-interview-without-moving-the-music"></a>Clean an interview without moving the music</h2>
+<p>To remove a cough from a pause, replace it with room tone from the same recording. The replacement takes exactly as long as the cough, so the interview stays in sync with the music.</p>
 <ol>
-<li>Import the interview and music on separate tracks. Click the interview track and drag across a short stretch of room tone from the same mic. Choose <strong>Edit → Copy</strong> or press <strong>Command+C</strong>.</li>
-<li>Drag across the cough and leave a little room tone on each side. Check the track, channels and time range in <strong>Read Edit Target</strong>. Open <strong>Effects → Processing → Censor Tone…</strong> and choose <strong>Presets → Overwrite with clipboard</strong>. If your copy is short, it repeats to fill the gap.</li>
-<li>Turn on <strong>Preview with project mix</strong> and click <strong>Preview</strong>. Listen at both edges. Use <strong>Transition (ms)</strong> to set how long the copy blends with the source at each side. When the join sounds right, click <strong>Apply</strong>. The music stays in time. <strong>Edit → Undo</strong> brings back the cough.</li>
-<li>To leave a silent gap, mark the sound and choose <strong>Edit → Replace → Selection with Silence</strong>. For steady hum or hiss, copy a noise sample with <strong>Effects → Copy Noise Profile</strong>. Then mark the sound you want to clean and open <strong>Noise Reduction…</strong>.</li>
+<li>Put the interview and music on separate tracks. Select only the interview track. Find a short stretch of room tone from the same microphone, with no speech or music in it. Mark it and press <strong>Command+C</strong>.</li>
+<li>Mark the cough, leaving a little room tone on each side. Click <strong>Selection Details</strong> beside the times or choose <strong>Tools → Read Aloud → Read Edit Target</strong> to confirm the track, channels and time range. Choose <strong>Effects → Voice and Censoring → Censor Tone…</strong>, then <strong>Presets → Overwrite with clipboard</strong>. If the copy is shorter than the selection, AUdit repeats it.</li>
+<li>Turn on <strong>Preview with project mix</strong> and click <strong>Preview</strong>. Listen to both joins. Adjust <strong>Transition (ms)</strong> to blend the room tone into the original sound at each end. Click <strong>Apply</strong>, then play through the passage. The cough should be gone and the music should still be in time. <strong>Edit → Undo</strong> restores the original passage.</li>
 </ol>
-<p>Save the project when the mix is ready. Export a copy for your listener. <a href="export-one-or-more-formats.html#export-one-or-more-formats">Export one or more formats</a></p>
-<h2 id="assemble-an-audiobook-chapter">Assemble an audiobook chapter</h2>
+<p>For a silent gap of the same length, mark the cough and choose <strong>Edit → Replace → Selection with Silence</strong>. For steady hum or hiss throughout the recording, <a href="work-on-one-stereo-channel.html#remove-hum-from-the-right-channel">use a noise profile</a>.</p>
+<p>Save the project to keep the tracks separate, then <a href="export-one-or-more-formats.html#export-one-or-more-formats">export a mix</a> for your listener.</p>
+<h2 id="assemble-an-audiobook-chapter"><a name="assemble-an-audiobook-chapter"></a>Assemble an audiobook chapter</h2>
 <ol>
-<li>Open the narration. Choose <strong>Analysis → Show Analysis Pane</strong> to transcribe it and look for repeats by their words. To find the next passage after a long gap, use <strong>Controls → Navigate → Find Audio…</strong>. Play the takes before you set either bracket.</li>
-<li>Mark a take to drop. Click <strong>Preview Cut</strong>, listen to the join, then cut. Use <strong>Blend at Bracket…</strong> if the join clicks. Place a named mark at each chapter edge with <strong>View → Markers → Add or Move Marker…</strong>.</li>
-<li>Compare chapter levels in <strong>Tools → Amplitude Statistics…</strong> or the Loudness effect. Set the target for your delivery if you have one. Preview the change and measure again after you apply it.</li>
-<li>To write a file per chapter, open <strong>Export Audio…</strong>, choose <strong>Between markers</strong> and turn on <strong>Export each consecutive marker interval</strong>. A name such as <code>{marker_number}-{marker_name}</code> keeps them in order.</li>
+<li>Open the narration and choose <strong>Analysis → Show Analysis Pane</strong>. Choose <strong>Transcribe Speech</strong>, click <strong>Run</strong>, then use <strong>Find Repeated Takes</strong> to locate repeated phrases. To find the next passage after a long gap, choose <strong>Transport → Navigate → Find Audio…</strong>.</li>
+<li>Listen to both takes. Mark the one to remove and press <strong>Option+P</strong> to preview the cut. Check that the pause between the remaining words sounds natural, then cut. If the join clicks, try <strong>Edit → Selection → Blend at Bracket…</strong>. To check several joins together, <a href="review-edits-by-ear.html#review-an-interview-from-the-keyboard">stage the cuts</a> before applying them.</li>
+<li>Compare levels in <strong>Analysis → Amplitude Statistics…</strong>. If your publisher specifies a loudness target, use <strong>Effects → Volume and Fades → Loudness…</strong>. Preview the change, apply it and measure again.</li>
+<li>Place a named marker at the start of each chapter with <strong>View → Markers → Add or Move Marker…</strong>. Choose <strong>File → Export Audio…</strong>, expand <strong>Advanced Options</strong>, set <strong>Range</strong> to <strong>Between markers</strong> and turn on <strong>Export each consecutive marker interval</strong>. Choose a format and use <code>{marker_number}-{marker_name}</code> as the <strong>Name template</strong>. Check the order in <strong>Review Outputs</strong> before you export. To keep the chapters in one file, <a href="save-and-export.html#export-chaptered-audio">export chaptered audio</a>.</li>
 </ol>
-<h2 id="prepare-tracks-for-someone-elses-mix">Prepare tracks for someone else's mix</h2>
+<h2 id="prepare-tracks-for-someone-elses-mix"><a name="prepare-tracks-for-someone-elses-mix"></a>Prepare tracks for someone else's mix</h2>
 <ol>
-<li>Select the tracks to send. Choose <strong>File → Export Selected Tracks…</strong>. Set <strong>Selected tracks individually</strong> and <strong>Whole duration</strong>.</li>
-<li>Turn on <strong>End all files at the project end frame</strong> for stems that start at time zero and end together. Set the rate, sample format and channels you need. Check the file list in <strong>Review Outputs</strong> before writing.</li>
+<li>Select the tracks to send. Choose <strong>File → Export Selected Tracks…</strong> and set <strong>Range</strong> to <strong>Entire project</strong>. <strong>Tracks</strong> defaults to <strong>Separate selected tracks</strong>. Each file starts at project time zero.</li>
+<li>Turn on <strong>End all files at the project end frame</strong> if the files must end together. This adds silence to shorter tracks and cuts off any effect tails beyond the project end. Leave it off if the mixer needs those tails.</li>
+<li>Choose a lossless format, sample rate, sample format and channel layout. In <strong>Review Outputs</strong>, check that you have one file per track. Choose <strong>Export</strong>.</li>
 </ol>
-<p>Each file uses the track’s processing. For dry takes, bypass the inserts and check track gain, pan and depth. You can also get the original input back from <strong>Review Recoverable Takes…</strong>. Keep the project if you will need the arrangement again.</p>
-<h2 id="make-a-listening-copy-and-a-preservation-copy">Make a listening copy and a preservation copy</h2>
+<p>Each file includes the track’s processing up to the master stage. For dry tracks, bypass the inserts and check gain, pan and depth. For the original recorded audio, look for the take in <strong>Review Recoverable Takes…</strong>. Keep the project if you’ll need the arrangement again.</p>
+<h2 id="make-a-listening-copy-and-a-preservation-copy"><a name="make-a-listening-copy-and-a-preservation-copy"></a>Make a listening copy and a preservation copy</h2>
 <ol>
-<li>Open <strong>File → Export Audio…</strong> and choose the whole sound or project. Tick two formats such as FLAC and MP3.</li>
-<li>Click the FLAC row to set the sample format, compression and which marks to keep. Click MP3 to set its rate or quality, tags and artwork.</li>
-<li>Pick a folder. Use a name like <code>{format}/{track_name}</code> for a folder per format. Open <strong>Review Outputs</strong> to see where the files will go. For your next edit, go back to the lossless source or the project.</li>
+<li>Choose <strong>File → Export Audio…</strong> and expand <strong>Advanced Options</strong>. Set <strong>Range</strong> to <strong>Entire sound</strong> or <strong>Entire project</strong>. For a project, set <strong>Tracks</strong> to <strong>Project mix</strong>. Under <strong>Output formats</strong>, tick <strong>FLAC</strong> and <strong>MP3</strong> and clear <strong>WAV</strong>.</li>
+<li>Select the FLAC row to check the sample format, compression and markers. Match the source rate and channel count. Select the MP3 row to set its bitrate or quality, tags and artwork.</li>
+<li>Choose a <strong>Location</strong> and enter <code>{format}/{track_name}</code> in <strong>Name template</strong> to make a folder for each format. Turn on <strong>Verify Exported Files</strong>, check both paths in <strong>Review Outputs</strong> and choose <strong>Export</strong>. Check the lengths and channel counts in <strong>Verification Results</strong>.</li>
 </ol>
-<h2 id="repair-one-microphone-in-a-multichannel-file">Repair one microphone in a multichannel file</h2>
+<p>Keep the original file or project for future edits. A lossless copy of a mix can’t recover separate tracks or samples lost in a format conversion.</p>
+<h2 id="repair-one-microphone-in-a-multichannel-file"><a name="repair-one-microphone-in-a-multichannel-file"></a>Repair one microphone in a multichannel file</h2>
 <ol>
-<li>Open the file as a waveform. Choose the mic in <strong>Select Channels…</strong>. Listen for the fault or choose <strong>Analysis → Run Analysis → Recording Quality</strong>. For a clipping finding, use <strong>Repair Clipping…</strong> to hear the fix before you apply it.</li>
-<li>To make a repair by hand, mark just what needs work. Check the target in the effect panel. Preview with the other channels, then apply. Use <strong>Select All Channels</strong> before you listen to or export the full sound.</li>
-<li>To mix separate mics to stereo, open <strong>Export Audio… → Channels → Stereo → Assign input channels manually</strong>. Set each mic to <strong>Left</strong>, <strong>Right</strong>, <strong>Both</strong> or <strong>Off</strong>.</li>
+<li>Open the recording as a waveform. Choose <strong>Edit → Channels → Select Channels…</strong> and select only the microphone you want to repair. Mark the fault by ear or choose <strong>Analysis → Run Analysis → Recording Quality</strong>. For a suitable clipping finding, choose <strong>Repair Clipping…</strong> and preview the repair.</li>
+<li>For a manual repair, mark just the affected samples. Open the effect and check the target at the top. Turn on <strong>Preview with other channels</strong> to hear the change in context. Apply the repair, then press <strong>Control+Shift+B</strong> to select all channels and check the complete recording.</li>
+<li>If you need a stereo mix, choose <strong>File → Export Audio…</strong> and select a format. Set <strong>Channels</strong> to <strong>Stereo</strong> and turn on <strong>Assign input channels manually</strong>. Route each microphone to <strong>Left</strong>, <strong>Right</strong>, <strong>Both</strong> or <strong>Off</strong>. Audition the mix before you export.</li>
 </ol>
-<h2 id="produce-a-timed-transcript-and-a-plain-text-script">Produce a timed transcript and a plain text script</h2>
-<p>For text with times, choose <strong>Analysis → Timed Captions…</strong> and run transcription. Click a row and listen to check it. Fix the words and export as SubRip or WebVTT. Use translation and bilingual export if you need two languages.</p>
-<p>For plain text, open <strong>Tools → Transcribe Audio…</strong> for the whole file or a selection. Click <strong>Save Text</strong>. To turn a script into a new sound, open <strong>Tools → Speech Converter…</strong>, choose a voice and rate and create the sound.</p>
-<h2 id="check-an-edit-without-speakers">Check an edit without speakers</h2>
-<p>Set your marks with the position or selection fields. Choose <strong>Sample frames</strong> and enter the bounds. If you use VoiceOver, <strong>Read Playhead</strong>, <strong>Read Selection Length</strong> and <strong>Read Edit Target</strong> give the edit details. The waveform also reads peak and activity. <strong>Tools → Amplitude Statistics…</strong> gives peaks, offsets and level for each channel.</p>
-<p>Open <strong>Tools → Compare Files…</strong> to check a lossless copy against its source. Compare rates, channel counts, lengths and samples. Two files can have the same samples and still have different tags or cover art.</p>
-<figure><a href="../images/edit-comparison.png" class="screenshot-link" aria-label="View full size. Compare Edit beside a waveform. The panel shows the two edges and the Close Gap and Apply Edit controls."><img src="../images/edit-comparison.png" alt="Compare Edit beside a waveform. The panel shows the two edges and the Close Gap and Apply Edit controls." loading="lazy" decoding="async" /></a></figure>
-<h2 id="recover-a-project-with-missing-media-or-effects">Recover a project with missing media or effects</h2>
+<h2 id="produce-a-timed-transcript-and-a-plain-text-script"><a name="produce-a-timed-transcript-and-a-plain-text-script"></a>Produce a timed transcript and a plain text script</h2>
+<p>For timed text, choose <strong>Analysis → Timed Captions…</strong>, then <strong>Transcribe Speech</strong>. Select a row and click <strong>Audition Caption</strong> to check the words against the recording. Correct the text, then use <strong>Export Captions</strong> to save a SubRip or WebVTT file. For bilingual subtitles, <a href="work-through-the-analysis-window.html#correct-translate-and-export-timed-captions">translate and check the captions</a> first.</p>
+<p>For a plain text script, choose <strong>Analysis → Transcribe Audio…</strong> in a waveform. Choose <strong>Selection</strong> or <strong>Entire File</strong>, set the language and click <strong>Transcribe</strong>. Check the transcript and choose <strong>Save Text…</strong>. To turn a script back into audio, choose <strong>Tools → Speech Converter…</strong> and set <strong>Conversion</strong> to <strong>Text to Speech</strong>.</p>
+<h2 id="check-an-edit-without-speakers"><a name="check-an-edit-without-speakers"></a>Check an edit without speakers</h2>
+<p>Choose <strong>Edit → Selection → Set Selection…</strong>. Set <strong>Units</strong> to <strong>Sample frames</strong>, enter the start and finish and click <strong>Apply</strong>. Open <strong>Compare Edit…</strong> to inspect both edges. Check the old and new lengths and how far the later audio will move before you choose <strong>Apply Edit</strong>.</p>
+<p>For a text summary, <a href="check-the-edit-status-and-use-voiceover.html#read-and-hear-the-current-edit">enable Edit Status</a> and press <strong>Control+Shift+I</strong>. With VoiceOver, use <strong>Tools → Read Aloud</strong> to check the playhead, selection length and edit target. <strong>Analysis → Amplitude Statistics…</strong> gives the peak, DC offset and level for each channel.</p>
+<figure><a href="../images/edit-comparison.png" class="screenshot-link" aria-label="View full size. Compare Edit with close-ups of both ends, frame changes, playback choices and a measured jump at the join."><img src="../images/edit-comparison.png" alt="Compare Edit with close-ups of both ends, frame changes, playback choices and a measured jump at the join." loading="lazy" decoding="async" /></a></figure>
+<p>To check a lossless copy, open <strong>Tools → Compare Files…</strong> and compare it with the source. Check sample rates, channel counts and frame counts before comparing samples. Files with identical samples can still have different tags or cover artwork.</p>
+<h2 id="recover-a-project-with-missing-media-or-effects"><a name="recover-a-project-with-missing-media-or-effects"></a>Recover a project with missing media or effects</h2>
+<p>The project keeps your edits while you look for the recordings. Locate the audio before you resume editing or saving. If a recording or the <strong>Media</strong> folder inside the project is a symbolic link, AUdit lists the affected recordings as missing. Locate the original files and relink them to put copies back in the project.</p>
+<figure><a href="../images/project-recovery.png" class="screenshot-link" aria-label="View full size. A project with a missing interview recording and an unavailable effect. Locate Project Media and Unavailable plug-ins appear above the timeline."><img src="../images/project-recovery.png" alt="A project with a missing interview recording and an unavailable effect. Locate Project Media and Unavailable plug-ins appear above the timeline." loading="lazy" decoding="async" /></a></figure>
 <ol>
-<li>Open the project and look at <strong>Missing project media</strong>. Click <strong>Locate</strong> and choose the original file or collected CAF. Repeat for the other missing files and save the project. If you need just the tracks you can still play, select those tracks and a range. Check <strong>Review Outputs</strong> for any source files the export needs.</li>
-<li>Expand <strong>Unavailable plug-ins</strong> to see the track or master slot for a missing effect. Install it and click <strong>Recheck Plug-ins</strong> or choose <strong>Mix → Recheck Project Plug-ins</strong>. You can also open its chain and bypass it. Play the track to check the result before you export.</li>
+<li>
+<p>Choose <strong>Locate Project Media…</strong> beside <strong>Missing project media</strong>. Choose <strong>Locate Folder…</strong> to search a backup or <strong>Locate File…</strong> for a single source. For an effects rack, keep the matching <strong>.dry.caf</strong> file alongside the processed recording. Check each match as described under <a href="share-and-work-from-finder.html#exchange-timelines-with-other-editors">Import Timeline</a>.</p>
+</li>
+<li>
+<p>Click <strong>Relink Matched Files</strong>. You can return to the remaining sources later. When all recordings are present, check playback and save the project to collect them.</p>
+<figure><a href="../images/locate-project-media.png" class="screenshot-link" aria-label="View full size. Locate Project Media with two clips that need the same recording."><img src="../images/locate-project-media.png" alt="Locate Project Media with two clips that need the same recording." loading="lazy" decoding="async" /></a></figure>
+</li>
+<li>
+<p>Expand <strong>Unavailable plug-ins</strong> to identify the track, bus or master slot with a missing effect. Playback skips it and the project keeps its settings. Install the plug-in and click <strong>Recheck Plug-ins</strong> or choose <strong>Mix → Recheck Project Plug-ins</strong>. To export without the effect, open its chain and bypass it. Listen to the mix before exporting.</p>
+</li>
 </ol>
 </main>
 </body>
