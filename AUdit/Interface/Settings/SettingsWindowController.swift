@@ -68,6 +68,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var changedOnly = false
     var revision = 0
     var resetRevision = 0
+    var sheet: SettingsSheet?
+    var pendingReset: [SettingEntry] = []
+    var undoReset: (@MainActor () -> Void)?
+    var pendingReveal: SettingEntry?
     private(set) var reveal: SettingsReveal?
 
     // Project tools must never fall back to the last active application window,
@@ -155,6 +159,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case "takesFolder", "scratchFolder", "exportOutputFolder": fallback = entry.key + ".choose"
         case "shortcutLibrary.v1": fallback = "Preset"
         case "recordTempo": fallback = "recordCountIn"
+        case let key where key.hasPrefix("meter"): fallback = MeterProfileSettings.fallback(for: key, in: defaults)
         case QuickRecordingPresets.libraryKey: fallback = "quickRecording.newPreset"
         case "newProjectRate": fallback = "Starting template"
         case EditStatusWindow.refreshKey, EditStatusWindow.unitsKey: fallback = EditStatusWindow.enabledKey
@@ -199,6 +204,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     // Reset the option's own encoder value when possible. Clearing an entire encoder record
     // for one field would also lose the other defaults.
     func reset(_ entries: [SettingEntry]) {
+        let entries = entries.filter { !$0.isLibrary }
+        guard !entries.isEmpty else { return }
+        undoReset = project?.restoration(for: entries) ?? applicationRestoration(for: entries)
         if let project {
             project.reset(entries)
             revision += 1
@@ -228,6 +236,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
 private struct SettingsContent: View {
     @Bindable var model: SettingsNavigation
+    @FocusState private var searchFocused: Bool
 
     private var entries: [SettingEntry] {
         _ = model.revision
@@ -241,9 +250,19 @@ private struct SettingsContent: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Search settings", text: $model.query)
+                    .focused($searchFocused)
                     .onSubmit { if let first = results.first { model.show(first.pane, setting: first) } }
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("settings.search")
                 Toggle("Show changed settings", isOn: $model.changedOnly).toggleStyle(.checkbox)
+                if filtering, let key = model.reveal?.key, let entry = results.first(where: { $0.key == key }) {
+                    HStack {
+                        Button("Back to Results") { searchFocused = true }
+                            .accessibilityIdentifier("settingReview.back")
+                        Spacer()
+                        Button("Help", systemImage: "questionmark.circle") { entry.showHelp() }
+                            .labelStyle(.iconOnly).accessibilityIdentifier("settingReview.help")
+                    }
+                }
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
@@ -299,15 +318,19 @@ private struct SettingsContent: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 HStack {
+                    Button("Review…") { model.sheet = .review }.accessibilityIdentifier("settingReview.open")
                     if model.project != nil {
-                        Text("Reset to use AUdit settings.").foregroundStyle(.secondary)
+                        Button("Transfer…") { model.sheet = .transfer }.accessibilityIdentifier("settingReview.transfer")
                     }
                     Spacer()
-                    let changed = entries.filter { $0.pane == model.pane && model.changed($0) }
+                    Button("Undo Reset", systemImage: "arrow.uturn.backward") { model.restoreReset() }
+                        .labelStyle(.iconOnly).help("Undo Reset").disabled(model.undoReset == nil)
+                        .accessibilityIdentifier("settingReview.undo")
+                    let changed = model.resettable(entries)
                     Menu("Reset Setting") {
-                        ForEach(changed) { entry in Button(entry.label) { model.reset([entry]) } }
+                        ForEach(changed) { entry in Button(entry.label) { model.requestReset([entry]) } }
                     }.fixedSize().disabled(changed.isEmpty)
-                    Button("Reset Section") { model.reset(changed) }.disabled(changed.isEmpty)
+                    Button("Reset Section") { model.requestReset(changed) }.disabled(changed.isEmpty)
                 }.padding(10)
             }
         }
@@ -316,6 +339,19 @@ private struct SettingsContent: View {
         .environment(\.accessibilityEnabled, true)
         .environment(\.settingsReveal, model.reveal)
         .environment(model)
+        .sheet(item: $model.sheet, onDismiss: {
+            if let entry = model.pendingReveal {
+                model.pendingReveal = nil
+                model.show(entry.pane, setting: entry)
+            }
+        }) { sheet in
+            switch sheet {
+            case .transfer:
+                if let project = model.project { SettingsTransferView(model: model, project: project) }
+            case .review: SettingsReviewView(model: model)
+            case .reset: SettingsResetView(model: model)
+            }
+        }
     }
 }
 

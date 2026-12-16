@@ -406,6 +406,7 @@ final class InterfaceShortcuts: NSObject {
                     }
                     else if identifier.hasPrefix("compareEdit.") { stableScope = EditComparisonView.scope }
                     else if identifier.hasPrefix("clipboards.") { stableScope = EditingSheetShortcuts.clipboards }
+                    else if identifier.hasPrefix("waveform.") || identifier.hasPrefix("settingReview.") { stableScope = scope }
                     else if identifier.hasPrefix("takes.") { stableScope = EditingSheetShortcuts.takes }
                     else if identifier.hasPrefix("stagedEdits.") { stableScope = StagedEditsView.scope }
                     else if scope == SpeedMeasurementShortcuts.scope && identifier.hasPrefix("speedMeasurement.") {

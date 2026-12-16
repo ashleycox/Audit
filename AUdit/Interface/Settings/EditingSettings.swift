@@ -48,6 +48,7 @@ struct EditingSettings: View {
             }
             PointerSettings()
             FadeSettings()
+            PostEditSettings()
             SampleRepairSettings()
             Section("Run Command") {
                 Toggle("Show unavailable commands", isOn: $paletteUnavailable).accessibilityIdentifier(CommandPalette.showUnavailableKey)

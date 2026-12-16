@@ -30,6 +30,9 @@ import Foundation
             add(.editing, "fade.log" + suffix.capitalized, name + " curve", false, "linear logarithmic decibels amplitude")
         }
         add(.editing, "fade.shorten", "If the overlap is too short", true, "shorten maximum available")
+        for family in PostEditFamily.allCases {
+            add(.editing, family.key, family.title, PostEditFamily.Rule.standard.rawValue, "after edit selection cursor join")
+        }
         return entries
     }
 }

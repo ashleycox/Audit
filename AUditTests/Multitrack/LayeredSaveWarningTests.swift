@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import Testing
 @testable import AUdit
@@ -56,7 +57,7 @@ import Testing
         var requestedName: String?
         f.document.mixSaveChoice = { [wave = f.wave] url in
             #expect(url == wave)
-            return (.project, true)
+            return (.project, .application)
         }
         // Offer the same project-save choice in both cases and cancel one at destination selection. The
         // warning preference must remain enabled until publication succeeds.
@@ -96,7 +97,7 @@ import Testing
         defer { f.close() }
         let original = try Data(contentsOf: f.wave)
         let invalid = f.wave.appending(path: "Voice.auditproject")
-        f.document.mixSaveChoice = { _ in (.project, true) }
+        f.document.mixSaveChoice = { _ in (.project, .application) }
         f.document.projectDestination = { _ in invalid }
 
         let error = try #require(await f.saveAudio(to: f.wave))
@@ -117,7 +118,7 @@ import Testing
         var warnings = 0
         f.document.mixSaveChoice = { _ in
             warnings += 1
-            return (.mix, true)
+            return (.mix, .application)
         }
 
         // A regular file cannot be the parent of the requested destination.
@@ -132,5 +133,54 @@ import Testing
         #expect(warnings == 2)
         #expect(!WarningPreference.layeredAudioSave.enabled(in: f.defaults))
         #expect(try AudioFiles.read(f.wave).interleaved(0..<2) == [0, 0])
+    }
+}
+
+extension LayeredSaveWarningTests {
+    @Test(arguments: [false, true])
+    func projectOnlyWarningFollowsTheFirstSuccessfulPackageSave(fail: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let target = (fail ? fixture.wave : fixture.directory).appending(path: "Audio.auditproject")
+        fixture.document.mixSaveChoice = { _ in (.project, .project) }
+        fixture.document.projectDestination = { _ in target }
+        let error = await fixture.saveAudio(to: fixture.wave)
+        #expect((error != nil) == fail)
+        let scope = try #require(fixture.document.timelineSession?.preferences)
+        #expect(scope.overrides(key: WarningPreference.layeredAudioSave.rawValue) == !fail)
+        #expect(WarningPreference.layeredAudioSave.enabled(in: fixture.defaults))
+        if !fail {
+            let other = TimelineDocument()
+            defer { other.close() }
+            try other.read(from: target, ofType: SoundDocument.projectType)
+            other.makeWindowControllers()
+            let timeline = try #require(other.session)
+            #expect(!WarningPreference.layeredAudioSave.enabled(in: timeline.defaults))
+            #expect(!fixture.document.isDocumentEdited)
+        }
+    }
+
+    @Test func restoreOneWarningLeavesShortcutPolicyAlone() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let defaults = fixture.defaults
+        let store = ShortcutStore(defaults: defaults)
+        store.warnAboutVoiceOverShortcuts = false
+        WarningPreference.layeredAudioSave.setEnabled(false, in: defaults)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let view = GeneralSettings(defaults: defaults, shortcuts: store, speech: speech).defaultAppStorage(defaults)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.identifier = .init("AUdit.Surface.AUdit Settings")
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 640, height: 500))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "settings-warnings", appearance: .aqua)
+        try captureQualityWindow(window, name: "settings-warnings-dark", appearance: .darkAqua)
+        let target = ShortcutTarget(kind: "control", context: "AUdit Settings", name: "settingReview.warnMix", action: "Activate")
+        let restore = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == target })
+        #expect(restore.perform())
+        #expect(WarningPreference.layeredAudioSave.enabled(in: defaults))
+        #expect(!store.warnAboutVoiceOverShortcuts)
     }
 }

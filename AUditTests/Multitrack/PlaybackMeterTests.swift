@@ -169,7 +169,8 @@ extension PlaybackMeterTests {
         profile.style = .momentary
         let range = profile.measuredRange(at: 19_199, count: tone.count, rate: clip.sampleRate)
         let values = await ChannelLevels.measure(clip, channels: [0], range: range, profile: profile)
-        let reference = try #require(try LevelAnalysis.measure(clip, loudness: true).level)
+        let offline = try LevelAnalysis.measure(clip, loudness: true)
+        let reference = try #require(offline.level)
         #expect(abs(20 * log10(Double(values[0].value)) - reference) < 0.01)
         #expect(profile.label(values[0].value).hasSuffix("LUFS"))
     }

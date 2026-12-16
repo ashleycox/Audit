@@ -69,7 +69,7 @@ import Testing
         #expect(document.timelineSession?.project.tracks.count == 2 && document.timelineSession?.duration == duration)
         #expect(document.fileType == mp3 && document.fileURL?.standardizedFileURL == source.standardizedFileURL)
         var reviewedMix = false
-        document.mixSaveChoice = { _ in reviewedMix = true; return (.mix, false) }
+        document.mixSaveChoice = { _ in reviewedMix = true; return (.mix, .ask) }
         // Intercept the native write at replacement review so the restored MP3 destination and encoder
         // options can be checked without creating or replacing the original audio file.
         document.confirmAudioReplacement = { _, _, encoding, _, options, _ in

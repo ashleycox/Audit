@@ -3,6 +3,18 @@ import AppKit
 @MainActor enum LayeredSaveWarning {
     enum Choice { case mix, project, cancel }
 
+    enum Suppression: Int, CaseIterable {
+        case ask, project, application
+
+        var title: String {
+            switch self {
+            case .ask: "Ask next time"
+            case .project: "Skip for this project"
+            case .application: "Skip on this Mac"
+            }
+        }
+    }
+
     enum CloseChoice { case project, discardArrangement, cancel }
 
     // An arrangement in an ordinary sound document needs an explicit close decision because an
@@ -29,13 +41,16 @@ import AppKit
         alert.addButton(withTitle: "Save Project As…")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         alert.window.identifier = .init("AUdit.Surface.Save Audio Mix")
-        alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Don’t show again"
-        alert.suppressionButton?.setAccessibilityIdentifier("layeredSave.suppress")
+        let scope = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 245, height: 28), pullsDown: false)
+        scope.addItems(withTitles: Suppression.allCases.map(\.title))
+        scope.setAccessibilityLabel("Save mix warning")
+        scope.setAccessibilityIdentifier("layeredSave.suppress")
+        scope.selectItem(at: Suppression.ask.rawValue)
+        alert.accessoryView = scope
         return alert
     }
 
-    static func present(for url: URL) -> (Choice, Bool) {
+    static func present(for url: URL) -> (Choice, Suppression) {
         let alert = alert(for: url)
         let response = alert.runModal()
         let choice: Choice
@@ -44,6 +59,7 @@ import AppKit
         case .alertSecondButtonReturn: choice = .project
         default: choice = .cancel
         }
-        return (choice, alert.suppressionButton?.state == .on)
+        let index = (alert.accessoryView as? NSPopUpButton)?.indexOfSelectedItem ?? 0
+        return (choice, Suppression(rawValue: index) ?? .ask)
     }
 }

@@ -28,6 +28,31 @@ import Testing
 }
 
 extension ListeningModeTests {
+    @Test func resettingListeningRestoresStereoAndSharedLevelsWithoutChangingTheAppMode() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let output = PlaybackOutput(defaults: defaults)
+        output.setChannelMode(.leftToBoth)
+        output.set(volume: 0.2, balance: 0.4)
+        let project = ProjectPreferences(application: defaults, suite: suite)
+        let panel = PlaybackInspector(application: defaults, watchesDevices: false)
+        panel.select(project, name: "Interview")
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(PlaybackOutputControls(inspector: panel, output: output)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 480, height: 398))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let control = try #require(InterfaceShortcuts().controls(in: window).first {
+            $0.target == ShortcutTarget(kind: "control", context: "Playback Output", name: "playbackOutput.neutral", action: "Activate")
+        })
+        #expect(EditingSheetShortcuts.targets.contains(control.target))
+        #expect(control.perform())
+        await Task.yield()
+        #expect(panel.mode == .stereo && output.channelMode == .leftToBoth)
+        #expect(output.volume == 1 && output.balance == 0)
+    }
+
     @Test func inspectorFollowsTheSelectedProjectAndItsLiveAudioProducer() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -63,7 +88,7 @@ extension ListeningModeTests {
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(PlaybackOutputControls(inspector: panel)))
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.setContentSize(.init(width: 480, height: 398))
+        window.setContentSize(.init(width: 520, height: 460))
         window.contentView?.layoutSubtreeIfNeeded()
         try captureQualityWindow(window, name: "playback-output", appearance: .aqua)
         let controls = InterfaceShortcuts().controls(in: window)

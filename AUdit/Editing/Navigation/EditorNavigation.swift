@@ -296,7 +296,7 @@ extension EditorSession {
         do {
             let silence = try AudioClip.silence(frames: frames, sampleRate: clip.sampleRate, channels: clip.channelCount)
             let result = try clip.replacing(position..<position, with: silence)
-            change(to: result, playhead: position, selected: position..<(position + frames), name: "Insert Silence")
+            change(to: result, playhead: position, selected: position..<(position + frames), name: "Insert Silence", family: .insert)
         } catch { present(error) }
     }
 

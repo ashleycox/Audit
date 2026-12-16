@@ -97,3 +97,57 @@ struct ChannelEditingTests {
     }
 
 }
+
+extension ChannelEditingTests {
+    @MainActor @Test func selectingChangedAudioRespectsPartialChannelsAndUndo() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defaults.set(false, forKey: "closeGapAfterDelete")
+        defaults.set(PostEditFamily.Rule.result.rawValue, forKey: PostEditFamily.deletion.key)
+        defaults.set(PostEditFamily.Rule.join.rawValue, forKey: PostEditFamily.effect.key)
+        let source = try stereo([1, 2, 3, 4, 5])
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: source, displayName: "Editing", speech: speech, defaults: defaults)
+        defer { editor.close(); defaults.removePersistentDomain(forName: domain) }
+        let undo = UndoManager()
+        editor.undoManager = undo
+        editor.setChannelScope(IndexSet(integer: 0))
+        editor.select(2..<5)
+        editor.seek(to: 1)
+        undo.beginUndoGrouping()
+        editor.perform(.deleteSelection)
+        await editor.awaitRecordingEdit()
+        undo.endUndoGrouping()
+        #expect(editor.position == 2)
+        #expect(editor.selection == 2..<5)
+        #expect(editor.clip.samples(channel: 0, in: 2..<5) == [0, 0, 0])
+        #expect(editor.clip.samples(channel: 1, in: 0..<5) == source.samples(channel: 1, in: 0..<5))
+        editor.perform(.undo)
+        #expect(editor.position == 1)
+        #expect(editor.selection == 2..<5)
+        #expect(editor.selectedChannels == [0])
+        #expect(editor.clip.sampleIdentity == source.sampleIdentity)
+        editor.process(name: "Invert") { try AudioEffects.invert($0) }
+        await editor.awaitRecordingEdit()
+        #expect(editor.selection == 2..<2)
+        #expect(editor.position == 2)
+        #expect(editor.selectedChannels == [0])
+        #expect(editor.clip.samples(channel: 0, in: 0..<5) == [1, 2, -3, -4, -5])
+    }
+
+    @Test func pasteFamiliesResolveIndependentlyAndClampOldEnd() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(PostEditFamily.Rule.retain.rawValue, forKey: PostEditFamily.replace.key)
+        defaults.set(PostEditFamily.Rule.join.rawValue, forKey: PostEditFamily.paste.key)
+        func result(_ command: EditorCommand) -> Range<Int> {
+            PostEditFamily.clipboardCommand(command).resolve(defaults: defaults, previous: 3..<10,
+                head: 9, result: 3..<5, position: 3, duration: 6).selection
+        }
+        #expect(result(.paste) == 3..<3)
+        #expect(result(.replaceClipboard) == 3..<6)
+        #expect(result(.mixClipboard) == 3..<5)
+        #expect(result(.overwriteClipboard) == 3..<5)
+    }
+}

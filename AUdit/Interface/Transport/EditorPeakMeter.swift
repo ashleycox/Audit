@@ -6,6 +6,7 @@ struct EditorPeakMeter: View {
     let current: Float
     let held: Float
     var showsBar = true
+    var showsNumber = false
     var profile = MeterProfile()
     var liveOverload: Bool?
     var heldOverload: Bool?
@@ -50,8 +51,8 @@ struct EditorPeakMeter: View {
                     .background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
                     .fixedSize()
             }
-            if display.numericMeters || !showsBar {
-                Text(profile.label(current)).font(display.timeFont)
+            if display.numericMeters || showsNumber || !showsBar {
+                Text(profile.label(current)).font(display.timeFont).layoutPriority(1)
             } else {
                 Text(profile.unit).font(.caption).foregroundStyle(.secondary)
             }

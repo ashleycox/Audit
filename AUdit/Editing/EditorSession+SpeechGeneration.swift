@@ -31,7 +31,7 @@ extension EditorSession {
                       documentAllowsEdits(), !dictation.active else {
                     throw ToolFailure.problem("The document changed while generating speech. Try inserting again.")
                 }
-                change(to: edit.output, playhead: at, selected: edit.selected, name: "Generate Text to Speech")
+                change(to: edit.output, playhead: at, selected: edit.selected, name: "Generate Text to Speech", family: .insert)
                 completion(.success(()))
             } catch {
                 completion(.failure(error))

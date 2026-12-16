@@ -85,7 +85,7 @@ import Testing
         f.document.mixSaveChoice = { url in
             #expect(url == f.url)
             calls += 1
-            return (.mix, true)
+            return (.mix, .application)
         }
         try await f.save(f.url)
         #expect(calls == 1)
@@ -171,7 +171,7 @@ import Testing
         let imported = try #require(timeline.selectedTrack)
         try #require(timeline.project.format(of: imported) == .mono)
         timeline.updateTrack(imported.id, action: "Solo") { $0.solo = true }
-        f.document.mixSaveChoice = { _ in (.mix, false) }
+        f.document.mixSaveChoice = { _ in (.mix, .ask) }
 
         try await f.save(f.url)
         let saved = try AudioFiles.read(f.url)
@@ -208,7 +208,7 @@ import Testing
         defer { f.close() }
         let original = try Data(contentsOf: f.url)
         f.document.performTrackCommand(.addStereoTrack)
-        f.document.mixSaveChoice = { _ in (.cancel, true) }
+        f.document.mixSaveChoice = { _ in (.cancel, .application) }
         await #expect(throws: CocoaError(.userCancelled)) { try await f.save(f.url) }
         #expect(try Data(contentsOf: f.url) == original)
         #expect(WarningPreference.layeredAudioSave.enabled(in: f.defaults))
@@ -262,7 +262,7 @@ import Testing
         #expect(recovered.timelineSession?.project.originalSound?.format?.bits == f.document.waveform?.clip.sourceFormat?.bits)
         var warned = false
         recovered.warningDefaults = f.defaults
-        recovered.mixSaveChoice = { _ in warned = true; return (.mix, false) }
+        recovered.mixSaveChoice = { _ in warned = true; return (.mix, .ask) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             recovered.save(to: f.url, ofType: "com.microsoft.waveform-audio", for: .saveOperation) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
@@ -295,7 +295,7 @@ import Testing
         #expect(editor.clip.channelCount == 1)
         #expect(editor.clip.samples(channel: 0, in: 0..<4) == [-0.125, 0.125, 0.125, -0.125])
         #expect(editor.selection == 1..<3 && f.document.timelineSession == nil)
-        f.document.mixSaveChoice = { _ in Issue.record("A waveform save prompted for a project"); return (.cancel, false) }
+        f.document.mixSaveChoice = { _ in Issue.record("A waveform save prompted for a project"); return (.cancel, .ask) }
         try await f.save(f.url)
         #expect(try AudioFiles.read(f.url).channelCount == 1)
     }
@@ -341,8 +341,9 @@ import Testing
         let alert = LayeredSaveWarning.alert(for: URL(fileURLWithPath: "/example/Interview.wav"))
         #expect(alert.messageText.contains("Interview.wav"))
         #expect(alert.buttons.map(\.title) == ["Save Mix", "Save Project As…", "Cancel"])
-        #expect(alert.suppressionButton?.state == .off)
-        #expect(alert.suppressionButton?.title == "Don’t show again")
+        let scope = try #require(alert.accessoryView as? NSPopUpButton)
+        #expect(scope.indexOfSelectedItem == 0)
+        #expect(scope.itemTitles == ["Ask next time", "Skip for this project", "Skip on this Mac"])
     }
 
     @Test func resetWarningsRestoresEverySuppressionAndKeepsOtherPreferences() throws {

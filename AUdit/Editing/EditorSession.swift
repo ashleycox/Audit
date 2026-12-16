@@ -451,7 +451,7 @@ final class EditorSession {
         case .paste: paste()
         case .trim:
             guard !selection.isEmpty else { return }
-            change(to: clip.sliced(selection), playhead: 0, selected: 0..<selection.count, name: "Trim", playbackEdit: .init(before: selection, after: 0..<selection.count))
+            change(to: clip.sliced(selection), playhead: 0, selected: 0..<selection.count, name: "Trim", playbackEdit: .init(before: selection, after: 0..<selection.count), family: .effect)
         case .mute: replaceWithSilence()
         case .undo: undoManager?.undo()
         case .redo: undoManager?.redo()
@@ -514,9 +514,9 @@ final class EditorSession {
             if ApplicationActions.run(.newSound), let other = (ApplicationActions.current as? SoundDocument)?.session {
                 other.insert(contents, at: 0, name: "Paste")
             }
-        case .replaceClipboard: insert(contents, at: start, name: "Replace", replacing: selection)
+        case .replaceClipboard: insert(contents, at: start, name: "Replace", replacing: selection, family: .replace)
         case .mixClipboard, .overwriteClipboard:
-            if clip.frameCount == 0 { insert(contents, at: 0, name: "Paste"); return }
+            if clip.frameCount == 0 { insert(contents, at: 0, name: command.title, family: .clipboardCommand(command)); return }
             let source = clip, revision = waveformRevision
             let mixing = command == .mixClipboard
             processing = true
@@ -529,7 +529,7 @@ final class EditorSession {
                     let replacement = mixing ? try await Self.mix(source.sliced(interval), with: inserted) : inserted
                     try Task.checkCancellation()
                     guard let self, waveformRevision == revision else { return }
-                    apply(replacement, range: interval, name: mixing ? "Mix" : "Overwrite")
+                    apply(replacement, range: interval, name: mixing ? "Mix" : "Overwrite", family: mixing ? .mix : .overwrite)
                 } catch is CancellationError {} catch { self?.present(error) }
             }
         default: break
@@ -617,7 +617,8 @@ final class EditorSession {
             let join = range.lowerBound
             let nextPosition = moving || range.contains(position) ? join : ((ripple && position >= range.upperBound) ? position - range.count : position)
             change(to: next, playhead: nextPosition, selected: join..<join, name: copy ? "Cut" : "Delete",
-                   playbackEdit: .init(before: range, after: join..<(join + replacement.frameCount)))
+                   playbackEdit: .init(before: range, after: join..<(join + replacement.frameCount)), family: .deletion,
+                   changedRange: join..<(join + replacement.frameCount))
             if copy { Self.clipboard = removed }
             speech.didDelete(state: state)
         } catch { present(error) }
@@ -634,14 +635,15 @@ final class EditorSession {
             if clip.sampleIdentity == take.sampleIdentity { didRecord?(0..<take.frameCount) }
             return
         }
-        insert(take, at: frame, name: "Record", didInsert: didRecord)
+        insert(take, at: frame, name: "Record", family: nil, didInsert: didRecord)
     }
 
     func awaitRecordingEdit() async {
         await operation?.value
     }
 
-    private func insert(_ input: AudioClip, at frame: Int, name: String, replacing range: Range<Int>? = nil, didInsert: ((Range<Int>) -> Void)? = nil) {
+    private func insert(_ input: AudioClip, at frame: Int, name: String, replacing range: Range<Int>? = nil,
+                        family: PostEditFamily? = .paste, didInsert: ((Range<Int>) -> Void)? = nil) {
         let interval = range ?? (frame..<frame)
         // An empty sound adopts the inserted clip's format. An existing sound defines the rate and
         // channel count for conversion.
@@ -649,8 +651,8 @@ final class EditorSession {
         let channels = clip.frameCount == 0 ? input.channelCount : clip.channelCount
         if input.sampleRate == rate, input.channelCount == channels {
             let revision = waveformRevision
-            if clip.frameCount == 0 { change(to: input, playhead: 0, selected: 0..<input.frameCount, name: name) }
-            else { apply(input, range: interval, name: name) }
+            if clip.frameCount == 0 { change(to: input, playhead: 0, selected: 0..<input.frameCount, name: name, family: family) }
+            else { apply(input, range: interval, name: name, family: family) }
             if waveformRevision != revision { didInsert?(selection) }
             return
         }
@@ -662,7 +664,7 @@ final class EditorSession {
                 let converted = try await Self.convert(input, rate: rate, channels: channels)
                 try Task.checkCancellation()
                 guard let self, waveformRevision == revision else { return }
-                apply(converted, range: interval, name: name)
+                apply(converted, range: interval, name: name, family: family)
                 if waveformRevision != revision { didInsert?(selection) }
             } catch is CancellationError {} catch { self?.present(error) }
         }
@@ -681,19 +683,20 @@ final class EditorSession {
         } catch { present(error) }
     }
 
-    private func apply(_ replacement: AudioClip, range: Range<Int>, name: String, includingEndCue: Bool = false) {
+    private func apply(_ replacement: AudioClip, range: Range<Int>, name: String, includingEndCue: Bool = false,
+                       family: PostEditFamily? = .effect) {
         do {
             if replacement.sampleRate != clip.sampleRate, range == 0..<clip.frameCount {
                 // A whole-sound format conversion can change the sample count. Preserve the
                 // playhead's relative position inside the converted clip.
                 let ratio = Double(replacement.frameCount) / Double(max(1, clip.frameCount))
                 change(to: replacement, playhead: Int((Double(position) * ratio).rounded()),
-                       selected: 0..<replacement.frameCount, name: name)
+                       selected: 0..<replacement.frameCount, name: name, family: family)
                 return
             }
             let updated = try clip.replacing(range, with: replacement, includingEndCue: includingEndCue)
             let end = range.lowerBound + replacement.frameCount
-            change(to: updated, playhead: range.lowerBound, selected: range.lowerBound..<end, name: name)
+            change(to: updated, playhead: range.lowerBound, selected: range.lowerBound..<end, name: name, family: family)
         } catch { present(error) }
     }
 
@@ -724,13 +727,14 @@ final class EditorSession {
                 let edit = try await ChannelEditing.render(source, channels: chosen, range: range, transform: transform)
                 try Task.checkCancellation()
                 guard let self, revision == self.waveformRevision else { return }
-                self.change(to: edit.output, playhead: range.lowerBound, selected: edit.selected, name: name)
+                self.change(to: edit.output, playhead: range.lowerBound, selected: edit.selected, name: name, family: .effect)
             }
         }
     }
 
     func change(to updated: AudioClip, playhead: Int, selected: Range<Int>, name: String,
-                selectAllChannels: Bool = false, playbackEdit: PlaybackEdit? = nil, restoringChannels: IndexSet? = nil) {
+                selectAllChannels: Bool = false, playbackEdit: PlaybackEdit? = nil, restoringChannels: IndexSet? = nil,
+                family: PostEditFamily? = nil, changedRange: Range<Int>? = nil) {
         guard !dictation.active else { return }
         // Capture the edit location and view state together with the audio. Undo must restore the
         // working context as well as the samples.
@@ -762,7 +766,11 @@ final class EditorSession {
         clip = updated
         if selectAllChannels { navigation.channelScope = nil }
         else if let restoringChannels { navigation.channelScope = restoringChannels }
-        position = continuing ? frame : max(0, min(updated.frameCount, playhead))
+        // Resolve only after capturing the inverse splice and previous
+        // transport state. Undo/redo supply an exact snapshot and no family.
+        let destination = family?.resolve(defaults: defaults, previous: oldSelection, head: oldPosition,
+            result: selected, position: playhead, duration: updated.frameCount, changed: changedRange)
+        position = continuing ? frame : destination?.position ?? max(0, min(updated.frameCount, playhead))
         if continuing {
             boundary = finish ?? updated.frameCount
             let span = auditionSpan.map { PlaybackSpan(start: splice.map($0.start, limit: updated.frameCount), finish: boundary) }
@@ -773,7 +781,7 @@ final class EditorSession {
             }
             if moving { playbackOrigin = origin; auditionSpan = span }
         }
-        select(selected)
+        select(destination?.selection ?? selected)
         cues = updated.cueFrames
         navigation.lastAddedMarker = nil
         if oldView == 0..<previous.frameCount || oldView.isEmpty { visibleRange = 0..<updated.frameCount }

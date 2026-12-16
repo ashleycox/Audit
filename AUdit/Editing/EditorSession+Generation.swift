@@ -62,7 +62,8 @@ extension EditorSession {
             // Generation runs off the editor actor. Discard a result made against a clip or marker
             // set that changed before it completed.
             guard let self, revision == waveformRevision, source.cuePoints == clip.cuePoints else { return }
-            change(to: updated, playhead: range.lowerBound, selected: range.lowerBound..<(range.lowerBound + frames), name: action.title)
+            change(to: updated, playhead: range.lowerBound, selected: range.lowerBound..<(range.lowerBound + frames), name: action.title,
+                   family: action.replacesSelection ? .replace : .insert)
         }
     }
 }

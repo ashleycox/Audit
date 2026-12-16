@@ -52,6 +52,8 @@ import Testing
         let changed = try action("Select all tracks when opening a project, Editing", window: window)
         #expect(changed.perform())
         #expect(try action("Reset Section", window: window).perform())
+        try #require(controller.navigation.sheet == .reset)
+        controller.navigation.confirmReset()
         #expect(!defaults.bool(forKey: "timelineEditAllTracks"))
         #expect(try !action("Reset Section", window: window).perform())
     }
@@ -152,6 +154,8 @@ import Testing
         #expect(reopened.session?.project.tracks.first?.input == route)
         #expect(reopened.session?.project.folders.first?.name == "Interviews")
         #expect(try action("Reset Section", window: window).perform())
+        try #require(controller.navigation.sheet == .reset)
+        controller.navigation.confirmReset()
         #expect(try DocumentDefaults.templates(in: defaults).map(\.name) == ["Interview"])
         #expect(DocumentDefaults.newProject(in: defaults).tracks.isEmpty)
     }
@@ -176,6 +180,8 @@ import Testing
         #expect(defaults.string(forKey: "exportPathPattern") == "{track_number}/{track_name}")
         #expect(controller.navigation.query == "file and folder pattern")
         try #require(action("Reset Section", window: window).perform())
+        try #require(controller.navigation.sheet == .reset)
+        controller.navigation.confirmReset()
         #expect(defaults.object(forKey: "exportPathPattern") == nil)
     }
 

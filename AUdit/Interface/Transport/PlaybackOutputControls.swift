@@ -141,9 +141,12 @@ import SwiftUI
 
 struct PlaybackOutputControls: View {
     @Bindable var inspector: PlaybackInspector
-    private let output = PlaybackOutput.shared
+    private let output: PlaybackOutput
 
-    init(inspector: PlaybackInspector = PlaybackInspector()) { self.inspector = inspector }
+    init(inspector: PlaybackInspector = PlaybackInspector(), output: PlaybackOutput = .shared) {
+        self.inspector = inspector
+        self.output = output
+    }
 
     var body: some View {
         Form {
@@ -173,9 +176,24 @@ struct PlaybackOutputControls: View {
                     Text("Left/right balance")
                 }.accessibilityValue(output.balance == 0 ? "Centre" : "\(abs(output.balance).formatted(.percent)) \(output.balance < 0 ? "left" : "right")")
                     .accessibilityIdentifier("playbackOutput.balance").helpTag("Shift playback towards the left or right output.")
-                Button("Restore Full Volume and Centre Balance") { output.set(volume: 1, balance: 0) }
-                    .accessibilityIdentifier("playbackOutput.resetLevels").helpTag("Set playback volume to full and balance to centre.")
+                HStack {
+                    Button("Reset Volume and Balance") { output.set(volume: 1, balance: 0) }
+                        .accessibilityLabel("Restore Full Volume and Centre Balance")
+                        .accessibilityIdentifier("playbackOutput.resetLevels")
+                        .helpTag("Set playback volume to full and balance to centre.")
+                    Button("Reset Listening") {
+                        // Change the current document's mode only if needed. A neutral
+                        // project that follows the app must continue to inherit it.
+                        if inspector.mode != .stereo { inspector.mode = .stereo }
+                        output.set(volume: 1, balance: 0)
+                    }
+                    .accessibilityLabel("Restore Stereo, Full Volume and Centre Balance")
+                    .accessibilityIdentifier("playbackOutput.neutral")
+                    .helpTag("Restore stereo for this document, full playback volume and centre balance for all documents.")
+                }
             }
+            Text("Listening only. Master meters and exports follow the mix.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.formStyle(.grouped).frame(minWidth: 480, minHeight: 398)
             .shortcutScope("Playback Output")
             .onAppear { inspector.start() }

@@ -404,3 +404,148 @@ extension ProjectPreferencesTests {
         #expect(edits == 1)
     }
 }
+
+extension ProjectPreferencesTests {
+    @Test func portableSectionsMergeOrReplaceOnlyTheReviewedProjectKeys() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        app.set(12.0, forKey: "snapSearchMS")
+        let first = ProjectPreferences(application: app, suite: suite)
+        first.defaults.set(true, forKey: "snapMarkersToZero")
+        first.defaults.set("Never transfer me", forKey: "playbackDevice")
+        first.defaults.set(Data([9]), forKey: "scratchFolder")
+        first.defaults.set(5, forKey: "rewindSpeed")
+        let all = Set(SettingsPane.allCases)
+        let data = try ProjectSettingTransfer.capture(first, panes: all)
+        let payload = try #require(try ProjectSettingTransfer.projectPayload(data, panes: all))
+        let dictionary = try #require(try PropertyListSerialization.propertyList(from: payload, format: nil) as? [String: Any])
+        #expect(dictionary["scratchFolder"] == nil && dictionary["playbackDevice"] == nil)
+        #expect(dictionary["snapSearchMS"] == nil)
+        let other = ProjectPreferences(application: app, suite: suite)
+        other.defaults.set(false, forKey: "snapMarkersToZero")
+        other.defaults.set(10.0, forKey: "snapSearchMS")
+        other.defaults.set(2, forKey: "rewindSpeed")
+        let diff = try ProjectSettingTransfer.review(data, for: other, panes: [.editing], replacing: false)
+        #expect(diff.changes.count == 1 && diff.conflicts == 1)
+        #expect(!other.defaults.bool(forKey: "snapMarkersToZero"))
+        try ProjectSettingTransfer.apply(data, to: other, panes: [.editing], replacing: false)
+        #expect(other.defaults.bool(forKey: "snapMarkersToZero"))
+        #expect(other.defaults.double(forKey: "snapSearchMS") == 10)
+        #expect(other.defaults.integer(forKey: "rewindSpeed") == 2)
+        try ProjectSettingTransfer.apply(data, to: other, panes: [.editing], replacing: true)
+        #expect(!other.overrides(key: "snapSearchMS") && other.defaults.double(forKey: "snapSearchMS") == 12)
+        let inherited = try ProjectSettingTransfer.capture(first, panes: [.editing], includeInherited: true)
+        try ProjectSettingTransfer.apply(inherited, to: other, panes: [.editing], replacing: false)
+        app.set(20.0, forKey: "snapSearchMS")
+        #expect(other.overrides(key: "snapSearchMS") && other.defaults.double(forKey: "snapSearchMS") == 12)
+    }
+
+    @Test func invalidTransferIsRejectedBeforePublishingAnyValue() throws {
+        let preferences = ProjectPreferences()
+        preferences.defaults.set(7, forKey: "rewindSpeed")
+        var writes = 0
+        preferences.changed = { _ in writes += 1 }
+        for (version, key, value) in [(2, "rewindSpeed", 2 as Any), (1, "scratchFolder", Data([3]) as Any),
+                                     (1, "rewindSpeed", true as Any), (1, "rewindSpeed", "Fast" as Any), (1, "shortcutLibrary.v1", Data() as Any)] {
+            let root: [String: Any] = ["version": version, "sections": ["transport", "storage"],
+                                       "values": ["fastForwardSpeed": 6, key: value]]
+            let data = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+            #expect(throws: (any Error).self) {
+                try ProjectSettingTransfer.apply(data, to: preferences, panes: [.transport, .storage], replacing: true)
+            }
+            #expect(preferences.defaults.integer(forKey: "rewindSpeed") == 7)
+            #expect(writes == 0)
+        }
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func reviewPinsEqualValuesAndUndoPreservesLaterChangesInOtherSections() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        app.set(5, forKey: "rewindSpeed")
+        let prefs = ProjectPreferences(application: app, suite: suite)
+        var saved: Data?
+        prefs.changed = { saved = $0 }
+        let model = SettingsNavigation(defaults: prefs.defaults, project: prefs)
+        let entries = SettingEntry.catalogue(in: prefs.defaults)
+        let speed = try #require(entries.first { $0.key == "rewindSpeed" })
+        model.show(.transport)
+        #expect(model.source(speed) == "Inherited from AUdit")
+        prefs.pin(speed)
+        app.set(7, forKey: speed.key)
+        #expect(prefs.defaults.integer(forKey: speed.key) == 5)
+        #expect(model.source(speed) == "Project override")
+        prefs.defaults.set(4, forKey: "fastForwardSpeed")
+        model.query = "rewind"
+        model.requestReset(model.resettable(entries))
+        #expect(model.pendingReset.count == 2)
+        #expect(prefs.defaults.integer(forKey: speed.key) == 5)
+        model.confirmReset()
+        #expect(prefs.defaults.integer(forKey: speed.key) == 7)
+        prefs.defaults.set(false, forKey: "showOverview")
+        model.restoreReset()
+        let other = ProjectPreferences(application: app, suite: suite)
+        other.load(saved)
+        #expect(other.defaults.integer(forKey: speed.key) == 5)
+        #expect(other.defaults.integer(forKey: "fastForwardSpeed") == 4)
+        #expect(other.overrides(key: "showOverview"))
+    }
+
+    @Test func undoRestoresAMissingFolderWithoutCreatingANewBookmark() throws {
+        let project = ProjectPreferences()
+        let reference = UUID().uuidString
+        project.load(try PropertyListSerialization.data(fromPropertyList: ["takesFolder": reference], format: .binary, options: 0))
+        var saved: Data?
+        project.changed = { saved = $0 }
+        let model = SettingsNavigation(defaults: project.defaults, project: project)
+        let entry = try #require(SettingEntry.catalogue(in: project.defaults).first { $0.key == "takesFolder" })
+        #expect(model.missingRequirement(entry) != nil)
+        model.reset([entry])
+        #expect(!project.needsLocalFolder(entry.key))
+        model.restoreReset()
+        let data = try #require(saved)
+        let result = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(result[entry.key] as? String == reference)
+        #expect(project.needsLocalFolder(entry.key))
+    }
+
+    @Test func everyReviewControlHasAStableShortcutAndRendersWithoutADocument() async throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let project = ProjectPreferences(application: app, suite: suite)
+        let model = SettingsNavigation(defaults: project.defaults, project: project)
+        project.defaults.set(true, forKey: "snapMarkersToZero")
+        project.defaults.set(15, forKey: "snapSearchMS")
+        model.pane = .editing
+        model.requestReset(model.resettable(SettingEntry.catalogue(in: project.defaults)))
+        for (view, name, size) in [
+            (ShortcutSurface.hosting(SettingsReviewView(model: model)), "settings-review", NSSize(width: 740, height: 540)),
+            (ShortcutSurface.hosting(SettingsResetView(model: model)), "settings-reset", NSSize(width: 580, height: 360)),
+            (ShortcutSurface.hosting(SettingsTransferView(model: model, project: project)), "settings-transfer", NSSize(width: 760, height: 570))
+        ] {
+            let window = NSWindow(contentViewController: view)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.setContentSize(size)
+            window.contentView?.layoutSubtreeIfNeeded()
+            await Task.yield()
+            try captureQualityWindow(window, name: name, appearance: .aqua)
+            // Offscreen fixture windows add title-bar and scroll-bar
+            // actions. Neither belongs to the sheet's controls.
+            let chrome = ["CloseButton", "MinimizeButton", "ZoomButton", "IncrementArrow",
+                          "DecrementArrow", "IncrementPage", "DecrementPage"]
+            let scope = InterfaceShortcuts.shared.context(for: window)
+            let systemTargets = Set(chrome.map { ShortcutTarget(kind: "control", context: scope, name: $0, action: "Activate") })
+            let actions = InterfaceShortcuts().controls(in: window).filter {
+                $0.target.title.hasSuffix("— Activate") && !systemTargets.contains($0.target)
+            }
+            #expect(actions.count >= 2)
+            for action in actions { #expect(SettingsReviewShortcuts.targets.contains(action.target)) }
+            try captureQualityWindow(window, name: name + "-dark", appearance: .darkAqua)
+        }
+    }
+}

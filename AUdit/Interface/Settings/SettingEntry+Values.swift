@@ -69,7 +69,7 @@ extension SettingEntry {
         return [values, instruction].compactMap { $0 }.joined(separator: ". ")
     }
 
-    private func display(_ value: Any?) -> String {
+    func display(_ value: Any?) -> String {
         if let number = value as? NSNumber {
             if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "On" : "Off" }
             switch key {

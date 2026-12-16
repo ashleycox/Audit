@@ -11,6 +11,7 @@ struct GeneralSettings: View {
     @AppStorage("warnAboutLayeredAudioSave") private var warnLayers = true
     var speech = EditorSpeech()
     @State private var restored = false
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
 
     var body: some View {
         Form {
@@ -26,23 +27,45 @@ struct GeneralSettings: View {
                 Text("Editor").tag("editor")
                 Text("First available control").tag("first")
             }
-            Toggle("Warn before saving a layered sound as a mix", isOn: $warnLayers)
-            if includesShortcuts {
-                Toggle("Warn about VoiceOver shortcut conflicts", isOn: Binding(get: {
-                    shortcuts.warnAboutVoiceOverShortcuts
-                }, set: { shortcuts.warnAboutVoiceOverShortcuts = $0 }))
-            }
-            LabeledContent("Warnings") {
-                Button("Reset Warnings") {
-                    if includesShortcuts { WarningPreference.reset(in: defaults, shortcuts: shortcuts) }
-                    else { defaults.removeObject(forKey: "warnAboutLayeredAudioSave") }
-                    restored = true
-                    speech.speak("Warnings reset")
+            Section("Warnings") {
+                Toggle("Warn before saving a layered sound as a mix", isOn: $warnLayers)
+                    .accessibilityIdentifier(WarningPreference.layeredAudioSave.rawValue)
+                let overridden = navigation?.project?.overrides(key: WarningPreference.layeredAudioSave.rawValue) == true
+                Text(includesShortcuts ? "Applies on this Mac unless a project has its own choice." :
+                        overridden ? "Set in this project." : "Inherited from AUdit Settings.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if !warnLayers {
+                    LabeledContent("Save mix warning is off") {
+                        Button("Restore Save Mix Warning") {
+                            warnLayers = true
+                            speech.speak("Save mix warning restored")
+                        }.accessibilityIdentifier("settingReview.warnMix")
+                    }
                 }
-                .accessibilityIdentifier("settings.resetWarnings")
+                if includesShortcuts {
+                    Toggle("Warn about VoiceOver shortcut conflicts", isOn: Binding(get: {
+                        shortcuts.warnAboutVoiceOverShortcuts
+                    }, set: { shortcuts.warnAboutVoiceOverShortcuts = $0 }))
+                    .accessibilityIdentifier(WarningPreference.voiceOverShortcut.rawValue)
+                    if !shortcuts.warnAboutVoiceOverShortcuts {
+                        LabeledContent("Shortcut warning is off on this Mac") {
+                            Button("Restore Shortcut Warning") {
+                                shortcuts.warnAboutVoiceOverShortcuts = true
+                                speech.speak("Shortcut warning restored")
+                            }.accessibilityIdentifier("settingReview.warnKeys")
+                        }
+                    }
+                }
+                LabeledContent(includesShortcuts ? "All warnings on this Mac" : "Save mix warning in this project") {
+                    Button("Reset Warnings") {
+                        if includesShortcuts { WarningPreference.reset(in: defaults, shortcuts: shortcuts) }
+                        else { defaults.removeObject(forKey: "warnAboutLayeredAudioSave") }
+                        restored = true
+                        speech.speak("Warnings reset")
+                    }.accessibilityIdentifier("settings.resetWarnings")
+                }
+                if restored { Text(includesShortcuts ? "Warnings reset." : "Using the AUdit warning setting.").foregroundStyle(.secondary) }
             }
-            Text(restored ? "Warnings reset." : "Show warnings you previously chose to skip.")
-                .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
     }

@@ -220,7 +220,8 @@ extension EditorSession {
                 guard let self, waveformRevision == revision else { return }
                 let deleting = command == .deleteSelection || command == .cut
                 let cursor = deleting && !wasPlaying && !range.contains(oldPosition) ? oldPosition : result.selected.lowerBound
-                change(to: result.output, playhead: cursor, selected: result.selected, name: command.title)
+                change(to: result.output, playhead: cursor, selected: result.selected, name: command.title,
+                       family: .clipboardCommand(command), changedRange: deleting && !ripple ? range : result.selected)
                 if let write, let copy = result.copied { AudioClipboard.shared.finish(copy, for: write) }
                 if deleting { announceDeletion(state: state) }
             }

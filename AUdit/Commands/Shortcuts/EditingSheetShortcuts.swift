@@ -45,7 +45,7 @@ enum EditingSheetShortcuts {
             }
         }
         for (id, label) in [(PlaybackChannelMode.key, "Playback channel mode"), ("playbackOutput.inherit", "Use AUdit Setting"),
-                            ("playbackOutput.resetLevels", "Restore Full Volume and Centre Balance")] {
+                            ("playbackOutput.neutral", "Restore Stereo, Full Volume and Centre Balance"), ("playbackOutput.resetLevels", "Restore Full Volume and Centre Balance")] {
             all.insert(.init(kind: "control", context: "Playback Output", name: id, action: "Activate", label: label))
         }
         func controls(_ scope: String, _ buttons: [String], fields: [String] = []) {

@@ -118,7 +118,18 @@ import Foundation
         return entry.option.map { patch.fields.contains($0.id) } ?? !patch.fields.isEmpty
     }
 
+    func canPin(_ entry: SettingEntry) -> Bool {
+        if entry.encoder != nil || entry.deliveryFormat != nil { return true }
+        guard let value = defaults.object(forKey: entry.key) ?? entry.factory else { return false }
+        return schema.accepts(entry.key, value: value)
+    }
+
     func pin(_ entry: SettingEntry) {
+        guard canPin(entry) else { return }
+        if let format = entry.deliveryFormat {
+            DeliverySpecification.saved(for: format, in: defaults).save(for: format, in: defaults)
+            return
+        }
         if let format = entry.encoder {
             var patch = ProjectEncoderOverrides.read(format, in: defaults) ?? ProjectEncoderOverrides(format: format)
             let current = EncoderSettings.defaults(for: format, in: defaults)
@@ -129,6 +140,40 @@ import Foundation
             }
         } else if let value = defaults.object(forKey: entry.key) ?? entry.factory, schema.accepts(entry.key, value: value) {
             defaults.set(value, forKey: entry.key)
+        }
+    }
+
+    var explicitValues: [String: Any] { values }
+
+    /// One domain update prevents observers and the document undo history
+    /// from seeing a succession of half-applied settings.
+    func replaceValues(_ replacements: [String: Any]) {
+        loading = true
+        defaults.setPersistentDomain(replacements, forName: domain.name)
+        loading = false
+        publish()
+    }
+
+    /// Undo only the settings the review touched. Retain original local
+    /// folder identifiers so undo on a second Mac restores even a missing
+    /// destination without inventing a new permission.
+    func restoration(for entries: [SettingEntry]) -> @MainActor () -> Void {
+        let keys = Set(entries.map { entry in
+            entry.encoder.map(ProjectEncoderOverrides.key) ?? entry.key
+        })
+        let previous = values.filter { keys.contains($0.key) }
+        let folders = references.filter { keys.contains($0.key) }
+        return { [weak self] in
+            guard let self else { return }
+            var domainValues = self.defaults.persistentDomain(forName: self.domain.name) ?? [:]
+            for key in keys {
+                domainValues[key] = previous[key]
+                self.references[key] = folders[key]
+            }
+            self.loading = true
+            self.defaults.setPersistentDomain(domainValues, forName: self.domain.name)
+            self.loading = false
+            self.publish(force: true, restoring: Set(folders.keys))
         }
     }
 
@@ -173,7 +218,7 @@ import Foundation
         loading = false
     }
 
-    private func publish(force: Bool = false) {
+    private func publish(force: Bool = false, restoring: Set<String> = []) {
         guard !loading else { return }
         var raw = defaults.persistentDomain(forName: domain.name) ?? [:]
         let converted = extractProfiles(&raw, migrating: false)
@@ -186,7 +231,7 @@ import Foundation
         guard force || !last.isEqual(to: saved) else { return }
         for key in Self.folders {
             if let bookmark = saved[key] as? Data {
-                if bookmark != last[key] as? Data || references[key] == nil {
+                if !restoring.contains(key), bookmark != last[key] as? Data || references[key] == nil {
                     let id = UUID()
                     local.set(bookmark, forKey: "projectFolder." + id.uuidString)
                     references[key] = id

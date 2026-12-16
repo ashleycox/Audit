@@ -109,7 +109,7 @@ struct RecordingCloseTests {
         undo.beginUndoGrouping()
         document.performTrackCommand(.addMonoTrack)
         undo.endUndoGrouping()
-        document.mixSaveChoice = { _ in (.mix, false) }
+        document.mixSaveChoice = { _ in (.mix, .ask) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             document.save(to: url, ofType: "com.microsoft.waveform-audio", for: .saveOperation) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }

@@ -33,7 +33,10 @@ final class ProjectEffectTarget {
                 // The transform runs asynchronously. Recheck the originating revision before
                 // replacing any regions with its output.
                 guard let session, revision == session.revision else { return }
-                if session.commit(result.project, action: name) { session.selection = result.selected.clamped(to: 0..<session.duration) }
+                let previous = session.selection, head = session.position
+                if session.commit(result.project, action: name) {
+                    session.finishEdit(.effect, previous: previous, head: head, result: result.selected, cursor: session.position)
+                }
             } catch is CancellationError {} catch { session?.errorMessage = error.localizedDescription }
         }
     }

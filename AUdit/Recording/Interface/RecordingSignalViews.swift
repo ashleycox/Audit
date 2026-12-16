@@ -66,8 +66,8 @@ struct RecordingInputPeakView: View {
                 LabeledContent("Input · " + profile.measurementName, value: "Hold " + profile.label(max(value, meters.hold)))
                     .monospacedDigit().font(.callout)
             }
-            EditorPeakMeter(name: "Recording input", shortName: compact ? "In" : profile.label(value),
-                            current: value, held: max(value, meters.hold), profile: profile,
+            EditorPeakMeter(name: "Recording input", shortName: compact ? "In" : nil,
+                            current: value, held: max(value, meters.hold), showsNumber: true, profile: profile,
                             liveOverload: peak >= 1 || !current.overloads.isEmpty, heldOverload: meters.clipped)
         }
     }

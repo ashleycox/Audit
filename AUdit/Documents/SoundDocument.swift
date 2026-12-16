@@ -62,7 +62,7 @@ final class SoundDocument: ConcurrentDocument {
     }
     var originalTimelineRevision: UUID? { didSet { publishArrangementChanges() } }
     var warningDefaults = UserDefaults.standard
-    var mixSaveChoice: @MainActor (URL) -> (LayeredSaveWarning.Choice, Bool) = LayeredSaveWarning.present
+    var mixSaveChoice: @MainActor (URL) -> (LayeredSaveWarning.Choice, LayeredSaveWarning.Suppression) = LayeredSaveWarning.present
     private var reviewingAudioClose = false { didSet { publishArrangementChanges() } }
     var projectDestination: @MainActor (String) -> URL? = TimelineFileCommands.chooseProjectURL
     var layeredCloseChoice: @MainActor () -> LayeredSaveWarning.CloseChoice = LayeredSaveWarning.reviewClose
@@ -338,22 +338,29 @@ final class SoundDocument: ConcurrentDocument {
                 return
             }
             let explicit = saveOperation == .saveOperation || saveOperation == .saveAsOperation || saveOperation == .saveToOperation
-            // A suppression belongs to the scope that supplied this warning.
-            // Capture it before Save As changes the document's identity.
+            // The effective policy decides whether to ask. The editor can
+            // choose a different scope for the answer, even on the first save.
             let warningStore: UserDefaults
             if let scope = timelineSession?.preferences, scope.overrides(key: WarningPreference.layeredAudioSave.rawValue) {
                 warningStore = scope.defaults
             } else {
                 warningStore = warningDefaults
             }
-            var suppressAfterSaving = false
+            var suppressAfterSaving: UserDefaults?
             if explicit, !reviewingAudioClose, (needsProjectDestination || fileType == Self.projectType), WarningPreference.layeredAudioSave.enabled(in: warningStore) {
                 let (choice, suppress) = mixSaveChoice(url)
                 switch choice {
-                case .mix: suppressAfterSaving = suppress
+                case .mix:
+                    switch suppress {
+                    case .ask: break
+                    case .project: suppressAfterSaving = timeline.preferences?.defaults
+                    case .application: suppressAfterSaving = warningDefaults
+                    }
                 case .project:
-                    chooseProjectDestination { error in
-                        if error == nil && suppress { WarningPreference.layeredAudioSave.setEnabled(false, in: warningStore) }
+                    chooseProjectDestination(skipMixWarning: suppress == .project) { [warningDefaults] error in
+                        if error == nil && suppress == .application {
+                            WarningPreference.layeredAudioSave.setEnabled(false, in: warningDefaults)
+                        }
                         completionHandler(error)
                     }
                     return
@@ -376,7 +383,7 @@ final class SoundDocument: ConcurrentDocument {
                         savingAudio = false
                         if error == nil && explicit {
                             savedAudioLayout = (url.standardizedFileURL, mix.channelCount)
-                            if suppressAfterSaving { WarningPreference.layeredAudioSave.setEnabled(false, in: warningStore) }
+                            if let suppressAfterSaving { WarningPreference.layeredAudioSave.setEnabled(false, in: suppressAfterSaving) }
                         }
                         completionHandler(error)
                     }
@@ -512,12 +519,31 @@ final class SoundDocument: ConcurrentDocument {
         }
     }
 
-    func chooseProjectDestination(completion: @escaping @MainActor (Error?) -> Void = SoundDocument.presentProjectSaveError) {
+    func chooseProjectDestination(skipMixWarning: Bool = false, completion: @escaping @MainActor (Error?) -> Void = SoundDocument.presentProjectSaveError) {
         guard !savingProjectCopy, canSaveAudioDocument, let url = projectDestination(displayName),
               let timeline = timelineSession ?? presentTimeline() else { completion(CocoaError(.userCancelled)); return }
+        // Put the answer in the snapshot used for this save, including
+        // when a listening preview is prepared. Never persist a cancelled
+        // decision, and leave later changes to an open settings window alone.
+        let previous = timeline.project.preferences
+        var staged = previous
+        if skipMixWarning, timeline.preferences != nil {
+            do {
+                var values = try previous.map {
+                    try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] ?? [:]
+                } ?? [:]
+                values[WarningPreference.layeredAudioSave.rawValue] = false
+                staged = try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+                projectSnapshot.withLock { $0?.preferences = staged }
+            } catch { completion(error); return }
+        }
         savingProjectCopy = true
         timeline.busy = true
         save(to: url, ofType: Self.projectType, for: .saveAsOperation) { [self] error in
+            if skipMixWarning, timeline.project.preferences == previous {
+                if error == nil { timeline.acceptSavedPreferences(staged) }
+                else { projectSnapshot.withLock { $0?.preferences = previous } }
+            }
             savingProjectCopy = false
             timeline.busy = false
             if error != nil { timeline.finishTrackPresentation?() }

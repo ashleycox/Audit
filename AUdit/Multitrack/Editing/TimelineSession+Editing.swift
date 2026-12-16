@@ -75,10 +75,11 @@ extension TimelineSession {
             let ripple = !silence && closesGapAfterDelete
             let state = speechState
             try next.delete(selection, in: ids, closeGap: ripple)
+            let previous = selection, head = position
             guard commit(next, action: action) else { return false }
             let join = min(start, duration)
-            if !playing && status != "Preparing playback" { position = join }
-            selection = join..<join
+            finishEdit(silence ? .effect : .deletion, previous: previous, head: head, result: join..<join,
+                       cursor: join, changed: ripple ? nil : previous)
             if !silence { speech.didDelete(state: state) }
             return true
         } catch { errorMessage = error.localizedDescription; return false }
@@ -188,8 +189,9 @@ extension TimelineSession {
             return cue.moved(to: start + cue.frame)
         }
         next.projectCues.sort { $0.frame < $1.frame }
+        let previous = selection, head = position
         guard commit(next, action: "Paste") else { return }
-        selection = start..<(start + contents.frames)
+        finishEdit(.paste, previous: previous, head: head, result: start..<(start + contents.frames), cursor: position)
     }
 
     func trimToSelection() {

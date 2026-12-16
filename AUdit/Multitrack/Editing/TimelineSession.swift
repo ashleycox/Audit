@@ -181,6 +181,14 @@ final class TimelineSession {
         self.speech.positionContext = { [weak self] frame, field in self?.spokenContext(at: frame, field: field) }
     }
 
+    /// Synchronise a setting included in a successful Save As snapshot.
+    /// The package on disk already contains the change, so this must not
+    /// register a new edit or fire a second document change notification.
+    func acceptSavedPreferences(_ data: Data?) {
+        project.preferences = data
+        preferences?.load(data)
+    }
+
     private func spokenContext(at frame: Int, field: SpokenField) -> String? {
         switch field {
         case .time: return nil
