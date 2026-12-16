@@ -17,7 +17,12 @@ import UniformTypeIdentifiers
     private weak var panel: NSPanel?
     var title: String { project == nil ? "Import Timeline" : "Export Timeline" }
 
-    init(_ project: TimelineProject? = nil) { self.project = project }
+    private let defaults: UserDefaults
+
+    init(_ project: TimelineProject? = nil, defaults: UserDefaults = .standard) {
+        self.project = project
+        self.defaults = defaults
+    }
 
     func show(in parent: NSWindow?) {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 458),
@@ -45,7 +50,7 @@ import UniformTypeIdentifiers
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         guard task == nil else { return }
         message = ""
-        task = Task {
+        task = WorkingFolders.task(in: defaults) { [self] in
             defer { task = nil }
             do { try await operation() }
             catch is CancellationError {}

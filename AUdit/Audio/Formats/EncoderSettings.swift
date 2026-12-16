@@ -58,9 +58,14 @@ struct EncoderSettings: Equatable, Codable, Sendable {
     var aacQuality = 96 // AVAudioQuality.high
 
     static func defaults(for encoding: AudioEncoding, in defaults: UserDefaults = .standard) -> Self {
-        guard let data = defaults.data(forKey: key(encoding)),
-              let value = try? JSONDecoder().decode(Self.self, from: data),
-              value.encoding == encoding, (try? value.validate()) != nil else { return Self(encoding: encoding) }
+        let base = decoded(defaults.data(forKey: key(encoding)), for: encoding) ?? Self(encoding: encoding)
+        guard let overrides = ProjectEncoderOverrides.read(encoding, in: defaults) else { return base }
+        return overrides.applying(to: base)
+    }
+
+    static func decoded(_ data: Data?, for encoding: AudioEncoding) -> Self? {
+        guard let data, let value = try? JSONDecoder().decode(Self.self, from: data),
+              value.encoding == encoding, (try? value.validate()) != nil else { return nil }
         return value
     }
 
@@ -69,7 +74,7 @@ struct EncoderSettings: Equatable, Codable, Sendable {
         defaults.set(data, forKey: Self.key(encoding))
     }
 
-    private static func key(_ encoding: AudioEncoding) -> String { "encoder.defaults." + encoding.rawValue }
+    static func key(_ encoding: AudioEncoding) -> String { "encoder.defaults." + encoding.rawValue }
 
     var sampleTypes: [SampleType] {
         switch encoding {

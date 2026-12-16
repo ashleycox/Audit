@@ -31,6 +31,7 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
     private let defaults: UserDefaults
     private let monitoring: Bool
     private let usesListeningMode: Bool
+    private lazy var listeningMode = ListeningModePreferences(defaults: defaults)
 
     init(monitoring: Bool = false, defaults: UserDefaults = .standard, usesListeningMode: Bool = true) {
         self.monitoring = monitoring
@@ -202,9 +203,8 @@ final class AudioTransport: WaveformPlayback, TimelinePlayback {
         output.refreshChannelMode()
         // Volume and balance are shared. A project can audition a different
         // channel pair or fold-down without changing another window's output.
-        let routing = defaults === UserDefaults.standard ? output.channelRouting :
-            PlaybackChannelRouting(PlaybackChannelMode(rawValue: defaults.integer(forKey: PlaybackChannelMode.key)) ?? .stereo)
-        let listening = usesListeningMode ? routing : nil
+        let listening = usesListeningMode
+            ? (defaults === UserDefaults.standard ? output.channelRouting : listeningMode.routing) : nil
         self.player = player
         let queue = PlaybackQueue(player: player)
         self.queue = queue

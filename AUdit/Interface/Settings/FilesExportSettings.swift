@@ -2,6 +2,7 @@ import SwiftUI
 
 struct FilesExportSettings: View {
     let defaults: UserDefaults
+    @State private var editingDelivery = false
     @AppStorage("exportPathPattern") private var pattern = "{format}/{track_name}"
     @AppStorage("newM4AEncoding") private var newM4A = "aac"
     @AppStorage(ProjectListeningPreview.preferenceKey) private var projectPreviewAudio = false
@@ -17,10 +18,12 @@ struct FilesExportSettings: View {
     private func form(scrollTo: @escaping (String) -> Void) -> some View {
         Form {
             Section("New documents") {
-                Picker("New M4A documents", selection: $newM4A) {
-                    Text("AAC").tag("aac")
-                    Text("Apple Lossless").tag("alac")
-                }.accessibilityIdentifier("newM4AEncoding")
+                SharedSetting("New M4A documents", pane: .files, key: "newM4AEncoding") {
+                    Picker("New M4A documents", selection: $newM4A) {
+                        Text("AAC").tag("aac")
+                        Text("Apple Lossless").tag("alac")
+                    }.accessibilityIdentifier("newM4AEncoding")
+                }
             }
             Section("Project packages") {
                 Toggle("Include listening preview in saved projects", isOn: $projectPreviewAudio)
@@ -46,16 +49,20 @@ struct FilesExportSettings: View {
             } footer: {
                 Text("These choices apply to new files and exports. Saving an opened file retains its source encoding where the file records it.")
             }
+            Section("Delivery specification") {
+                DeliverySettingsRow(format: encoding, defaults: defaults, editing: $editingDelivery)
+                    .id(DeliverySpecification.key(encoding))
+            }
         }
         .formStyle(.grouped)
         .defaultAppStorage(defaults)
-        .onReceive(NotificationCenter.default.publisher(for: .settingsReveal)) { notification in
-            guard let key = notification.userInfo?["key"] as? String,
-                  let format = AudioEncoding.allCases.first(where: {
+        .onSettingsReveal { key in
+            guard let format = AudioEncoding.allCases.first(where: {
                       let base = "encoder.defaults." + $0.rawValue
-                      return key == base || key.hasPrefix(base + ".")
+                      return key == base || key.hasPrefix(base + ".") || key == DeliverySpecification.key($0)
                   }) else { return }
             encoding = format
+            if key == DeliverySpecification.key(format) { scrollTo(key) }
             reveal = EncoderOption.supported(by: format).first { key.hasSuffix("." + $0.id) }.map { EncoderReveal(field: $0.id) }
         }
     }
@@ -65,29 +72,44 @@ private struct DefaultEncoderFields: View {
     let defaults: UserDefaults
     let reveal: EncoderReveal?
     let scrollTo: (String) -> Void
-    @State private var settings: EncoderSettings
+    let encoding: AudioEncoding
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
 
     init(encoding: AudioEncoding, defaults: UserDefaults, reveal: EncoderReveal?, scrollTo: @escaping (String) -> Void) {
         self.reveal = reveal
         self.scrollTo = scrollTo
         self.defaults = defaults
-        _settings = State(initialValue: EncoderSettings.defaults(for: encoding, in: defaults))
+        self.encoding = encoding
     }
 
     var body: some View {
+        // Resolve again for live changes in the parent window. Do not publish
+        // inherited updates as edits to this project's encoder profile.
+        let _ = navigation?.revision
+        let settings = EncoderSettings.defaults(for: encoding, in: defaults)
+        let binding = Binding(get: { EncoderSettings.defaults(for: encoding, in: defaults) },
+                              set: { $0.save(in: defaults) })
         Group {
             let options = EncoderOption.supported(by: settings.encoding)
             let prerequisite = options.first { $0.id == reveal?.field }?.prerequisite(in: settings)
             if let prerequisite { Text(prerequisite.message).foregroundStyle(.secondary) }
-            EncoderSettingsFields(settings: $settings, prerequisite: prerequisite, reveal: reveal, scrollTo: scrollTo)
+            EncoderSettingsFields(settings: binding, prerequisite: prerequisite, reveal: reveal, scrollTo: scrollTo)
             Menu("Reset One Option") {
                 ForEach(options) { option in
-                    Button(option.label) { option.reset(&settings) }.disabled(!option.changed(settings))
+                    if let navigation, let project = navigation.project {
+                        let entry = SettingEntry(pane: .files, key: EncoderSettings.key(encoding) + "." + option.id,
+                                                 label: option.label, factory: nil, keywords: option.keywords,
+                                                 encoder: encoding, option: option)
+                        Button(option.label) { navigation.reset([entry]) }.disabled(!project.overrides(entry))
+                    } else {
+                        Button(option.label) {
+                            var current = binding.wrappedValue
+                            option.reset(&current)
+                            binding.wrappedValue = current
+                        }.disabled(!option.changed(settings))
+                    }
                 }
             }.accessibilityIdentifier("encoder.defaults.resetOption")
         }
-        // Write this editor's values back to the defaults for the selected encoding. An
-        // export window can use the shared controls with its own unsaved copy.
-        .onChange(of: settings) { _, value in value.save(in: defaults) }
     }
 }

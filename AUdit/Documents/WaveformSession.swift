@@ -95,7 +95,7 @@ struct WaveformSession: Sendable {
 
     /// A path alone is insufficient. Replacement, truncation or an in-place
     /// external edit invalidates the saved frame coordinates.
-    private struct Identity: Codable, Equatable {
+    fileprivate struct Identity: Codable, Equatable, Sendable {
         let volume: Int32
         let inode: UInt64
         let size: Int64
@@ -122,6 +122,7 @@ struct WaveformSession: Sendable {
         let channels: IndexSet?
         let decisions: [ProjectEditReview.Decision]
         let selected: UUID?
+        var filename: String?
     }
 
     private struct SavedState: Codable {
@@ -194,7 +195,7 @@ struct WaveformSession: Sendable {
                                    rack: rack?.plan, original: rack?.dry.sampleIdentity))
             }
             let manifest = Manifest(file: identity, states: saved, current: current, viewport: viewport, channels: channels,
-                                    decisions: try decisions.map { try .init($0, waveform: true) }, selected: selected)
+                                    decisions: try decisions.map { try .init($0, waveform: true) }, selected: selected, filename: file.lastPathComponent)
             try LocalAudioPackage.save(manifest, in: staging)
             guard try Identity(file) == identity else { throw CocoaError(.fileReadCorruptFile) }
         }
@@ -268,6 +269,7 @@ extension WaveformSession {
     private struct SavedRack: Codable {
         let identity: Identity
         let plan: RackPlan
+        var filename: String?
     }
 
     static let rackFolder = URL.applicationSupportDirectory.appending(path: "AUdit/Waveform Racks", directoryHint: .isDirectory)
@@ -276,7 +278,7 @@ extension WaveformSession {
         let identity = try Identity(file)
         try LocalAudioPackage.publish(at: package(file, in: folder)) { staging in
             try LocalAudioPackage.write(rack.dry, to: staging.appending(path: "Original.caf"))
-            try LocalAudioPackage.save(SavedRack(identity: identity, plan: rack.plan), in: staging)
+            try LocalAudioPackage.save(SavedRack(identity: identity, plan: rack.plan, filename: file.lastPathComponent), in: staging)
             guard try Identity(file) == identity else { throw CocoaError(.fileWriteUnknown) }
         }
     }
@@ -287,5 +289,75 @@ extension WaveformSession {
         let record = try LocalAudioPackage.load(SavedRack.self, in: path)
         guard try Identity(file) == record.identity else { return nil }
         return try RackSnapshot.read(record.plan, from: path.appending(path: "Original.caf"), for: audio)
+    }
+}
+
+extension WaveformSession {
+    /// Display only the filename, keeping the location of the recording out
+    /// of a session. Older packages have a hash but no display name.
+    struct StoredItem: Identifiable, Sendable {
+        let id: URL
+        let name: String
+        let modified: Date
+        let bytes: Int64
+        let steps: Int
+        let protection: String?
+        fileprivate let stamp: Identity
+    }
+
+    /// List only published packages. Ignore staging directories and symbolic
+    /// links and never follow a file reference supplied by a manifest.
+    @concurrent static func inventory(open: [URL], sessions: URL = folder, racks: URL = rackFolder) async throws -> [StoredItem] {
+        var items: [StoredItem] = []
+        let manager = FileManager.default
+        for root in [sessions, racks] where manager.fileExists(atPath: root.path) {
+            let protected = Set(open.map { package($0, in: root).standardizedFileURL })
+            let directories = try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            for directory in directories {
+                try Task.checkCancellation()
+                let key = directory.lastPathComponent
+                guard key.count == 64, key.allSatisfy(\.isHexDigit),
+                      let info = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                      info.isDirectory == true, info.isSymbolicLink != true else { continue }
+                let isRack = root == racks
+                let summary: (String?, Int)
+                if isRack, let rack = try? LocalAudioPackage.load(SavedRack.self, in: directory) {
+                    summary = (rack.filename, rack.plan.steps.count)
+                } else if !isRack, let session = try? LocalAudioPackage.load(Manifest.self, in: directory) {
+                    summary = (session.filename, max(0, session.states.count - 1))
+                } else { continue }
+                let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])
+                let bytes = try files.reduce(Int64.zero) { total, file in
+                    total + Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+                }
+                let protection: String? = isRack ? "Protected rack original" :
+                    protected.contains(directory.standardizedFileURL) ? "Open in AUdit" : nil
+                items.append(.init(id: directory, name: summary.0 ?? "Earlier session " + key.prefix(8),
+                                   modified: info.contentModificationDate ?? .distantPast, bytes: bytes, steps: summary.1,
+                                   protection: protection, stamp: try Identity(directory)))
+            }
+        }
+        return items.sorted { $0.modified > $1.modified }
+    }
+
+    /// Recheck the user's selection against the current package and open
+    /// documents. A replacement session under the same path is a different
+    /// item. Trash gives the user a recovery path for a mistaken selection.
+    @concurrent static func discard(
+        _ items: [StoredItem], open: [URL], sessions: URL = folder,
+        moveToTrash: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) async throws {
+        let protected = Set(open.map { package($0, in: sessions).standardizedFileURL })
+        for item in items {
+            try Task.checkCancellation()
+            let path = item.id.standardizedFileURL
+            guard item.protection == nil, !protected.contains(path),
+                  path.deletingLastPathComponent().standardizedFileURL == sessions.standardizedFileURL,
+                  try path.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+                  try item.stamp == Identity(path) else {
+                throw ToolFailure.problem("The session for \(item.name) is in use or has changed. Review the list again.")
+            }
+            try moveToTrash(path)
+        }
     }
 }

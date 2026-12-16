@@ -69,9 +69,8 @@ import UniformTypeIdentifiers
     }
 
     @concurrent private static func resolveFolder(_ data: Data) async throws -> URL {
-        let url = try WorkingFolders.resolve(data)
-        guard try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw CocoaError(.fileNoSuchFile) }
-        return url
+        _ = try await WorkingFolders.displayPath(for: data)
+        return try WorkingFolders.resolve(data)
     }
 
     // A refresh can replace the review task while an earlier task is finishing. Wait for the latest
@@ -183,7 +182,7 @@ import UniformTypeIdentifiers
         panel.begin { response in
             guard response == .OK, let url = panel.url, !self.job.running else { return }
             self.clearVerification()
-            self.job.run(count: 1) { work in
+            self.job.run(count: 1, defaults: self.defaults) { work in
                 defer { self.refreshReview() }
                 work.activity = url.lastPathComponent
                 let output = try await ExportWriter.writeSingle(plan, to: url)
@@ -202,7 +201,7 @@ import UniformTypeIdentifiers
         clearVerification()
         let policy = collision
         let specifications = verifyExportedFiles ? deliverySpecifications : nil
-        job.run(count: plan.files.count) { work in
+        job.run(count: plan.files.count, defaults: defaults) { work in
             defer { self.refreshReview() }
             let outputs = try await ExportWriter.writeReviewed(plan, to: folder, collision: policy, expected: review.directoryID) { index, path in
                 work.completed = index

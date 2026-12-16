@@ -124,6 +124,7 @@ final class TimelineSession {
     @ObservationIgnored let pausedWinding = PausedWinding()
     @ObservationIgnored let transport: any TimelinePlayback
     @ObservationIgnored let preferences: ProjectPreferences?
+    @ObservationIgnored let recoverySchedule = ProjectRecoverySchedule()
     @ObservationIgnored var projectSettings: SettingsWindowController?
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let speech: EditorSpeech
@@ -170,6 +171,9 @@ final class TimelineSession {
         preferences?.changed = { [weak self] data in
             guard let self, project.preferences != data else { return }
             project.preferences = data
+            // A new override also needs a project destination when a sound
+            // has just been promoted, without changing its audio revision.
+            revisionDidChange?()
             onChange?()
             analysisDocument?.updateChangeCount(.changeDone)
         }
@@ -206,7 +210,7 @@ final class TimelineSession {
     func editTrackEffects(_ id: UUID) {
         guard editingAvailable, let track = project.tracks.first(where: { $0.id == id }), !track.locked else { return }
         let format = project.format(of: track), original = track.inserts
-        PluginWindows.shared.edit(original, title: track.name + " Effects", channelInserts: format == .stereo, onClose: finishTrackPresentation) { [weak self] chain in
+        PluginWindows.shared.edit(original, title: track.name + " Effects", channelInserts: format == .stereo, defaults: defaults, onClose: finishTrackPresentation) { [weak self] chain in
             guard let self, chain != original else { return }
             guard self.editingAvailable, let current = self.project.tracks.first(where: { $0.id == id }),
                   !current.locked, self.project.format(of: current) == format, current.inserts == original else {
@@ -284,12 +288,13 @@ final class TimelineSession {
         guard !busy, project.missingMedia[id] != nil else { return }
         busy = true
         let original = project
-        operation = Task { [weak self] in
+        operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
-                let repaired = try await TimelineArchive.relink(id, in: original, to: url)
+                var repaired = try await TimelineArchive.relink(id, in: original, to: url)
                 try Task.checkCancellation()
                 guard let self else { return }
+                repaired.preferences = self.project.preferences
                 self.project = repaired
                 self.onChange?()
                 self.onRelink?()
@@ -301,12 +306,14 @@ final class TimelineSession {
         guard let preferences else { return }
         let controller = projectSettings ?? SettingsWindowController(defaults: defaults, project: preferences)
         projectSettings = controller
-        controller.window?.subtitle = analysisDocument?.displayName ?? "Untitled Project"
+        controller.attach(self)
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
     func close() {
+        recoverySchedule.close()
+        projectSettings?.attach(nil)
         projectSettings?.close()
         projectSettings = nil
         meterRead?.cancel()
@@ -537,7 +544,7 @@ final class TimelineSession {
         let version = revision
         let targetRate = rate
         let start = max(0, frame ?? position)
-        operation = Task { [weak self] in
+        operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
                 let media = try await TimelinePCM.importMedia(urls, rate: targetRate)

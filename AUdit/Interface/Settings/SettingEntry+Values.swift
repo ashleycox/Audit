@@ -13,6 +13,8 @@ extension SettingEntry {
             current = option.value(values)
             initial = option.value(EncoderSettings(encoding: encoder))
             instruction = option.prerequisite(in: values)?.message
+        } else if let format = AudioEncoding.allCases.first(where: { DeliverySpecification.key($0) == key }) {
+            return DeliverySpecification.saved(for: format, in: defaults).summary
         } else if key == "generator.speech.manageVoices" {
             return "Opens voice settings in macOS."
         } else if key == SpeechPreviewLength.key {

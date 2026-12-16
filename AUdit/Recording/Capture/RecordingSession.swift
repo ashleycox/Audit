@@ -149,6 +149,7 @@ actor RecordingSession {
     func start(_ inputs: [ArmedInput], projectRate: Double, at frame: Int, checking: Bool = false, mix: MonitorMix = MonitorMix(),
                maximumDuration: Double? = nil, cue: AudioClip? = nil, captionLocale: Locale? = nil, soundConfidence: Double = 0.6,
                captionTrack: UUID? = nil, standalone: Bool = false, warningOptions: RecordingWarningOptions = .init(),
+               projectDomain: ProjectPreferences.Domain? = nil, takeFolder: Data? = nil,
                leadIn: RecordingLeadIn? = nil, cueStarted: RecordingLeadIn.CueStarted? = nil, armedPlan: CapturePlan? = nil) async throws {
         try Task.checkCancellation()
         if let armedPlan {
@@ -179,20 +180,23 @@ actor RecordingSession {
         try Task.checkCancellation()
         guard pendingStart == request else { throw CancellationError() }
         let hardware = try CaptureAggregate(routes: inputs.map(\.route), preferredRate: projectRate)
+        let defaults = projectDomain?.open() ?? .standard
         let monitor = InputMonitor()
         var armedRecorder: HardwareRecorder?
         var newFolder: URL?
         var stagedCaptions: RecordingCaptionFeed?
         var stagedCaptionTask: Task<Void, Never>?
         do {
-            let destination = checking ? nil : try Self.recoveryDirectory().appending(path: RecordingPreferences.takeName(), directoryHint: .isDirectory)
+            let bookmark = takeFolder ?? defaults.data(forKey: "takesFolder")
+            let destination = checking ? nil : try WorkingFolders.takes(bookmark: bookmark, create: true)
+                .appending(path: RecordingPreferences.takeName(in: defaults), directoryHint: .isDirectory)
             let offsets = try inputs.map { item in
                 guard let base = hardware.offsets[item.route.source] else { throw TimelineFailure.invalid("A recording input disappeared.") }
                 return base + item.route.firstChannel
             }
             // Standalone recordings use their own zero. Preserve the placement correction for
             // every project input in the manifest.
-            let corrections = inputs.map { standalone ? 0 : RecordingPreferences.offset(for: $0.route, rate: projectRate) }
+            let corrections = inputs.map { standalone ? 0 : RecordingPreferences.offset(for: $0.route, rate: projectRate, defaults: defaults) }
             let savedInputs = inputs.map { input in
                 var saved = input
                 let fallback: String = switch input.route.source {
@@ -204,7 +208,7 @@ actor RecordingSession {
             }
             let manifest = TakeManifest(sampleRate: projectRate, routes: savedInputs, offsets: offsets, startFrame: frame, timingCorrections: corrections)
             if let destination {
-                try WorkingFolders.checkSpace(destination.deletingLastPathComponent())
+                try WorkingFolders.checkSpace(destination.deletingLastPathComponent(), defaults: defaults)
                 try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
                 newFolder = destination
                 try JSONEncoder().encode(manifest).write(to: destination.appending(path: "Routes.json"), options: .atomic)
@@ -233,7 +237,7 @@ actor RecordingSession {
             let pipes = zip(inputs, offsets).map { input, offset in
                 MonitorPipe(track: input.track, first: offset, count: input.route.channels, monitored: input.monitors)
             }
-            try await monitor.prepare(inputs, pipes: pipes, rate: hardwareRate, mix: mix, cue: cue)
+            try await monitor.prepare(inputs, pipes: pipes, rate: hardwareRate, mix: mix, cue: cue, projectDomain: projectDomain)
             try Task.checkCancellation()
             guard pendingStart == request else { throw CancellationError() }
             let captions: RecordingCaptionFeed?

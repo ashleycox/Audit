@@ -34,7 +34,8 @@ final class CommandPalette: NSWindowController, NSWindowDelegate {
                 let speech = doc?.activeTimeline?.speech ?? (doc as? SoundDocument)?.session?.speech ?? EditorSpeech()
                 speech.speak(text)
             })
-        let window = NSPanel(contentViewController: ShortcutSurface.hosting(content))
+        let defaults = (owner?.windowController?.document as? NSDocument)?.activeTimeline?.defaults ?? .standard
+        let window = NSPanel(contentViewController: ShortcutSurface.hosting(content.defaultAppStorage(defaults)))
         window.styleMask = [.titled, .closable, .resizable, .utilityWindow]
         window.title = "Run Command"
         window.isReleasedWhenClosed = false

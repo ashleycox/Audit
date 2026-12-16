@@ -230,7 +230,9 @@ import Foundation
         add(.files, "exportOutputFolder", "Default output folder", nil, "destination directory")
         add(.files, "exportPathPattern", "Default file and folder pattern", "{format}/{track_name}", "template filename naming")
         for encoding in AudioEncoding.allCases {
-            let key = "encoder.defaults." + encoding.rawValue
+            add(.files, DeliverySpecification.key(encoding), encoding.displayName + " delivery specification", nil,
+                "verify target LUFS tolerance loudness maximum true peak dBTP sample rate channels")
+            let key = EncoderSettings.key(encoding)
             items.append(Self(pane: .files, key: key, label: encoding.displayName + " encoder options",
                               factory: nil, keywords: "file", encoder: encoding))
             for option in EncoderOption.supported(by: encoding) {

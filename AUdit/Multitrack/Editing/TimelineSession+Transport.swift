@@ -109,7 +109,7 @@ extension TimelineSession {
         speed = velocity
         if !previewingEdit { position = anchor ?? start }
         status = "Preparing playback"
-        playbackRequest = Task { [weak self] in
+        playbackRequest = WorkingFolders.task(in: defaults) { [weak self] in
             do {
                 let missing = try await availability?.value ?? []
                 try Task.checkCancellation()
@@ -432,7 +432,7 @@ extension TimelineSession {
             guard let target = ClipEditTarget(self, at: frame) else { return false }
             halt()
             TimingEditor(command: command, source: target.clip, defaults: defaults, clip: target).show(defaults: defaults)
-        case .exportTimeline: InterchangeWindow(project).show(in: NSApp.mainWindow)
+        case .exportTimeline: InterchangeWindow(project, defaults: defaults).show(in: NSApp.mainWindow)
         case .projectSettings: showProjectSettings()
         case .importAudioIntoTrack: return chooseAudioForTrack(at: frame)
         case .crossfadeAtCut: return openCrossfade(at: frame)
@@ -488,7 +488,7 @@ extension TimelineSession {
             speakPlaybackLevels(activeMeterRead(transport.currentFrame), tracks: tracks)
             return
         }
-        meterRead = Task { [weak self] in
+        meterRead = WorkingFolders.task(in: defaults) { [weak self] in
             do {
                 let source: TimelinePlaybackSource
                 if let ready { source = ready }

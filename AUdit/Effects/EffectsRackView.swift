@@ -56,7 +56,7 @@ import SwiftUI
         let step = old.map { plan.steps[$0] }
         var original = [PluginInsert]()
         if case .plugin(let insert) = step?.processor { original = [insert] }
-        PluginWindows.shared.edit(original, title: "Rack Plug-ins", channelInserts: (step?.channels.count ?? channels.count) == 2) { [weak self] chain in
+        PluginWindows.shared.edit(original, title: "Rack Plug-ins", channelInserts: (step?.channels.count ?? channels.count) == 2, defaults: defaults) { [weak self] chain in
             guard let self, !plan.frozen, task == nil, !chain.isEmpty else { return }
             var start = plan.steps.count
             if let step {
@@ -80,7 +80,7 @@ import SwiftUI
         preview.stop()
         message = ""
         let changes = plan
-        task = Task {
+        task = WorkingFolders.task(in: defaults) { [self] in
             defer { task = nil }
             do {
                 let dry = (audio.rack?.dry ?? audio).sliced(selection)

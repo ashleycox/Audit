@@ -14,6 +14,19 @@
     return [[self alloc] initForURL:url withContentsOfURL:contentsURL ofType:typeName error:error];
 }
 
+- (void)scheduleAutosaving {
+    // AppKit also calls this from its concurrent reopening initializer,
+    // before a session or a window exists. Preserve the native scheduling
+    // path on that queue without entering a main-actor Swift override.
+    if (![NSThread isMainThread] || ![self scheduleProjectRecovery]) {
+        [super scheduleAutosaving];
+    }
+}
+
+- (BOOL)scheduleProjectRecovery {
+    return NO;
+}
+
 - (void)declineCloseWithDelegate:(id)delegate selector:(SEL)selector contextInfo:(void *)contextInfo {
     [self replyToCloseWithDelegate:delegate selector:selector contextInfo:contextInfo allow:NO];
 }

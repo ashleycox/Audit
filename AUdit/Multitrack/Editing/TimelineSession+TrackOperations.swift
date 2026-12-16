@@ -59,7 +59,7 @@ extension TimelineSession {
         let availability = needsPlugins ? pluginCheck : nil
         let snapshot = project
         let token = revision
-        operation = Task { [weak self] in
+        operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
                 let missing = try await availability?.value ?? []
@@ -137,7 +137,7 @@ extension TimelineSession {
         checkPlugins(force: true)
         let availability = pluginCheck
         let snapshot = project
-        operation = Task { [weak self] in
+        operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
                 let missing = try await availability?.value ?? []

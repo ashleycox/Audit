@@ -24,9 +24,10 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
     private let ownerID: ObjectIdentifier
 
     static func canShow(in window: NSWindow?) -> Bool {
-        guard UserDefaults.standard.bool(forKey: enabledKey), let window, window.attachedSheet == nil,
-              let document = window.windowController?.document else { return false }
-        return (document as? SoundDocument)?.session != nil || (document as? NSDocument)?.activeTimeline != nil
+        guard let window, window.attachedSheet == nil,
+              let document = window.windowController?.document as? NSDocument,
+              (document.activeTimeline?.defaults ?? .standard).bool(forKey: enabledKey) else { return false }
+        return (document as? SoundDocument)?.session != nil || document.activeTimeline != nil
     }
 
     @discardableResult static func show(in window: NSWindow?) -> Bool {
@@ -66,7 +67,7 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
             }
             return nil
         }, close: { [weak owner] in if let owner { Self.panels[ObjectIdentifier(owner)]?.close() } })
-        let panel = NSPanel(contentViewController: ShortcutSurface.hosting(content))
+        let panel = NSPanel(contentViewController: ShortcutSurface.hosting(content.defaultAppStorage(document.activeTimeline?.defaults ?? .standard)))
         panel.title = "Edit Status"
         panel.styleMask = [.titled, .closable, .resizable, .utilityWindow]
         panel.isReleasedWhenClosed = false

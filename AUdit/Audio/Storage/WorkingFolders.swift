@@ -15,7 +15,10 @@ enum WorkingFolders {
     }
 
     static func resolve(_ bookmark: Data) throws -> URL {
-        try leases.withLock { open in
+        guard !bookmark.isEmpty else {
+            throw ToolFailure.problem("Locate the project folder on this Mac in Project Settings before writing.")
+        }
+        return try leases.withLock { open in
             if let url = open[bookmark] { return url }
             var stale = false
             let options: URL.BookmarkResolutionOptions = sandboxed ? [.withoutUI, .withoutMounting, .withSecurityScope] : [.withoutUI, .withoutMounting]
@@ -27,14 +30,34 @@ enum WorkingFolders {
     }
 
     @concurrent static func displayPath(for bookmark: Data) async throws -> String {
-        try resolve(bookmark).path(percentEncoded: false)
+        let url = try resolve(bookmark)
+        guard try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
+              FileManager.default.isWritableFile(atPath: url.path) else { throw CocoaError(.fileWriteNoPermission) }
+        return url.path(percentEncoded: false)
     }
 
     @concurrent static func selectedFolderBookmark(_ directory: URL) async throws -> Data {
         try bookmark(for: directory)
     }
 
-    static func scratch(in defaults: UserDefaults = .standard) -> URL {
+    /// Capture the bookmark at the operation boundary. Child tasks, including
+    /// parallel track renders, inherit it. Concurrent projects never change
+    /// one another's destination or send a UserDefaults object to a worker.
+    @TaskLocal private static var projectScratch: Data?
+
+    @discardableResult @MainActor static func task<Result: Sendable>(in defaults: UserDefaults,
+                                                 _ operation: @escaping @MainActor () async -> Result) -> Task<Result, Never> {
+        $projectScratch.withValue(defaults.data(forKey: "scratchFolder")) {
+            Task { await operation() }
+        }
+    }
+
+    static func scratch() -> URL {
+        let bookmark = projectScratch ?? UserDefaults.standard.data(forKey: "scratchFolder")
+        return availableScratch(bookmark) ?? FileManager.default.temporaryDirectory
+    }
+
+    static func scratch(in defaults: UserDefaults) -> URL {
         availableScratch(defaults.data(forKey: "scratchFolder")) ?? FileManager.default.temporaryDirectory
     }
 
@@ -52,7 +75,14 @@ enum WorkingFolders {
 
     static func takes(bookmark: Data?, create: Bool) throws -> URL {
         let parent: URL
-        if let bookmark { parent = try resolve(bookmark) }
+        if let bookmark {
+            parent = try resolve(bookmark)
+            // A cached security-scoped URL may outlive its drive. Never
+            // recreate a missing mount point to start a new take.
+            guard try parent.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+        }
         else {
             parent = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: create).appending(path: "AUdit")
         }

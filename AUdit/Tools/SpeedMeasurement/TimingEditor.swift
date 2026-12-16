@@ -12,14 +12,39 @@ import AppKit
     var clip: AudioClip { asset.sliced(region.source) }
 
     init?(_ session: TimelineSession, at frame: Int) {
-        guard session.editingAvailable, !session.captureStarting,
-              let location = session.clipNavigation(.selectClipRange, at: frame), !location.track.locked,
-              let region = location.target, let audio = session.project.assets[region.asset] else { return nil }
+        guard case .ready(let target) = Self.resolve(session, at: frame) else { return nil }
+        self = target
+    }
+
+    enum Resolution {
+        case ready(ClipEditTarget)
+        case unavailable(String)
+    }
+
+    private init(session: TimelineSession, track: UUID, region: TimelineRegion, asset: AudioClip) {
         self.session = session
         self.region = region
-        track = location.track.id
-        asset = audio
+        self.track = track
+        self.asset = asset
         revision = session.revision
+    }
+
+    /// Keep guidance and dispatch on the same focused lane, including when the
+    /// keyboard focus differs from the set of tracks selected for range edits.
+    static func resolve(_ session: TimelineSession, at frame: Int) -> Resolution {
+        guard session.editingAvailable, !session.captureStarting else {
+            return .unavailable("Finish the current project operation before editing a clip.")
+        }
+        guard let track = session.clipNavigationTrack() else { return .unavailable(CommandGuidance.track) }
+        guard !track.locked else { return .unavailable(CommandGuidance.unlock(track)) }
+        guard !track.regions.isEmpty else { return .unavailable("Import a recording into " + track.name + " or focus a track with a clip.") }
+        guard let region = session.clipNavigation(.selectClipRange, at: frame, on: track.id)?.target else {
+            return .unavailable("Put the playhead inside a clip on " + track.name + ".")
+        }
+        guard let audio = session.project.assets[region.asset] else {
+            return .unavailable("Relink the recording for " + region.name + ".")
+        }
+        return .ready(Self(session: session, track: track.id, region: region, asset: audio))
     }
 
     func replace(with output: AudioClip, start: Int, action: String) throws {
@@ -170,7 +195,7 @@ import AppKit
         guard task == nil else { return }
         issue = ""
         preview.stop()
-        task = Task {
+        task = WorkingFolders.task(in: clip?.session.defaults ?? waveform?.defaults ?? .standard) { [self] in
             defer { task = nil }
             do { try await operation() }
             catch is CancellationError {}

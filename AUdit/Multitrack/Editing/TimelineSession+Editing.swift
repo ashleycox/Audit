@@ -106,7 +106,7 @@ extension TimelineSession {
             // captured by the command even if the playhead has moved on.
             let targetRate = rate, revision = self.revision
             busy = true
-            operation = Task { [weak self] in
+            operation = WorkingFolders.task(in: defaults) { [weak self] in
                 defer { self?.busy = false; self?.operation = nil }
                 do {
                     let contents = try await TimelineClipboard.converting(audio, to: targetRate)

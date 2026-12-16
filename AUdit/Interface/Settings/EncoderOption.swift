@@ -8,6 +8,8 @@ struct EncoderOption: Identifiable {
     let value: (EncoderSettings) -> String
     let changed: (EncoderSettings) -> Bool
     let reset: (inout EncoderSettings) -> Void
+    let differs: (EncoderSettings, EncoderSettings) -> Bool
+    let copy: (EncoderSettings, inout EncoderSettings) -> Void
 
     init<Value: Equatable>(_ id: String, _ label: String, _ key: WritableKeyPath<EncoderSettings, Value>,
                            aliases: String = "", display: @escaping (Value) -> String) {
@@ -15,6 +17,10 @@ struct EncoderOption: Identifiable {
         self.label = label
         keywords = aliases
         value = { display($0[keyPath: key]) }
+        // Use typed values for inheritance. Display formatting may round two
+        // distinct values to the same text, or use a different locale.
+        differs = { $0[keyPath: key] != $1[keyPath: key] }
+        copy = { $1[keyPath: key] = $0[keyPath: key] }
         changed = { $0[keyPath: key] != EncoderSettings(encoding: $0.encoding)[keyPath: key] }
         reset = { $0[keyPath: key] = EncoderSettings(encoding: $0.encoding)[keyPath: key] }
     }

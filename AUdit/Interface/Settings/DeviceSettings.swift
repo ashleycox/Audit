@@ -24,9 +24,11 @@ struct DeviceSettings: View {
             route("Input monitoring", id: $monitor, pair: $monitorPair, monitoring: true)
             Section("Output behaviour") {
                 PlaybackChannelModePicker(selection: $channelMode)
-                    // Apply the listening mode to the shared output immediately. It is
-                    // independent of the device list being refreshed below.
-                    .onChange(of: channelMode) { PlaybackOutput.shared.refreshChannelMode() }
+                    // Each project observes its own route. Keep changes in
+                    // this pane scoped to the corresponding playback source.
+                    .onChange(of: channelMode) {
+                        if defaults === UserDefaults.standard { PlaybackOutput.shared.refreshChannelMode() }
+                    }
                 Picker("Requested buffer (frames)", selection: $buffer) {
                     Text("Device setting").tag(0)
                     ForEach([32, 64, 128, 256, 512, 1024, 2048], id: \.self) { Text($0.formatted()).tag($0) }

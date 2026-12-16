@@ -40,9 +40,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         default: symbol
         }
     }
-    @MainActor @ViewBuilder func content(defaults: UserDefaults, shortcuts: ShortcutStore) -> some View {
+    @MainActor @ViewBuilder func content(defaults: UserDefaults, shortcuts: ShortcutStore, project: Bool = false) -> some View {
         switch self {
-        case .general: GeneralSettings(defaults: defaults, shortcuts: shortcuts, includesShortcuts: defaults === UserDefaults.standard)
+        case .general: GeneralSettings(defaults: defaults, shortcuts: shortcuts, includesShortcuts: !project)
         case .analysis: AnalysisSettings().defaultAppStorage(defaults)
         case .editing: EditingSettings()
         case .transport: TransportSettings()
@@ -68,6 +68,24 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var changedOnly = false
     var revision = 0
     var resetRevision = 0
+    private(set) var reveal: SettingsReveal?
+
+    // Project tools must never fall back to the last active application window,
+    // even if this project was closed while a menu or save sheet was open.
+    private(set) weak var owner: TimelineSession?
+    var ownerWindow: NSWindow? {
+        guard let owner, let document = owner.analysisDocument,
+              document.activeTimeline === owner else { return nil }
+        return document.windowControllers.first?.window
+    }
+
+    func attach(_ session: TimelineSession?) {
+        guard let project, project === session?.preferences else {
+            owner = nil
+            return
+        }
+        owner = session
+    }
     weak var window: NSWindow?
     @ObservationIgnored private(set) var revealTask: Task<Void, Never>?
     @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
@@ -85,9 +103,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     init(defaults: UserDefaults, project: ProjectPreferences? = nil) {
         self.project = project
-        SpeechEvent.migrate(in: defaults)
+        if project == nil { SpeechEvent.migrate(in: defaults) }
         self.defaults = defaults
-        shortcuts = defaults === UserDefaults.standard ? .shared : ShortcutStore(defaults: defaults)
+        shortcuts = project != nil || defaults === UserDefaults.standard ? .shared : ShortcutStore(defaults: defaults)
         pane = defaults.string(forKey: "lastSettingsPane").flatMap(SettingsPane.init) ?? .editing
         if project != nil, pane == .shortcuts { pane = .editing }
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -101,18 +119,22 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     func show(_ pane: SettingsPane, setting: SettingEntry? = nil) {
         guard panes.contains(pane) else { return }
+        if project != nil, let setting, ProjectPreferenceSchema.shared.contains(setting.key) {
+            ApplicationActions.showSettings(pane, setting: setting.key)
+            return
+        }
+        revealTask?.cancel()
         self.pane = pane
-        defaults.set(pane.rawValue, forKey: "lastSettingsPane")
+        reveal = setting.map { SettingsReveal(key: $0.key) }
+        if project == nil { defaults.set(pane.rawValue, forKey: "lastSettingsPane") }
         guard let window else { return }
         window.title = title
-        revealTask?.cancel()
         revealTask = Task { @MainActor [weak window] in
             guard let window, !Task.isCancelled else { return }
             window.contentView?.layoutSubtreeIfNeeded()
             if let setting {
                 // The receiving form may select a subpane or scroll in response. Yield
                 // before looking for the resulting accessibility elements.
-                NotificationCenter.default.post(name: .settingsReveal, object: self, userInfo: ["key": setting.key])
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 window.contentView?.layoutSubtreeIfNeeded()
@@ -204,8 +226,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
 }
 
-extension Notification.Name { static let settingsReveal = Self("AUditRevealSetting") }
-
 private struct SettingsContent: View {
     @Bindable var model: SettingsNavigation
 
@@ -224,43 +244,57 @@ private struct SettingsContent: View {
                     .onSubmit { if let first = results.first { model.show(first.pane, setting: first) } }
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("settings.search")
                 Toggle("Show changed settings", isOn: $model.changedOnly).toggleStyle(.checkbox)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if filtering {
-                            if results.isEmpty { Text("No matching settings").foregroundStyle(.secondary).padding(8) }
-                            ForEach(results) { entry in
-                                Button {
-                                    model.show(entry.pane, setting: entry)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(entry.label)
-                                        Text(entry.pane.title).foregroundStyle(.secondary).font(.caption)
-                                        if let value = entry.summary(in: model.defaults, shortcuts: model.shortcuts) {
-                                            Text(value).font(.caption).foregroundStyle(.secondary)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if filtering {
+                                if results.isEmpty { Text("No matching settings").foregroundStyle(.secondary).padding(8) }
+                                ForEach(results) { entry in
+                                    Button {
+                                        model.show(entry.pane, setting: entry)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(entry.label)
+                                        if model.project != nil {
+                                            Text(ProjectPreferenceSchema.shared.contains(entry.key) ? "AUdit Settings on this Mac" :
+                                                 model.changed(entry) ? "Set in this project" : "Uses AUdit Settings")
+                                                .font(.caption.weight(.medium))
                                         }
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(5).contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityIdentifier("search." + entry.key)
-                            }
-                        } else {
-                            ForEach(model.panes) { pane in
-                                Button { model.show(pane) } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: pane.symbol).frame(width: 20)
-                                        Text(pane.title)
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
-                                        .background(model.pane == pane ? Color.accentColor.opacity(0.20) : Color.clear,
-                                                    in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityLabel(pane.title)
-                                    .accessibilityIdentifier(pane.shortcutID)
-                                    .accessibilityAddTraits(model.pane == pane ? .isSelected : [])
+                                            Text(entry.pane.title).foregroundStyle(.secondary).font(.caption)
+                                            if let value = entry.summary(in: model.defaults, shortcuts: model.shortcuts) {
+                                                Text(value).font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(5).contentShape(Rectangle())
+                                    }.buttonStyle(.plain).accessibilityIdentifier("search." + entry.key)
+                                }
+                            } else {
+                                ForEach(model.panes) { pane in
+                                    Button { model.show(pane) } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: pane.symbol).frame(width: 20)
+                                            Text(pane.title)
+                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                                            .background(model.pane == pane ? Color.accentColor.opacity(0.20) : Color.clear,
+                                                        in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+                                    }.buttonStyle(.plain).accessibilityLabel(pane.title)
+                                        .accessibilityIdentifier(pane.shortcutID)
+                                        .accessibilityAddTraits(model.pane == pane ? .isSelected : [])
+                                        .id(pane)
+                                }
                             }
                         }
+                    }
+                    .onChange(of: filtering ? nil : model.pane, initial: true) { _, pane in
+                        if let pane { proxy.scrollTo(pane) }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                        if !filtering { proxy.scrollTo(model.pane) }
                     }
                 }
             }.padding(12).frame(width: 220).background(.bar)
             Divider()
             VStack(spacing: 0) {
-                model.pane.content(defaults: model.defaults, shortcuts: model.shortcuts)
+                model.pane.content(defaults: model.defaults, shortcuts: model.shortcuts, project: model.project != nil)
                     .id("\(model.pane.rawValue).\(model.resetRevision)")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
@@ -280,11 +314,28 @@ private struct SettingsContent: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .defaultAppStorage(model.defaults)
         .environment(\.accessibilityEnabled, true)
+        .environment(\.settingsReveal, model.reveal)
+        .environment(model)
     }
 }
 
 @MainActor final class SettingsWindowController: NSWindowController {
     let navigation: SettingsNavigation
+    private var nameObservation: NSKeyValueObservation?
+
+    func attach(_ session: TimelineSession?) {
+        nameObservation = nil
+        navigation.attach(session)
+        guard let document = navigation.owner?.analysisDocument else { return }
+        window?.subtitle = document.displayName
+        nameObservation = document.observe(\.displayName, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, let current = self.navigation.owner?.analysisDocument else { return }
+                self.window?.subtitle = current.displayName
+            }
+        }
+    }
+
     var selectedPane: SettingsPane { navigation.pane }
 
     init(defaults: UserDefaults = .standard, project: ProjectPreferences? = nil) {
@@ -293,7 +344,7 @@ private struct SettingsContent: View {
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         super.init(window: window)
         navigation.window = window
-        window.identifier = .init("AUdit.Surface.AUdit Settings")
+        window.identifier = .init(project == nil ? "AUdit.Surface.AUdit Settings" : "AUdit.Surface.Project Settings")
         window.title = navigation.title
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed

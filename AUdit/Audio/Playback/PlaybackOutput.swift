@@ -51,6 +51,32 @@ final class PlaybackChannelRouting: Sendable {
     }
 }
 
+/// Project transports follow both their own changes and inherited app
+/// settings while playing. The audio producer only sees the atomic route.
+@MainActor final class ListeningModePreferences {
+    private let defaults: UserDefaults
+    let routing: PlaybackChannelRouting
+    private var observer: NSObjectProtocol?
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        routing = PlaybackChannelRouting(.stereo)
+        refresh()
+        observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    private func refresh() {
+        routing.mode = PlaybackChannelMode(rawValue: defaults.integer(forKey: PlaybackChannelMode.key)) ?? .stereo
+    }
+
+    isolated deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+
 @MainActor @Observable final class PlaybackOutput {
     static let shared = PlaybackOutput()
     private let defaults: UserDefaults

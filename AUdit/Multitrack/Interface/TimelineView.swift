@@ -192,7 +192,7 @@ struct TimelineView: View {
 
     private func liveEditorMenu(for insert: PluginInsert, owner: String) -> some View {
         Menu(owner + " · " + insert.descriptor.name) {
-            Button("Open Live Editor…") { Task { await session.openLiveEditor(insert, generic: !EffectPreferences.vendorEditor(insert.descriptor)) } }
+            Button("Open Live Editor…") { Task { await session.openLiveEditor(insert, generic: !EffectPreferences.vendorEditor(insert.descriptor, defaults: session.defaults)) } }
             Button("Live Parameters…") { Task { await session.openLiveEditor(insert, generic: true) } }
         }
     }
@@ -255,7 +255,7 @@ struct TimelineView: View {
             }.disabled(!session.editingAvailable)
             Menu("Mix") {
                 Button("Master Effects…") {
-                    PluginWindows.shared.edit(session.masterInsertChain, title: "Master Effects", master: true, commit: session.setMasterInsertChain)
+                    PluginWindows.shared.edit(session.masterInsertChain, title: "Master Effects", master: true, defaults: session.defaults, commit: session.setMasterInsertChain)
                 }.disabled(!session.editingAvailable)
                 Menu("Master Gain") {
                     ForEach([-12, -6, -3, 0, 3, 6], id: \.self) { value in

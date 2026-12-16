@@ -20,7 +20,11 @@ struct WaveformLayoutSettings: View {
     @State private var name = ""
 
     private var library: [String: WaveformWindowLayout] { (try? JSONDecoder().decode([String: WaveformWindowLayout].self, from: layouts)) ?? [:] }
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
+    private var lostOwner: Bool { navigation?.project != nil && navigation?.ownerWindow == nil }
+
     private var documentWindow: NSWindow? {
+        if let navigation, navigation.project != nil { return navigation.ownerWindow }
         if let window = ApplicationActions.lastEditorWindow, window.windowController?.document != nil { return window }
         return ApplicationActions.current?.windowControllers.first?.window
     }
@@ -79,10 +83,10 @@ struct WaveformLayoutSettings: View {
         Section("Saved layouts") {
             TextField("Layout name", text: $name)
             HStack {
-                Button("Save Layout") { save() }.disabled(cleanName.isEmpty)
+                Button("Save Layout") { save() }.disabled(cleanName.isEmpty || lostOwner)
                 Menu("Restore Layout") {
                     ForEach(library.keys.sorted(), id: \.self) { key in Button(key) { restore(key) } }
-                }.disabled(library.isEmpty)
+                }.disabled(library.isEmpty || lostOwner)
                 Button("Remove Layout") { var updated = library; updated.removeValue(forKey: cleanName); store(updated) }
                     .disabled(library[cleanName] == nil)
             }
@@ -95,6 +99,7 @@ struct WaveformLayoutSettings: View {
     // Capture the current named layout from live preferences. Recalling it uses the same
     // keys that the document views already observe.
     private func save() {
+        guard !lostOwner else { return }
         let saved = WaveformWindowLayout(defaults: defaults, window: documentWindow)
         var updated = library
         updated[cleanName] = saved
@@ -103,7 +108,7 @@ struct WaveformLayoutSettings: View {
     private func restore(_ key: String) {
         // A named layout may be removed between listing and recall. Reuse the stored layout
         // to apply both its display settings and window-specific values.
-        guard let layout = library[key] else { return }
+        guard !lostOwner, let layout = library[key] else { return }
         layout.apply(to: defaults, window: documentWindow)
         name = key
     }

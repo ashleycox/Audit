@@ -699,7 +699,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             let channels = editor.selectedChannels
             let preview = PluginAudition(audio: editor.clip.sliced(range), channels: channels, playhead: editor.position - range.lowerBound,
                                          options: EffectPreviewOptions(defaults: editor.defaults))
-            PluginWindows.shared.edit([], title: "Selection Plug-in Chain", preview: preview) { [weak editor] chain in
+            PluginWindows.shared.edit([], title: "Selection Plug-in Chain", preview: preview, defaults: editor.defaults) { [weak editor] chain in
                 guard let editor, !editor.isBusy, !chain.isEmpty, editor.waveformRevision == revision else { return }
                 editor.setChannelScope(IndexSet(channels))
                 editor.select(range)
@@ -710,7 +710,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
     @objc private func showMasterPlugins(_ sender: Any?) {
-        if let timeline { PluginWindows.shared.edit(timeline.masterInsertChain, title: "Master Plug-in Chain", master: true, commit: timeline.setMasterInsertChain) }
+        if let timeline { PluginWindows.shared.edit(timeline.masterInsertChain, title: "Master Plug-in Chain", master: true, defaults: timeline.defaults, commit: timeline.setMasterInsertChain) }
     }
     @objc private func toggleFloat(_ sender: Any?) {
         guard let window = NSApp.mainWindow else { return }

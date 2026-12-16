@@ -108,6 +108,8 @@ import AppKit
         switch command {
         case .paste, .pasteFileStart, .pasteFileEnd, .pasteFinish, .pasteNew, .mixClipboard, .overwriteClipboard, .replaceClipboard:
             return clipboard
+        case .alignRecording, .restoreSpeed, .effectsRack, .sampleEditor:
+            return editor.projectTarget == nil ? audio : "Finish editing the project passage first."
         case .crossfadeClipboard: return editor.selection.isEmpty ? select : clipboard
         case .selectBetweenMarkers: return "Add two distinct markers first."
         case .previousMarker: return "Add a marker before the playhead."
@@ -154,6 +156,11 @@ import AppKit
         let overlap = "Mark a passage that overlaps a clip on the selected track."
         let channels = session.passageChannel == .both
         switch command {
+        case .effectsRack, .alignRecording, .restoreSpeed:
+            switch ClipEditTarget.resolve(session, at: session.currentPosition()) {
+            case .unavailable(let reason): return reason
+            case .ready: return focus
+            }
         case .manageTakes:
             return session.selectedTracks.count == 1 ? "Record a new take or select a track with takes." : "Select one comp track or take lane."
         case .record, .recordTake:

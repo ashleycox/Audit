@@ -41,3 +41,366 @@ import Testing
         try captureQualityWindow(window, name: "project-settings-small", appearance: .darkAqua)
     }
 }
+
+extension ProjectPreferencesTests {
+    @Test func recordingActorReadsOnlyItsProject() async throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        app.set("Default take", forKey: "takeName")
+        let first = ProjectPreferences(application: app, suite: suite)
+        let second = ProjectPreferences(application: app, suite: suite)
+        first.defaults.set("Interview", forKey: "takeName")
+        let domain = first.domain
+        let name = await Task.detached { RecordingPreferences.takeName(in: domain.open()) }.value
+        #expect(name.hasPrefix("Interview-"))
+        #expect(RecordingPreferences.takeName(in: second.defaults).hasPrefix("Default take-"))
+        #expect(app.string(forKey: "takeName") == "Default take")
+    }
+
+    @Test func undoOfTrackEditKeepsLaterPreferences() throws {
+        let prefs = ProjectPreferences()
+        let session = TimelineSession(preferences: prefs)
+        session.load(TimelineProject())
+        let undo = UndoManager()
+        session.undoManager = undo
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        var project = session.project
+        project.tracks.append(.init(name: "Test"))
+        #expect(session.commit(project, action: "Add Track"))
+        undo.endUndoGrouping()
+        prefs.defaults.set("Interview", forKey: "takeName")
+        let stored = try #require(session.project.preferences)
+        undo.undo()
+        #expect(session.project.tracks.isEmpty)
+        #expect(session.project.preferences == stored)
+        undo.redo()
+        #expect(session.project.preferences == stored)
+    }
+
+    @Test func folderCapabilitiesStayLocal() throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        let prefs = ProjectPreferences(application: app, suite: domain)
+        let session = TimelineSession(preferences: prefs)
+        session.load(TimelineProject())
+        let bookmark = Data("private folder bookmark".utf8)
+        prefs.defaults.set(bookmark, forKey: "takesFolder")
+        let saved = try #require(session.project.preferences)
+        #expect(saved.range(of: bookmark) == nil)
+        let copy = ProjectPreferences(application: app, suite: domain)
+        copy.load(saved)
+        #expect(copy.defaults.data(forKey: "takesFolder") == bookmark)
+        #expect(app.data(forKey: "takesFolder") == nil)
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func recoveryDeadlinesBelongToTheirDocuments() throws {
+        let a = TimelineDocument(), b = TimelineDocument()
+        defer { a.close(); b.close() }
+        let first = TimelineSession(preferences: ProjectPreferences())
+        let second = TimelineSession(preferences: ProjectPreferences())
+        a.attach(first)
+        b.attach(second)
+        let global = NSDocumentController.shared.autosavingDelay
+        first.defaults.set(9, forKey: "recoveryDelay")
+        second.defaults.set(120, forKey: "recoveryDelay")
+        #expect(first.recoverySchedule.interval == 9)
+        #expect(second.recoverySchedule.interval == 120)
+        first.defaults.set(18, forKey: "recoveryDelay")
+        #expect(first.recoverySchedule.interval == 18)
+        #expect(NSDocumentController.shared.autosavingDelay == global)
+        a.updateChangeCount(.changeCleared)
+        #expect(first.recoverySchedule.interval == nil)
+        #expect(second.recoverySchedule.interval == 120)
+    }
+
+    @Test func liveListeningFollowsOverridesAndResets() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let a = ProjectPreferences(application: app, suite: suite)
+        let b = ProjectPreferences(application: app, suite: suite)
+        let first = ListeningModePreferences(defaults: a.defaults)
+        let second = ListeningModePreferences(defaults: b.defaults)
+        a.defaults.set(PlaybackChannelMode.mono.rawValue, forKey: PlaybackChannelMode.key)
+        app.set(PlaybackChannelMode.leftToBoth.rawValue, forKey: PlaybackChannelMode.key)
+        #expect(first.routing.mode == .mono)
+        #expect(second.routing.mode == .leftToBoth)
+        a.defaults.removeObject(forKey: PlaybackChannelMode.key)
+        #expect(first.routing.mode == .leftToBoth)
+    }
+
+    @Test func settingsAloneCanRequireSavingAProject() throws {
+        let document = SoundDocument()
+        defer { document.close() }
+        let session = TimelineSession(preferences: ProjectPreferences())
+        document.timelineSession = session
+        document.originalTimelineRevision = session.revision
+        #expect(!document.needsProjectDestination)
+        session.defaults.set(9, forKey: "recoveryDelay")
+        #expect(document.needsProjectDestination)
+        #expect(document.originalTimelineRevision == session.revision)
+        session.defaults.removeObject(forKey: "recoveryDelay")
+        #expect(!document.needsProjectDestination)
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func parallelRendersKeepSeparateScratchFolders() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = ProjectPreferences(), b = ProjectPreferences()
+        let first = root.appending(path: "One", directoryHint: .isDirectory)
+        let second = root.appending(path: "Two", directoryHint: .isDirectory)
+        for (preferences, folder) in [(a, first), (b, second)] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            preferences.defaults.set(try WorkingFolders.bookmark(for: folder), forKey: "scratchFolder")
+        }
+        let one = WorkingFolders.task(in: a.defaults) { await Self.workerFolder() }
+        let two = WorkingFolders.task(in: b.defaults) { await Self.workerFolder() }
+        #expect(await one.value == first.resolvingSymlinksInPath())
+        #expect(await two.value == second.resolvingSymlinksInPath())
+    }
+
+    @concurrent private static func workerFolder() async -> URL {
+        WorkingFolders.scratch().resolvingSymlinksInPath()
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func settingsCannotRetargetAnotherDocument() throws {
+        let owner = TimelineDocument()
+        let other = TimelineDocument()
+        defer { owner.close(); other.close() }
+        let prefs = ProjectPreferences()
+        let session = TimelineSession(preferences: prefs)
+        owner.attach(session)
+        let documentWindow = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 500),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        documentWindow.isReleasedWhenClosed = false
+        owner.addWindowController(NSWindowController(window: documentWindow))
+        let settings = SettingsWindowController(defaults: prefs.defaults, project: prefs)
+        defer { settings.close() }
+        settings.attach(session)
+        #expect(settings.navigation.ownerWindow === documentWindow)
+        let second = TimelineSession(preferences: ProjectPreferences())
+        other.attach(second)
+        settings.attach(second)
+        #expect(settings.navigation.owner == nil)
+        #expect(settings.navigation.ownerWindow == nil)
+        settings.attach(session)
+        settings.attach(nil)
+        #expect(settings.navigation.ownerWindow == nil)
+    }
+
+    @Test func revealingAnEncoderSettingOnlyChangesTheOriginatingPane() async throws {
+        let first = ProjectPreferences(), second = ProjectPreferences()
+        let a = SettingsWindowController(defaults: first.defaults, project: first)
+        let b = SettingsWindowController(defaults: second.defaults, project: second)
+        defer { a.close(); b.close() }
+        let firstWindow = try #require(a.window), secondWindow = try #require(b.window)
+        func hasMP3(_ window: NSWindow) -> Bool {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return InterfaceShortcuts().controls(in: window).contains { $0.target.title.contains("encoder.mp3.mode") }
+        }
+        b.navigation.show(.files)
+        await b.navigation.revealTask?.value
+        #expect(!hasMP3(secondWindow))
+        let option = try #require(SettingEntry.catalogue(in: first.defaults).first { $0.matches("MP3 target bitrate") })
+        a.navigation.show(.files, setting: option)
+        await a.navigation.revealTask?.value
+        #expect(hasMP3(firstWindow))
+        #expect(!hasMP3(secondWindow))
+        #expect(b.navigation.reveal == nil)
+    }
+
+    @Test func compactSettingsRevealsLowerPanes() async throws {
+        let project = ProjectPreferences()
+        let controller = SettingsWindowController(defaults: project.defaults, project: project)
+        let window = try #require(controller.window)
+        defer { controller.close() }
+        window.setContentSize(.init(width: 760, height: 400))
+        controller.navigation.show(.storage)
+        await controller.navigation.revealTask?.value
+        try captureQualityWindow(window, name: "settings-bottom-pane", appearance: .darkAqua)
+        window.setContentSize(.init(width: 1440, height: 900))
+        try captureQualityWindow(window, name: "settings-bottom-large", appearance: .aqua)
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func archivePreservesDeliveryLayoutAndEffectChoices() throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        let original = ProjectPreferences(application: app, suite: domain)
+        let session = TimelineSession(preferences: original)
+        session.load(TimelineProject())
+        let target = DeliverySpecification(sampleRate: 44_100, maximumTruePeak: -2)
+        target.save(for: .wave, in: session.defaults)
+        let controls = ["trackHeader.mute", "trackHeader.solo", "trackHeader.arm", "trackHeader.settings",
+                        "trackHeader.meter", "showEditorTransport", "showSelectionControls"]
+        for key in controls { session.defaults.set(false, forKey: key) }
+        let layouts = try JSONEncoder().encode(["Editing": WaveformWindowLayout(defaults: session.defaults)])
+        session.defaults.set(layouts, forKey: "documentLayouts")
+        session.defaults.set("cut", forKey: "commandPalettePinned")
+        session.defaults.set("ignore", forKey: "shortcutLibrary.v1")
+        let effect = EffectDefinition.basic(.gain)
+        let presetKey = "effect.presets." + effect.title
+        let values = ["gain": -3.0]
+        app.set(["Dialogue": values], forKey: presetKey)
+        session.defaults.set("preset.Dialogue", forKey: "effect.start." + effect.title)
+        session.defaults.set(values, forKey: "effect.last." + effect.title)
+        let chains = try JSONEncoder().encode(["Chain": [BuiltInStep(title: effect.title, values: values)]])
+        session.defaults.set(chains, forKey: "builtInChains")
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".audit")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try TimelineArchive.write(session.project, to: url)
+        app.set(["Dialogue": ["gain": 1.0]], forKey: presetKey)
+        let other = ProjectPreferences(application: app, suite: domain)
+        other.load(try TimelineArchive.read(from: url).preferences)
+        #expect(DeliverySpecification.saved(for: .wave, in: other.defaults) == target)
+        #expect(DeliverySpecification.saved(for: .wave, in: app) == DeliverySpecification())
+        #expect(other.defaults.data(forKey: "documentLayouts") == layouts)
+        for key in controls { #expect(other.defaults.object(forKey: key) as? Bool == false) }
+        #expect(other.defaults.string(forKey: "commandPalettePinned") == "cut")
+        #expect(other.defaults.string(forKey: "shortcutLibrary.v1") != "ignore")
+        #expect(EffectPreferences.initial(effect, channels: 1, defaults: other.defaults)["gain"] == -3)
+        #expect(other.defaults.dictionary(forKey: "effect.last." + effect.title) as? [String: Double] == values)
+        #expect(other.defaults.data(forKey: "builtInChains") == chains)
+    }
+
+    @Test func resettingOneEncoderFieldResumesLiveInheritanceOnlyForThatField() throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        let prefs = ProjectPreferences(application: app, suite: domain)
+        let session = TimelineSession(preferences: prefs)
+        session.load(TimelineProject())
+        var mp3 = EncoderSettings(encoding: .mp3)
+        mp3.mp3Mode = .constant
+        mp3.bitrate = 128_000
+        mp3.save(in: prefs.defaults)
+        let options = SettingEntry.catalogue(in: prefs.defaults).filter { $0.encoder == .mp3 && $0.option != nil }
+        let bitrate = try #require(options.first { $0.option?.id == "encoder.bitrate" })
+        #expect(options.filter { prefs.overrides($0) }.count == 2)
+        prefs.reset([bitrate])
+        #expect(!prefs.overrides(bitrate))
+        let loaded = ProjectPreferences(application: app, suite: domain)
+        loaded.load(session.project.preferences)
+        var parent = EncoderSettings(encoding: .mp3)
+        parent.bitrate = 192_000
+        parent.includeTags = false
+        parent.save(in: app)
+        let resolved = EncoderSettings.defaults(for: .mp3, in: loaded.defaults)
+        #expect(resolved.mp3Mode == .constant)
+        #expect(resolved.bitrate == 192_000)
+        #expect(!resolved.includeTags)
+        loaded.pin(bitrate)
+        parent.bitrate = 256_000
+        parent.save(in: app)
+        #expect(EncoderSettings.defaults(for: .mp3, in: loaded.defaults).bitrate == 192_000)
+    }
+
+    @Test func olderEncoderProfilesRemainFrozenUntilReset() throws {
+        var aac = EncoderSettings(encoding: .aac)
+        aac.bitrate = 192_000
+        let prefs = ProjectPreferences()
+        let data = try PropertyListSerialization.data(fromPropertyList: [EncoderSettings.key(.aac): JSONEncoder().encode(aac)],
+                                                       format: .binary, options: 0)
+        prefs.load(data)
+        #expect(EncoderSettings.defaults(for: .aac, in: prefs.defaults) == aac)
+        let entries = SettingEntry.catalogue(in: prefs.defaults).filter { $0.encoder == .aac }
+        #expect(entries.allSatisfy { prefs.overrides($0) })
+        prefs.reset(entries)
+        #expect(!entries.contains { prefs.overrides($0) })
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func nativeApplicationDomainInheritance() throws {
+        // Probe a disposable, unregistered key in the actual host domain. A
+        // named test suite alone cannot exercise Foundation's own-bundle path.
+        let key = "plugin.editor." + UUID().uuidString
+        let defaults = UserDefaults.standard
+        defer { defaults.removeObject(forKey: key) }
+        defaults.set("parameters", forKey: key)
+        let project = ProjectPreferences()
+        #expect(project.defaults.string(forKey: key) == "parameters")
+        defaults.set("vendor", forKey: key)
+        #expect(project.defaults.string(forKey: key) == "vendor")
+        #expect(project.domain.open().string(forKey: key) == "vendor")
+    }
+
+    @Test func deliverySearchRevealsRequirementsForTheRequestedFormat() async throws {
+        let domain = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: domain))
+        defer { app.removePersistentDomain(forName: domain) }
+        let project = ProjectPreferences(application: app, suite: domain)
+        let specification = DeliverySpecification(sampleRate: 44_100, maximumTruePeak: -2)
+        specification.save(for: .flac, in: project.defaults)
+        let controller = SettingsWindowController(defaults: project.defaults, project: project)
+        let window = try #require(controller.window)
+        defer { controller.close() }
+        let entry = try #require(SettingEntry.catalogue(in: project.defaults).first { $0.matches("FLAC true peak") })
+        controller.navigation.show(.files, setting: entry)
+        await controller.navigation.revealTask?.value
+        #expect(controller.navigation.changed(entry))
+        #expect(InterfaceShortcuts().controls(in: window).contains { $0.target.title.contains("Edit FLAC Delivery Specification") })
+        try captureQualityWindow(window, name: "settings-delivery", appearance: .aqua)
+        window.setContentSize(.init(width: 760, height: 400))
+        controller.navigation.show(.files, setting: entry)
+        await controller.navigation.revealTask?.value
+        try captureQualityWindow(window, name: "settings-delivery-compact", appearance: .darkAqua)
+        controller.navigation.reset([entry])
+        #expect(DeliverySpecification.saved(for: .flac, in: project.defaults) == DeliverySpecification())
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func unresolvedFoldersNeverInheritAnotherDestination() async throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bookmark = try WorkingFolders.bookmark(for: folder)
+        let ids = Dictionary(uniqueKeysWithValues: ProjectPreferenceSchema.folders.map { ($0, UUID().uuidString) })
+        for key in ids.keys { app.set(bookmark, forKey: key) }
+        let data = try PropertyListSerialization.data(fromPropertyList: ids, format: .binary, options: 0)
+        let prefs = ProjectPreferences(application: app, suite: suite)
+        var edits = 0
+        prefs.changed = { _ in edits += 1 }
+        prefs.load(data)
+        for key in ids.keys { #expect(prefs.needsLocalFolder(key)) }
+        let controller = SettingsWindowController(defaults: prefs.defaults, project: prefs)
+        defer { controller.close() }
+        controller.navigation.show(.storage)
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 900, height: 770))
+        try captureQualityWindow(window, name: "project-folders", appearance: .aqua)
+        window.setContentSize(window.contentMinSize)
+        window.contentView?.layoutSubtreeIfNeeded()
+        await controller.navigation.revealTask?.value
+        await Task.yield()
+        try captureQualityWindow(window, name: "project-folders-small", appearance: .darkAqua)
+        #expect(throws: (any Error).self) { try WorkingFolders.takes(in: prefs.domain.open()) }
+        #expect(WorkingFolders.scratch(in: prefs.defaults) == FileManager.default.temporaryDirectory)
+        prefs.selectFolder(bookmark, for: "takesFolder")
+        #expect(!prefs.needsLocalFolder("takesFolder"))
+        #expect(edits == 0)
+        prefs.load(data)
+        #expect(!prefs.needsLocalFolder("takesFolder"))
+        let actual = try WorkingFolders.takes(in: prefs.domain.open(), create: false)
+        #expect(actual.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path)
+        prefs.defaults.removeObject(forKey: "scratchFolder")
+        #expect(!prefs.overrides(key: "scratchFolder"))
+        #expect(prefs.defaults.data(forKey: "scratchFolder") == bookmark)
+        #expect(edits == 1)
+    }
+}

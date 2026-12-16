@@ -82,9 +82,8 @@ struct AnnouncementPreferences: View {
                     .accessibilityIdentifier("speech.previewEvents")
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .settingsReveal)) { notice in
-            guard let key = notice.userInfo?["key"] as? String,
-                  let requested = SpeechTransport.allCases.first(where: { key.hasPrefix("speech." + $0.rawValue + ".") }) else { return }
+        .onSettingsReveal { key in
+            guard let requested = SpeechTransport.allCases.first(where: { key.hasPrefix("speech." + $0.rawValue + ".") }) else { return }
             state = requested
         }
     }

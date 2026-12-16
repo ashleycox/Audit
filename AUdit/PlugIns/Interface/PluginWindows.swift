@@ -11,25 +11,25 @@ final class PluginWindows {
     private var closeActions: [UUID: () -> Void] = [:]
 
     func edit(_ chain: [PluginInsert], title: String, preview: PluginAudition? = nil,
-              channelInserts: Bool = false, master: Bool = false, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) {
-        let controller = controller(for: chain, title: title, preview: preview, channelInserts: channelInserts, master: master, onClose: onClose, commit: commit)
+              channelInserts: Bool = false, master: Bool = false, defaults: UserDefaults = .standard, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) {
+        let controller = controller(for: chain, title: title, preview: preview, channelInserts: channelInserts, master: master, defaults: defaults, onClose: onClose, commit: commit)
         controller.window?.center()
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
     func controller(for chain: [PluginInsert], title: String, preview: PluginAudition? = nil,
-                    channelInserts: Bool = false, master: Bool = false, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) -> NSWindowController {
+                    channelInserts: Bool = false, master: Bool = false, defaults: UserDefaults = .standard, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) -> NSWindowController {
         let id = UUID(), model = ChainEditor(chain: chain, preview: preview, channelInserts: channelInserts)
         let panel = NSPanel()
         panel.title = title
         panel.styleMask = [.titled, .closable, .resizable, .utilityWindow]
         panel.isFloatingPanel = true
-        panel.contentViewController = ShortcutSurface.hosting(ChainView(model: model) { [weak self, weak panel] in
+        panel.contentViewController = ShortcutSurface.hosting(ChainView(model: model, defaults: defaults) { [weak self, weak panel] in
             commit(model.savedChain())
             panel?.close()
             self?.windows[id] = nil
-        }.shortcutScope(preview != nil ? "Selection Plug-in Chain" : (master ? "Master Effects" : "Track Effects")))
+        }.defaultAppStorage(defaults).shortcutScope(preview != nil ? "Selection Plug-in Chain" : (master ? "Master Effects" : "Track Effects")))
         panel.setContentSize(NSSize(width: 560, height: 460))
         let controller = NSWindowController(window: panel)
         windows[id] = controller
@@ -201,6 +201,7 @@ struct PluginAudition: Sendable {
 
 private struct ChainView: View {
     @Bindable var model: ChainEditor
+    let defaults: UserDefaults
     let commit: () -> Void
     @State private var adding = false
     private var index: Int? { model.chain.firstIndex { $0.id == model.selected } }
@@ -212,7 +213,7 @@ private struct ChainView: View {
                 AuditionComparisonControls(mode: model.mode, match: $model.matchLoudness,
                     available: !model.working && model.chain.contains { !$0.bypassed }, measurement: {
                         let context = model.inContext, chain = model.chain
-                        let loudness = UserDefaults.standard.object(forKey: PreviewMeasurements.loudnessKey) as? Bool ?? true
+                        let loudness = defaults.object(forKey: PreviewMeasurements.loudnessKey) as? Bool ?? true
                         return {
                             let original = try await preview.render(original: true, context: context, chain: chain)
                             let processed = try await preview.render(original: false, context: context, chain: chain)
@@ -288,7 +289,7 @@ private struct ChainView: View {
     private func open(_ vendor: Bool?) {
         guard let index else { return }
         let insert = model.chain[index]
-        Task { await model.open(insert, vendor: vendor ?? EffectPreferences.vendorEditor(insert.descriptor)) }
+        Task { await model.open(insert, vendor: vendor ?? EffectPreferences.vendorEditor(insert.descriptor, defaults: defaults)) }
     }
 }
 

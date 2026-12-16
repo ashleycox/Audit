@@ -144,8 +144,56 @@ import Testing
             panel.contentView?.displayIfNeeded()
             let actions = InterfaceShortcuts().controls(in: panel).map(\.target)
             #expect(actions.contains { $0.title.contains("Remember waveform sessions") })
-            #expect(actions.contains { $0.title.contains("Clear Saved Sessions") })
+            #expect(actions.contains { $0.title.contains("Manage Saved Sessions") })
             try captureQualityWindow(panel, name: "sessions-\(width)", appearance: appearance)
         }
+    }
+}
+
+extension WaveformSessionTests {
+    @Test func reviewKeepsOpenReplacedAndUnselectedSessionsAndRackOriginals() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sessions = folder.appending(path: "Sessions", directoryHint: .isDirectory)
+        let racks = folder.appending(path: "Racks", directoryHint: .isDirectory)
+        let a = folder.appending(path: "audit-demo.wav")
+        let b = folder.appending(path: "audit-interview.wav")
+        let clip = try AudioClip(samples: [[0, 0.25, 0.5, 0.25, 0, -0.25, -0.5, -0.25]], sampleRate: 48_000)
+        for file in [a, b] { try AudioFiles.write(clip, to: file, encoding: .wave) }
+        let document = try SoundDocument(contentsOf: a, ofType: "com.microsoft.waveform-audio")
+        document.makeWindowControllers()
+        defer { document.close() }
+        let editor = try #require(document.session)
+        editor.seek(to: 4)
+        let session = try #require(WaveformSession(document: document, editor: editor))
+        for file in [a, b] { try await session.write(for: file, source: OriginalAudioFile(file), folder: sessions) }
+        try await WaveformSession.saveRack(RackSnapshot(plan: RackPlan(), dry: clip), for: b, folder: racks)
+        let list = try await WaveformSession.inventory(open: [b], sessions: sessions, racks: racks)
+        #expect(list.count == 3 && list.allSatisfy { $0.bytes > 0 })
+        let first = try #require(list.first { $0.name == a.lastPathComponent && $0.protection == nil })
+        #expect(list.filter { $0.protection != nil }.count == 2)
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(
+            SavedSessionsView(sessions: sessions, racks: racks, inventory: list)))
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 620, height: 380))
+        try captureQualityWindow(panel, name: "sessions-review", appearance: .aqua)
+        let trash: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+        for item in list {
+            await #expect(throws: (any Error).self) {
+                try await WaveformSession.discard([item], open: [a], sessions: sessions, moveToTrash: trash)
+            }
+        }
+        try await session.write(for: a, source: OriginalAudioFile(a), folder: sessions)
+        await #expect(throws: (any Error).self) {
+            try await WaveformSession.discard([first], open: [], sessions: sessions, moveToTrash: trash)
+        }
+        let current = try await WaveformSession.inventory(open: [], sessions: sessions, racks: racks)
+        let replacement = try #require(current.first { $0.id == first.id })
+        try await WaveformSession.discard([replacement], open: [], sessions: sessions, moveToTrash: trash)
+        let left = try await WaveformSession.inventory(open: [], sessions: sessions, racks: racks)
+        #expect(left.count == 2 && left.allSatisfy { $0.name == b.lastPathComponent })
+        #expect(FileManager.default.fileExists(atPath: a.path))
     }
 }

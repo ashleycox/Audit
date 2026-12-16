@@ -54,7 +54,7 @@ enum ProjectListeningPreview {
         restoreEditing = { [weak timeline] in
             if let wasBusy { timeline?.busy = wasBusy }
         }
-        preparation = Task {
+        preparation = WorkingFolders.task(in: timeline?.defaults ?? .standard) { [self] in
             let audio = await ProjectListeningPreview.render(project)
             preparation = nil
             guard !Task.isCancelled else { finish(); completion(false); return }

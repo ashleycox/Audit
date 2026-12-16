@@ -14,11 +14,13 @@ struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Picker("When opening AUdit without a document", selection: $launch) {
-                Text("New sound").tag("sound")
-                Text("New project").tag("project")
-                Text("Open a file").tag("open")
-                Text("No document").tag("none")
+            SharedSetting("When opening AUdit without a document", pane: .general, key: "launchAction") {
+                Picker("When opening AUdit without a document", selection: $launch) {
+                    Text("New sound").tag("sound")
+                    Text("New project").tag("project")
+                    Text("Open a file").tag("open")
+                    Text("No document").tag("none")
+                }
             }
             Picker("Initial keyboard focus", selection: $focus) {
                 Text("Editor").tag("editor")
@@ -27,12 +29,13 @@ struct GeneralSettings: View {
             Toggle("Warn before saving a layered sound as a mix", isOn: $warnLayers)
             if includesShortcuts {
                 Toggle("Warn about VoiceOver shortcut conflicts", isOn: Binding(get: {
-                shortcuts.warnAboutVoiceOverShortcuts
-            }, set: { shortcuts.warnAboutVoiceOverShortcuts = $0 }))
+                    shortcuts.warnAboutVoiceOverShortcuts
+                }, set: { shortcuts.warnAboutVoiceOverShortcuts = $0 }))
             }
             LabeledContent("Warnings") {
                 Button("Reset Warnings") {
-                    WarningPreference.reset(in: defaults, shortcuts: shortcuts)
+                    if includesShortcuts { WarningPreference.reset(in: defaults, shortcuts: shortcuts) }
+                    else { defaults.removeObject(forKey: "warnAboutLayeredAudioSave") }
                     restored = true
                     speech.speak("Warnings reset")
                 }

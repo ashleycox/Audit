@@ -27,7 +27,7 @@ enum EffectChainWindow {
         panel.contentViewController = ShortcutSurface.hosting(ChainForm(editor: editor) { [weak panel] in
             guard let panel else { return }
             panel.sheetParent?.endSheet(panel)
-        })
+        }.defaultAppStorage(editor.defaults))
         parent.beginSheet(panel)
     }
 

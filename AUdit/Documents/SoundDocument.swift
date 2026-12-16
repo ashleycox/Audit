@@ -54,6 +54,7 @@ final class SoundDocument: ConcurrentDocument {
     var timelineSession: TimelineSession? {
         didSet {
             oldValue?.revisionDidChange = nil
+            oldValue?.recoverySchedule.cancel()
             timelineSession?.analysisDocument = self
             timelineSession?.revisionDidChange = { [weak self] in self?.publishArrangementChanges() }
             publishArrangementChanges()
@@ -78,10 +79,10 @@ final class SoundDocument: ConcurrentDocument {
     var session: EditorSession? { timelineSession == nil ? waveform : nil }
     var needsProjectDestination: Bool {
         guard let timelineSession, fileType != Self.projectType else { return false }
-        return timelineSession.revision != originalTimelineRevision
+        return timelineSession.revision != originalTimelineRevision || timelineSession.project.preferences != nil
     }
     private func publishArrangementChanges() {
-        let edited = !reviewingAudioClose && timelineSession.map { $0.revision != originalTimelineRevision } == true
+        let edited = !reviewingAudioClose && needsProjectDestination
         unsavedArrangement.withLock { $0 = edited }
     }
 
@@ -109,6 +110,12 @@ final class SoundDocument: ConcurrentDocument {
     override class var autosavesDrafts: Bool { false }
 
     override class var autosavesInPlace: Bool { false }
+
+    override func scheduleProjectRecovery() -> Bool {
+        guard let timeline = timelineSession, timeline.preferences != nil else { return false }
+        timeline.recoverySchedule.schedule(self, defaults: timeline.defaults)
+        return true
+    }
 
     override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
 
@@ -331,14 +338,22 @@ final class SoundDocument: ConcurrentDocument {
                 return
             }
             let explicit = saveOperation == .saveOperation || saveOperation == .saveAsOperation || saveOperation == .saveToOperation
+            // A suppression belongs to the scope that supplied this warning.
+            // Capture it before Save As changes the document's identity.
+            let warningStore: UserDefaults
+            if let scope = timelineSession?.preferences, scope.overrides(key: WarningPreference.layeredAudioSave.rawValue) {
+                warningStore = scope.defaults
+            } else {
+                warningStore = warningDefaults
+            }
             var suppressAfterSaving = false
-            if explicit, !reviewingAudioClose, (needsProjectDestination || fileType == Self.projectType), WarningPreference.layeredAudioSave.enabled(in: warningDefaults) {
+            if explicit, !reviewingAudioClose, (needsProjectDestination || fileType == Self.projectType), WarningPreference.layeredAudioSave.enabled(in: warningStore) {
                 let (choice, suppress) = mixSaveChoice(url)
                 switch choice {
                 case .mix: suppressAfterSaving = suppress
                 case .project:
-                    chooseProjectDestination { [self] error in
-                        if error == nil && suppress { WarningPreference.layeredAudioSave.setEnabled(false, in: warningDefaults) }
+                    chooseProjectDestination { error in
+                        if error == nil && suppress { WarningPreference.layeredAudioSave.setEnabled(false, in: warningStore) }
                         completionHandler(error)
                     }
                     return
@@ -353,7 +368,7 @@ final class SoundDocument: ConcurrentDocument {
             let useWaveform = fileType != Self.projectType && timeline.revision == originalTimelineRevision
             timeline.busy = true
             savingAudio = true
-            Task {
+            WorkingFolders.task(in: timeline.defaults) { [self] in
                 do {
                     let mix = useWaveform ? original : try await LayeredSound.mix(project, source: original)
                     saveAudio(mix, to: url, typeName: typeName, operation: saveOperation) { [self] error in
@@ -361,7 +376,7 @@ final class SoundDocument: ConcurrentDocument {
                         savingAudio = false
                         if error == nil && explicit {
                             savedAudioLayout = (url.standardizedFileURL, mix.channelCount)
-                            if suppressAfterSaving { WarningPreference.layeredAudioSave.setEnabled(false, in: warningDefaults) }
+                            if suppressAfterSaving { WarningPreference.layeredAudioSave.setEnabled(false, in: warningStore) }
                         }
                         completionHandler(error)
                     }
@@ -391,7 +406,8 @@ final class SoundDocument: ConcurrentDocument {
     private func saveAudio(_ audio: AudioClip, to url: URL, typeName: String, operation: NSDocument.SaveOperationType,
                            completion handler: @escaping (Error?) -> Void) {
         let options: EncoderSettings
-        do { options = try saveSettings(for: typeName, audio: audio, url: url, defaults: encoderDefaults) }
+        let settings = encoderDefaults === UserDefaults.standard ? timelineSession?.defaults ?? encoderDefaults : encoderDefaults
+        do { options = try saveSettings(for: typeName, audio: audio, url: url, defaults: settings) }
         catch { handler(error); return }
         let copy = encodedCopy(for: audio, settings: options)
         let promotesRevision = operation == .saveOperation || operation == .saveAsOperation
@@ -675,7 +691,7 @@ final class DocumentWindow: NSWindow {
 
     override func becomeKey() {
         super.becomeKey()
-        applyInitialFocus()
+        applyInitialFocus(in: (windowController?.document as? NSDocument)?.activeTimeline?.defaults ?? .standard)
         ApplicationActions.lastEditorWindow = self
     }
 

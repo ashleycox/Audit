@@ -24,7 +24,9 @@ struct DisplaySettings: View {
                 Text("Right side").tag("side")
                 Text("Hidden").tag("hidden")
             }
-            Toggle("Automatically tile document windows when a document opens or closes", isOn: $autoTile)
+            SharedSetting("Automatic window tiling", pane: .display, key: AutomaticWindowTiling.preference) {
+                Toggle("Automatically tile document windows when a document opens or closes", isOn: $autoTile)
+            }
             Toggle("Show full-file overview", isOn: $overview)
             Toggle("Show level meter", isOn: $showMeter)
             colourPicker("Waveform", selection: $waveColour)

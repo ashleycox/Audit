@@ -53,7 +53,7 @@ enum EffectWindows {
             guard let panel else { return }
             panel.sheetParent?.endSheet(panel)
         }
-        panel.contentViewController = ShortcutSurface.hosting(view)
+        panel.contentViewController = ShortcutSurface.hosting(view.defaultAppStorage(editor.defaults))
         panel.title = effect.title
         let invoker = parent.firstResponder
         parent.beginSheet(panel) { [weak parent, weak invoker] _ in

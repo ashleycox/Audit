@@ -7,10 +7,13 @@ extension TimelineSession {
         let target: TimelineRegion?
     }
 
+    func clipNavigationTrack(_ trackID: UUID? = nil) -> TimelineTrack? {
+        if let trackID { return project.tracks.first { $0.id == trackID } }
+        return project.tracks.first { $0.id == keyboardFocusTrack } ?? selectedTrack
+    }
+
     func clipNavigation(_ command: EditorCommand, at frame: Int, on trackID: UUID? = nil) -> ClipLocation? {
-        let track = if let trackID { project.tracks.first { $0.id == trackID } }
-                    else { project.tracks.first { $0.id == keyboardFocusTrack } ?? selectedTrack }
-        guard let track, !track.regions.isEmpty || (command == .readClipAtPlayhead && duration > 0) else { return nil }
+        guard let track = clipNavigationTrack(trackID), !track.regions.isEmpty || (command == .readClipAtPlayhead && duration > 0) else { return nil }
         let atFrame = track.regions.filter { ($0.start..<$0.end).contains(frame) }
         let target: TimelineRegion?
         switch command {

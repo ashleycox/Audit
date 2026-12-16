@@ -24,6 +24,28 @@ extension TimelineSession {
         catch { errorMessage = error.localizedDescription }
     }
 
+    /// Resolve the requested folder before opening the hardware. A temporary
+    /// substitute is carried by this capture only, never by the project domain.
+    private static func recordingFolder(_ bookmark: Data?) async throws -> Data? {
+        guard let bookmark else { return nil }
+        do {
+            _ = try await WorkingFolders.displayPath(for: bookmark)
+            return bookmark
+        } catch {
+            try Task.checkCancellation()
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.message = "The recording folder is unavailable. Choose a folder for this take or cancel and change the folder in Project Settings."
+            panel.prompt = "Use Once"
+            guard panel.runModal() == .OK, let url = panel.url else { throw CancellationError() }
+            let replacement = try await WorkingFolders.selectedFolderBookmark(url)
+            _ = try await WorkingFolders.displayPath(for: replacement)
+            return replacement
+        }
+    }
+
     func startRecording(checking: Bool = false, intoLanes: Bool = false) {
         if checkingInputs {
             endInputCheck(andRecord: !checking)
@@ -52,6 +74,8 @@ extension TimelineSession {
         recordingSeconds = 0
         recordingSource = armed.map(\.name).joined(separator: ", ")
         status = checking ? "Preparing input check" : "Preparing recording"
+        let projectDomain = preferences?.domain
+        let requestedFolder = defaults.data(forKey: "takesFolder")
         let lead = RecordingLeadIn(defaults: defaults)
         let prepareLead = self.prepareLead
         let projectRate = rate
@@ -75,6 +99,7 @@ extension TimelineSession {
                 if self?.recording == false, self?.checkingInputs == false { self?.status = "Stopped" }
             }
             do {
+                let destination = checking ? nil : try await Self.recordingFolder(requestedFolder)
                 let missing = try await availability?.value ?? []
                 try Task.checkCancellation()
                 for track in armed where monitored.contains(track.id) {
@@ -119,7 +144,7 @@ extension TimelineSession {
                 try Task.checkCancellation()
                 try await capture.start(inputs, projectRate: projectRate, at: start, checking: checking, mix: master, cue: cue,
                                         captionLocale: captionLocale, soundConfidence: captionConfidence, captionTrack: captionTrack,
-                                        warningOptions: warnings, leadIn: lead) { [weak self] schedule in
+                                        warningOptions: warnings, projectDomain: projectDomain, takeFolder: destination, leadIn: lead) { [weak self] schedule in
                     if self?.captureStarting == true { self?.cueSchedule = schedule }
                 }
                 let source = await capture.sourceSummary()
@@ -363,7 +388,7 @@ extension TimelineSession {
     }
 
     func showRecordedTakes() {
-        do { NSWorkspace.shared.open(try RecordingSession.recoveryDirectory()) }
+        do { NSWorkspace.shared.open(try WorkingFolders.takes(in: defaults)) }
         catch { errorMessage = error.localizedDescription }
     }
 
@@ -373,7 +398,7 @@ extension TimelineSession {
         checkPlugins(force: true)
         let availability = pluginCheck
         let snapshot = project
-        operation = Task { [weak self] in
+        operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
                 let missing = try await availability?.value ?? []

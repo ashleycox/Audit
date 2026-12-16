@@ -15,6 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// Reopening an autosave asks this from the same background opening queue.
 @property (readonly, getter=isDocumentEdited) BOOL documentEdited NS_SWIFT_NONISOLATED;
 @property (readonly) BOOL hasUnautosavedChanges NS_SWIFT_NONISOLATED;
+/// Called on the main thread only. Return YES when the open project
+/// has taken responsibility for scheduling periodic recovery.
+- (BOOL)scheduleProjectRecovery;
 - (void)declineCloseWithDelegate:(id)delegate selector:(nullable SEL)selector contextInfo:(nullable void *)contextInfo;
 - (void)replyToCloseWithDelegate:(id)delegate selector:(nullable SEL)selector contextInfo:(nullable void *)contextInfo allow:(BOOL)allow NS_SWIFT_NAME(replyToClose(withDelegate:selector:contextInfo:allow:));
 @end

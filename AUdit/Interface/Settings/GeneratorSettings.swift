@@ -55,8 +55,7 @@ struct GeneratorSettings: View {
             guard !Task.isCancelled else { return }
             InterfaceShortcuts.shared.discoverOpenWindows()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .settingsReveal)) { note in
-            guard let key = note.userInfo?["key"] as? String else { return }
+        .onSettingsReveal { key in
             if key.hasPrefix("generator.speech.") {
                 tab = .textToSpeech
                 // Some speech controls are conditional on punctuation mode. Route a search

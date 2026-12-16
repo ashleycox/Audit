@@ -5,6 +5,7 @@ struct WorkingFolderField: View {
     let key: String
     let title: String
     @AppStorage private var bookmark: Data?
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     @State private var path = ""
     @State private var saving = false
     @State private var error: String?
@@ -14,12 +15,22 @@ struct WorkingFolderField: View {
         _bookmark = AppStorage(key, store: defaults)
     }
     var body: some View {
+        let project = navigation?.project
+        let missing = project?.needsLocalFolder(key) == true
         LabeledContent(title) {
             VStack(alignment: .trailing) {
-                Text(bookmark == nil ? "Application default" : (path.isEmpty ? "Reading folder…" : path))
+                if missing || path == "Unavailable folder" {
+                    Text(key == "scratchFolder" ? "Folder unavailable. Using the system temporary folder." :
+                         "Folder unavailable. Choose a folder before writing.")
+                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                } else if let project {
+                    Text(project.overrides(key: key) ? "Set in this project" : "Uses AUdit Settings")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(bookmark == nil ? "Application default" : (missing ? "Not located on this Mac" : (path.isEmpty ? "Reading folder…" : path)))
                     .font(.callout).textSelection(.enabled)
                 HStack {
-                    Button("Choose…") {
+                    Button(missing ? "Locate on This Mac…" : "Choose…") {
                         let panel = NSOpenPanel()
                         panel.title = title
                         panel.canChooseDirectories = true
@@ -28,13 +39,19 @@ struct WorkingFolderField: View {
                             saving = true
                             Task {
                                 defer { saving = false }
-                                do { bookmark = try await WorkingFolders.selectedFolderBookmark(url); error = nil }
+                                do {
+                                    let data = try await WorkingFolders.selectedFolderBookmark(url)
+                                    if let project { project.selectFolder(data, for: key) }
+                                    else { bookmark = data }
+                                    error = nil
+                                }
                                 catch { self.error = error.localizedDescription }
                             }
                         }
-                    }.disabled(saving).accessibilityLabel("Choose " + title).accessibilityIdentifier(key + ".choose")
-                    Button("Reset") { bookmark = nil }.disabled(bookmark == nil || saving)
-                        .accessibilityLabel("Reset " + title).accessibilityIdentifier(key + ".reset")
+                    }.disabled(saving).accessibilityLabel((missing ? "Locate on This Mac, " : "Choose ") + title).accessibilityIdentifier(key + ".choose")
+                    Button(project == nil ? "Reset" : "Use AUdit Setting") { bookmark = nil }
+                        .disabled(saving || !(project?.overrides(key: key) ?? (bookmark != nil)))
+                        .accessibilityLabel((project == nil ? "Reset " : "Use AUdit setting for ") + title).accessibilityIdentifier(key + ".reset")
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
@@ -42,7 +59,7 @@ struct WorkingFolderField: View {
         // capability used by storage code, while the path is a description for the user.
         }.task(id: bookmark) {
             path = ""
-            guard let bookmark else { return }
+            guard let bookmark, !bookmark.isEmpty else { return }
             let resolved = (try? await WorkingFolders.displayPath(for: bookmark)) ?? "Unavailable folder"
             if !Task.isCancelled { path = resolved }
         }
@@ -55,9 +72,7 @@ struct StorageSettings: View {
     @AppStorage("minimumRecordingSpaceMB") private var minimum = 0
     @AppStorage("archivedTakeRetention") private var days = 0
     @AppStorage(WaveformSession.preference) private var rememberSessions = false
-    @State private var confirmClear = false
-    @State private var clearing = false
-    @State private var issue: String?
+    @State private var managingSessions = false
     @State private var reviewing = false
     @State private var scratchSpace = ""
     @State private var recordingSpace = ""
@@ -65,27 +80,25 @@ struct StorageSettings: View {
     @AppStorage("takesFolder") private var recordingBookmark: Data?
     var body: some View {
         VStack(spacing: 0) {
-            GroupBox("Waveform sessions") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Remember waveform sessions", isOn: $rememberSessions)
-                        .accessibilityLabel("Remember waveform sessions")
-                        .accessibilityIdentifier(WaveformSession.preference)
-                    Text("Reopen saved sounds with their playhead, selection, zoom, pending edits and undo history. History can include deleted audio and takes up space on this Mac.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Clear Saved Sessions…") { confirmClear = true }
-                        .disabled(clearing).accessibilityLabel("Clear Saved Sessions").accessibilityIdentifier("clearWaveformSessions")
-                        .confirmationDialog("Delete all saved waveform sessions?", isPresented: $confirmClear) {
-                            Button("Delete Saved Sessions", role: .destructive, action: clearSessions)
-                        } message: {
-                            Text("Open windows and audio files won’t change. If enabled, new sessions will be saved when you close their windows.")
-                        }
-                    if let issue { Text(issue).foregroundStyle(.red) }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+            SharedSetting("Waveform sessions on this Mac", pane: .storage, key: WaveformSession.preference) {
+                GroupBox("Waveform sessions") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Remember waveform sessions", isOn: $rememberSessions)
+                            .accessibilityLabel("Remember waveform sessions")
+                            .accessibilityIdentifier(WaveformSession.preference)
+                        Text("Reopen saved sounds with their playhead, selection, zoom, pending edits and undo history. History can include deleted audio and takes up space on this Mac.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Button("Manage Saved Sessions…") { managingSessions = true }
+                            .accessibilityIdentifier("clearWaveformSessions")
+                            .helpTag("Review saved history on this Mac and move selected sessions to the Trash.")
+                            .sheet(isPresented: $managingSessions) { SavedSessionsView() }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                }
             }.padding([.horizontal, .top], 16)
             Form {
                 Section("Working storage") {
                     WorkingFolderField("Scratch folder", key: "scratchFolder", defaults: defaults)
-                    Text("AUdit uses the system temporary folder for larger edits and audio processing. Choose a folder on another drive to put temporary writes there. If it’s unavailable, new work uses the system folder. Reset restores the default.")
+                    Text("AUdit uses the system temporary folder for larger edits and audio processing. Choose a folder on another drive to put temporary writes there. If the drive is unavailable, new work uses the system folder.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !scratchSpace.isEmpty { LabeledContent("Scratch disk", value: scratchSpace) }
                     WorkingFolderField("Recording folder", key: "takesFolder", defaults: defaults)
@@ -104,12 +117,14 @@ struct StorageSettings: View {
                                 NSDocumentController.shared.autosavingDelay = TimeInterval(min(3600, max(5, delay)))
                             }
                         }
-                    Picker("Keep archived take backups", selection: $days) {
-                        Text("Indefinitely").tag(0)
-                        ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
+                    SharedSetting("Archived take retention on this Mac", pane: .storage, key: "archivedTakeRetention") {
+                        Picker("Keep archived take backups", selection: $days) {
+                            Text("Indefinitely").tag(0)
+                            ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
+                        }
+                        Text("Only takes with a verified archive copy are eligible for automatic removal to the Trash.")
+                            .foregroundStyle(.secondary)
                     }
-                    Text("Only takes with a verified archive copy are eligible for automatic removal to the Trash.")
-                        .foregroundStyle(.secondary)
                     Button("Review Recoverable Takes…") { reviewing = true }
                 }
             }.formStyle(.grouped)
@@ -123,16 +138,6 @@ struct StorageSettings: View {
             catch { recordingSpace = error.localizedDescription }
         }
         .sheet(isPresented: $reviewing) { RecoveryBrowser(defaults: defaults) }
-    }
-
-    private func clearSessions() {
-        clearing = true
-        issue = nil
-        Task {
-            defer { clearing = false }
-            do { try await WaveformSession.clear() }
-            catch { issue = error.localizedDescription }
-        }
     }
 }
 

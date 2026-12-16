@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EffectsSettings: View {
     let defaults: UserDefaults
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     @AppStorage("effectPreviewSeconds") private var seconds = 8.0
     @AppStorage("effectPreviewPosition") private var position = "start"
     @AppStorage("effectPreviewLoop") private var loop = false
@@ -14,6 +15,7 @@ struct EffectsSettings: View {
     @State private var entries: [PluginDescriptor] = []
     @State private var plugin = ""
     @State private var scan = UUID()
+    @State private var scanError: String?
 
     var body: some View {
         Form {
@@ -44,8 +46,11 @@ struct EffectsSettings: View {
                     Text("Vendor interface").tag("vendor")
                     Text("Labelled parameters").tag("parameters")
                 }
-                VSTCatalogFolders { entries = $0 }.id(scan)
-                Button("Rescan Plug-ins") { scan = UUID() }
+                SharedSetting("Plug-in folders and scanning on this Mac", pane: .effects, key: "plugin.folders") {
+                    VSTCatalogFolders { entries = $0 }.id(scan)
+                    Button("Rescan Plug-ins") { scan = UUID() }
+                }
+                if let scanError { Text(scanError).foregroundStyle(.secondary) }
                 Picker("Scan results", selection: $plugin) {
                     Text("Choose a plug-in (\(entries.count) found)").tag("")
                     ForEach(entries) { Text("\($0.name) · \($0.formatName)").tag($0.id) }
@@ -53,8 +58,17 @@ struct EffectsSettings: View {
                 if !plugin.isEmpty { PluginEditorPicker(id: plugin).id(plugin) }
             }
         }.formStyle(.grouped)
-        .onReceive(NotificationCenter.default.publisher(for: .settingsReveal)) { note in
-            guard let key = note.userInfo?["key"] as? String else { return }
+        .task {
+            // Project settings may choose an editor, but only application
+            // settings can change the list of folders searched on this Mac.
+            guard navigation?.project != nil else { return }
+            do {
+                let catalogue = try await PluginCatalog.discover()
+                try Task.checkCancellation()
+                entries = catalogue
+            } catch is CancellationError {} catch { scanError = error.localizedDescription }
+        }
+        .onSettingsReveal { key in
             if key.hasPrefix("effect.start.") { effectTitle = String(key.dropFirst("effect.start.".count)) }
             if key.hasPrefix("plugin.editor.") { plugin = String(key.dropFirst("plugin.editor.".count)) }
         }

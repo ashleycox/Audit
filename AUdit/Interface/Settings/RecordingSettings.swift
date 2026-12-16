@@ -27,8 +27,10 @@ struct RecordingSettings: View {
                 Toggle("Monitor hardware input on newly created tracks", isOn: $monitor)
             }
             Section("Quick Recording") {
-                Toggle("Show AUdit Recording in the menu bar", isOn: $showInMenuBar)
-                    .accessibilityIdentifier(QuickRecordingPresets.menuBarKey)
+                SharedSetting("Recording menu bar item", pane: .recording, key: QuickRecordingPresets.menuBarKey) {
+                    Toggle("Show AUdit Recording in the menu bar", isOn: $showInMenuBar)
+                        .accessibilityIdentifier(QuickRecordingPresets.menuBarKey)
+                }
                 QuickRecordingPresetControls(defaults: defaults)
             }
             Section("Before recording") {
@@ -110,8 +112,8 @@ private struct DefaultInputField: View {
             if let error { Text(error) }
         }
         .accessibilityIdentifier(storageKey)
-        .onReceive(NotificationCenter.default.publisher(for: .settingsReveal)) { notification in
-            if notification.userInfo?["key"] as? String == storageKey { expanded = true }
+        .onSettingsReveal { key in
+            if key == storageKey { expanded = true }
         }
     }
 }

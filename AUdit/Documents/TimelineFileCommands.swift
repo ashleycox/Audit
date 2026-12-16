@@ -45,7 +45,7 @@ extension TimelineSession {
         guard editingAvailable, project.tracks.contains(where: { $0.id == id && !$0.locked }) else { return }
         let original = project, version = revision
         busy = true
-        operation = Task { [weak self] in
+        operation = WorkingFolders.task(in: defaults) { [weak self] in
             defer { self?.busy = false }
             do {
                 guard let (name, audio) = try await TimelinePCM.importMedia([url], rate: original.sampleRate).first else { return }

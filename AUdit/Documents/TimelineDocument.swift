@@ -18,6 +18,12 @@ final class TimelineDocument: ConcurrentDocument {
 
     override class var autosavesInPlace: Bool { false }
 
+    override func scheduleProjectRecovery() -> Bool {
+        guard let timeline = session, timeline.preferences != nil else { return false }
+        timeline.recoverySchedule.schedule(self, defaults: timeline.defaults)
+        return true
+    }
+
     override nonisolated var isDocumentEdited: Bool { super.isDocumentEdited || pendingCapture.active }
 
     override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
