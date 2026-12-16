@@ -27,17 +27,18 @@ import Foundation
         searches = enabled ? Array((application.stringArray(forKey: Self.queriesKey) ?? []).prefix(10)) : []
         var seen = Set<String>()
         recent = enabled ? (application.stringArray(forKey: Self.commandsKey) ?? []).prefix(10)
-            .map(Self.canonicalID).filter { seen.insert($0).inserted } : []
+            .compactMap(Self.canonicalID).filter { seen.insert($0).inserted } : []
     }
 
     // A command may have two historic bindings for one menu action.
     // Keep the stored shortcut IDs intact, combining only palette entries.
-    private static func canonicalID(_ id: String) -> String {
-        EditorCommand(rawValue: id)?.menuCommand.rawValue ?? id
+    private static func canonicalID(_ id: String) -> String? {
+        guard id != EditorCommand.retiredPracticeID else { return nil }
+        return EditorCommand(rawValue: id)?.menuCommand.rawValue ?? id
     }
 
     private static func pins(_ encoded: String?) -> Set<String> {
-        Set((encoded ?? "").split(separator: ",").map { canonicalID(String($0)) })
+        Set((encoded ?? "").split(separator: ",").compactMap { canonicalID(String($0)) })
     }
 
     func toggle(_ command: EditorCommand, inProject: Bool) {

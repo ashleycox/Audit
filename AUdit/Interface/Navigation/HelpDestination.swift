@@ -90,7 +90,7 @@ extension EditorCommand {
         case .record: return "record-hardware-or-mac-audio"
         case .projectSettings: return "change-settings-for-one-project"
         case .showSettings: return "change-audit-settings"
-        case .showShortcuts, .shortcutHelp, .shortcutPractice, .assignFocusedShortcut: return "find-commands-and-customise-shortcuts"
+        case .showShortcuts, .shortcutHelp, .assignFocusedShortcut: return "find-commands-and-customise-shortcuts"
         case .browseClipsAndCues, .readEditTarget: return "find-clips-and-choose-edit-targets"
         default: break
         }

@@ -90,7 +90,7 @@ import Testing
     }
 
     @Test func waveformCutSurvivesAddingTracksSavingReopeningAndExporting() async throws {
-        let music = try await KeyboardPractice.sound()
+        let music = try await MarkedMelody.sound()
         let sound = try Sound(audio: music)
         defer { sound.close() }
         let sourceBytes = try Data(contentsOf: sound.file)

@@ -172,6 +172,9 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
         }
         // Frequency is read directly as text. Free any chord assigned to the former button.
         preset.bindings.removeValue(forKey: SpeedMeasurementShortcuts.retiredReadTarget.id)
+        // A binding for the removed example sound would otherwise make
+        // the entire layout fail validation on launch or import.
+        preset.bindings.removeValue(forKey: EditorCommand.retiredPracticeID)
         preset.inheritNewShortcuts()
         return preset
     }

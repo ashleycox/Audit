@@ -253,12 +253,12 @@ extension EditorSelectionControlsTests {
         Issue.record("The waveform or overview did not finish drawing the FM notes.")
     }
 
-    @Test func practiceSoundShowsBothTransportLayoutsAndTheBracketControls() async throws {
+    @Test func markedMelodyShowsBothTransportLayoutsAndTheBracketControls() async throws {
         guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
-        let editor = EditorSession(clip: try await KeyboardPractice.sound(), displayName: "audit-demo.wav",
+        let editor = EditorSession(clip: try await MarkedMelody.sound(), displayName: "audit-demo.wav",
                                    speech: speech(defaults), defaults: defaults, audio: SilentPlayback())
         defer { editor.close() }
         let view = EditorView(session: editor).defaultAppStorage(defaults).background(Color(nsColor: .windowBackgroundColor))
@@ -269,8 +269,7 @@ extension EditorSelectionControlsTests {
         editor.select(0..<editor.clip.frameCount)
         try await waitForSamples(in: window, channels: editor.clip.channelCount)
         try captureQualityWindow(window, name: "waveform", appearance: .aqua)
-        // The keyboard practice sound has one note per second. Show
-        // precisely the fourth note in the manual's cut walkthrough.
+        // Show the fourth note selected, as in the manual’s cut example.
         let second = Int(editor.clip.sampleRate)
         editor.select(3 * second..<4 * second)
         editor.seek(to: 3 * second)

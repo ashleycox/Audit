@@ -1,6 +1,10 @@
 import Foundation
 
 enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
+    // Only for migrating saved layouts and command history. Keeping this
+    // outside the cases prevents it appearing in menus or shortcut search.
+    static let retiredPracticeID = "shortcutPractice"
+
     // These used to be native menu-only targets. Preserve their serialized
     // ShortcutTarget(kind: "menu", ..., action: "Choose") identifiers so
     // old bindings work without modifying any saved or imported layout.
@@ -61,7 +65,7 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case playOne, playTwo, playThree, playFromPointer, playPointerRange, zoomPointerRange
     case setPreviewRange, markPreviewStart, markPreviewFinish, clearPreviewRange
     case selectionEnds, toggleFindingsLane, markFindingToReview, keepFinding, markFindingRepaired, repairClipping
-    case shortcutHelp, shortcutPractice, assignFocusedShortcut
+    case shortcutHelp, assignFocusedShortcut
     case showEditStatus, showActivity, runCommand, measureCut, measureCutAllTracks
     case compareEdit, toggleSelectionControls, toggleTransportControls, togglePreviewRangeTool, restoreVisibleControls
     case toggleTimelineTrackHeaders, increaseTimelineTrackHeight, decreaseTimelineTrackHeight, resetTimelineTrackHeight
@@ -464,7 +468,6 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .showEditStatus: "Show Edit Status"
         case .showActivity: "Activity"
         case .shortcutHelp: "Shortcut Help"
-        case .shortcutPractice: "Open Keyboard Practice Sound"
         case .assignFocusedShortcut: "Assign Shortcut to Focused Control…"
         case .runCommand: "Run Command…"
         case .measureCut: "Measure Preview Cut…"

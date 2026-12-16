@@ -123,7 +123,7 @@ In **Settings → Appearance**, turn on **Automatically tile document windows wh
 
 ### Try a cut on an example sound
 
-1. Choose **AUdit → Open Keyboard Practice Sound**. Drag across the fourth note, from 3 to 4 seconds. Drag either bracket to adjust it, or choose **Edit → Selection → Set Selection…** and enter the times in **Seconds**.
+1. Open a recording and drag across the passage you want to remove. Leave some audio on either side so you can hear the join. Drag either bracket to adjust the selection, or choose **Edit → Selection → Set Selection…** and enter the times in **Seconds**. The example below selects the fourth note, from 3 to 4 seconds.
 2. Click **Preview Cut** beside **Play Selection**. You can also choose **Transport → Preview Cut** or press **Option+P**. Listen for the join. If it sounds abrupt, move a bracket and try the preview again.
 
    ![The brackets surround Note 4. The scissors beside Play Selection preview the cut.](images/trim-cut.png)
@@ -152,8 +152,8 @@ Stage cuts and gain changes as you listen, then play the joins in sequence. You 
 
 ### Review an interview from the keyboard
 
-1. Open the interview or use **AUdit → Open Keyboard Practice Sound**. For a project, select the microphone tracks you want to edit together.
-2. Press and release **K** to play. Mark a pause with **[** and **]** and press **Shift+X** to propose a cut. Mark a second pause and press **Shift+X** again. If you’re practising with the melody, mark two separate notes instead.
+1. Open the interview. If you recorded each microphone on a separate track, select the tracks you want to edit together.
+2. Press and release **K** to play. Mark a pause with **[** and **]** and press **Shift+X** to propose a cut. Mark a second pause and press **Shift+X** again.
 3. Press **Shift+B** to open **Review Staged Edits**. Press **J** to hear the joins. In the editor, **J** still rewinds.
 4. Press **P** to return to the first cut. Compare the original (**O**), the proposed edit (**E**) and the audio you would remove (**R**). Press **B** to bypass this cut and move to the second.
 5. Hold **2** briefly to move the start of the second cut later. Release the key to hear the new join. Press **0** to restore the original boundaries.
@@ -727,8 +727,6 @@ Choose **View → Inspector** (**Command+Shift+I**) or click the inspector butto
 Use the [default shortcuts](#default-keyboard-shortcuts) as soon as you open a sound or project. You can look up a command by name, try a key without changing the document or save your own layout.
 
 ### Practise keyboard editing
-
-Choose **AUdit → Open Keyboard Practice Sound** to open an untitled eight-second stereo melody. Each note has a marker. The third and sixth notes also have named ranges. Try [reviewing two cuts](#review-an-interview-from-the-keyboard), then close the sound without saving to start again.
 
 Choose **AUdit → Shortcut Help** to explore a key without performing the command. AUdit displays the window, key, action and availability. VoiceOver reads the result. Try holding **K** and pressing **J**. Text entry and VoiceOver navigation remain available. Press **Escape** to exit before editing. macOS can intercept system shortcuts before AUdit receives them.
 
@@ -3239,7 +3237,6 @@ To use **Show Edit Status**, [enable the readout](#read-and-hear-the-current-edi
 | Export Timeline… | unassigned |
 | Keyboard Shortcuts… | unassigned |
 | Shortcut Help | unassigned |
-| Open Keyboard Practice Sound | unassigned |
 | Assign Shortcut to Focused Control… | unassigned |
 | Check for Updates… | unassigned |
 | Automatically Check for Updates | unassigned |

@@ -3,7 +3,7 @@ import XCTest
 @MainActor
 final class PreferencesWindowTests: EditorTestCase {
     func testSettingsSearchDoesNotSendEditingKeysToTheSound() throws {
-        let app = try practiceSound()
+        let app = try openTestSound()
         app.typeKey("a", modifierFlags: .command)
         app.typeKey(",", modifierFlags: .command)
         let settings = app.windows.firstMatch

@@ -249,6 +249,26 @@ import Testing
 }
 
 extension AccessibleEditingTests {
+    @Test func retiringACommandPreservesOtherPersonalAndProjectPins() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        app.set("shortcutPractice,trim", forKey: CommandHistory.personalKey)
+        app.set(["cut", "shortcutPractice", "paste"], forKey: CommandHistory.commandsKey)
+        let project = ProjectPreferences(application: app, suite: suite)
+        for key in [CommandHistory.personalKey, CommandHistory.projectKey] {
+            let saved = try PropertyListSerialization.data(
+                fromPropertyList: [key: "cut,shortcutPractice,copy"], format: .binary, options: 0
+            )
+            project.load(saved)
+            let history = CommandHistory(application: app, project: project)
+            #expect(history.personal == ["trim"])
+            #expect(history.additions == ["cut", "copy"])
+            #expect(history.recent == ["cut", "paste"])
+            #expect(project.explicitValues[CommandHistory.projectKey] as? String == "cut,copy")
+        }
+    }
+
     @Test func personalAndProjectPinsHaveSeparateLifetimes() throws {
         let suite = UUID().uuidString
         let app = try #require(UserDefaults(suiteName: suite))

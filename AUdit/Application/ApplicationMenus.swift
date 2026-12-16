@@ -91,7 +91,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         app.addItem(.separator())
         add([.showSettings, .runCommand], to: app)
         app.addItem(.separator())
-        add([.showShortcuts, .assignFocusedShortcut, .shortcutHelp, .shortcutPractice], to: app)
+        add([.showShortcuts, .assignFocusedShortcut, .shortcutHelp], to: app)
         app.addItem(.separator())
         let services = NSMenu(title: "Services")
         let servicesItem = app.addItem(withTitle: "Services", action: nil, keyEquivalent: ""); servicesItem.submenu = services
@@ -477,7 +477,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let window = keyWindow() { window.level = window.level == .floating ? .normal : .floating }
             return
         case .analysisSettings, .generatorSettings, .effectSettings,
-             .shortcutHelp, .assignFocusedShortcut, .shortcutPractice, .runCommand,
+             .shortcutHelp, .assignFocusedShortcut, .runCommand,
              .showEditStatus, .showActivity, .checkForUpdates, .toggleAutomaticUpdates:
             _ = handle(cmd)
             return
@@ -581,7 +581,6 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 return true
             case .assignFocusedShortcut: return focusedShortcut != nil
             case .importTimeline: return NSApp.modalWindow == nil && keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil
-            case .shortcutPractice: return NSApp.modalWindow == nil && keyWindow()?.attachedSheet == nil
             case .runCommand: return keyWindow()?.attachedSheet == nil && keyWindow()?.sheetParent == nil && NSApp.modalWindow == nil
             case .checkForUpdates: return canCheckForUpdates
             case .toggleAutomaticUpdates:
@@ -688,22 +687,6 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
         if command == .shortcutHelp {
             InterfaceShortcuts.shared.explorer.show(in: keyWindow(), speech: timeline?.speech ?? editor?.speech ?? EditorSpeech())
-            return true
-        }
-        if command == .shortcutPractice {
-            let row = ActivityLedger.shared.begin(.open, "Keyboard Practice", document: document)
-            Task { [weak editor, weak timeline] in
-                do { try ToolDocuments.open(await KeyboardPractice.sound(), name: "Keyboard Practice") }
-                catch {
-                    if let message = EditorNotices.description(error) {
-                        row.finish(.failed, message, error: error)
-                        editor?.warn(message)
-                        timeline?.warn(message)
-                    } else { row.finish(.cancelled) }
-                    return
-                }
-                row.finish(.completed)
-            }
             return true
         }
         if command == .assignFocusedShortcut {

@@ -243,7 +243,7 @@ extension EditorCommand {
         if [.stageMarkedCut, .stageMarkedGain, .stageNamedCuts, .stageNamedGain, .chooseStagedRoomTone, .stageFindingCut, .stageFindingRoomTone, .stageFindingRepair, .repairCentre, .reviewStagedEdits, .focusAudioEditor, .focusAnalysisPane, .toggleAnalysisPane, .openAnalysisCaptions, .browseAnalysis, .readPluginDisplay, .spatialAudioMix].contains(self) { return false }
         if soundTool != nil || usesDocumentWindow { return false }
         switch self {
-        case .playbackOutput, .newSound, .newProject, .addMonoTrack, .addStereoTrack, .openDocument, .showSettings, .showShortcuts, .shortcutHelp, .shortcutPractice, .assignFocusedShortcut, .runCommand, .openHelp, .donate, .closeDocument,
+        case .playbackOutput, .newSound, .newProject, .addMonoTrack, .addStereoTrack, .openDocument, .showSettings, .showShortcuts, .shortcutHelp, .assignFocusedShortcut, .runCommand, .openHelp, .donate, .closeDocument,
              .checkForUpdates, .toggleAutomaticUpdates,
              .saveDocument, .saveAs, .customizeToolbar,
              .shareSelection, .shareProjectMix, .shareProjectArchive, .revealDocument,

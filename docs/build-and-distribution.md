@@ -37,7 +37,7 @@ The speech tests use a system voice and generated transcript data. Checks for sp
 
 ### Check the app in a foreground session
 
-The **AUdit Interactive Tests** scheme builds a separate copy of AUdit with its own bundle identifier and preferences. It runs the interactive unit tests and the app tests. Run the background plan separately. The app tests create temporary WAV files, a project in the older file format and a practice sound. The test copy clears its own preferences at launch. It does not change the startup choice in your usual copy of AUdit.
+The **AUdit Interactive Tests** scheme builds a separate copy of AUdit with its own bundle identifier and preferences. It runs the interactive unit tests and the app tests. Run the background plan separately. The app tests create temporary WAV files and a project in the older file format. The test copy clears its own preferences at launch. It does not change the startup choice in your usual copy of AUdit.
 
 The background plan collects code coverage. The interactive plan leaves it off because Xcode cannot reliably read profiles from the sandboxed UI test runner. Both plans still run the tests and record failures and runtime warnings.
 

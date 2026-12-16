@@ -351,13 +351,6 @@ extension LocalKeyboardRoutingTests {
         #expect(try key("\u{1b}", 53))
         #expect(!router.explorer.active && dispatched.isEmpty)
     }
-
-    @Test func practiceSoundHasEightMarkedNotesAndTwoNamedRanges() async throws {
-        let clip = try await KeyboardPractice.sound()
-        #expect(clip.frameCount == 384_000 && clip.channelCount == 2)
-        #expect(clip.namedRanges.map(\.frames) == [96_000..<144_000, 240_000..<288_000])
-        #expect(clip.cuePoints.count == 8)
-    }
 }
 
 extension LocalKeyboardRoutingTests {

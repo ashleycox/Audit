@@ -247,6 +247,12 @@ import Foundation
            incoming[CommandHistory.projectKey] == nil {
             incoming[CommandHistory.projectKey] = legacy
         }
+        // The schema validates the entire list together. Remove only the
+        // retired command before validation so the other pins survive.
+        if let pins = incoming[CommandHistory.projectKey] as? String {
+            let kept = pins.components(separatedBy: ",").filter { $0 != EditorCommand.retiredPracticeID }
+            incoming[CommandHistory.projectKey] = kept.isEmpty ? nil : kept.joined(separator: ",")
+        }
         // A bookmark is a local capability. Never export it or trust bookmark
         // bytes supplied by another editor in a project file.
         for key in Self.folders {

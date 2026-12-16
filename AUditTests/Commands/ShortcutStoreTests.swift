@@ -9,6 +9,31 @@ import Testing
         return ShortcutStore(defaults: domain)
     }
 
+    @Test func removingTheExampleSoundKeepsOtherShortcutsOnLaunchAndImport() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Use the identifiers written by the earlier app. One obsolete
+        // assignment must not send the user back to the factory layout.
+        let layout = """
+            {"version":3,"name":"Editing","bindings":{
+              "shortcutPractice":[{"key":"u","modifiers":0}],
+              "shortcutHelp":[{"key":"z","modifiers":0}]
+            }}
+            """
+        let library = """
+            {"selected":"Editing","presets":[\(layout)]}
+            """
+        defaults.set(Data(library.utf8), forKey: "shortcutLibrary.v1")
+        let store = ShortcutStore(defaults: defaults)
+        #expect(store.activeName == "Editing")
+        #expect(store.active.bindings["shortcutPractice"] == nil)
+        #expect(store.command(for: .init("z")) == .shortcutHelp)
+        let imported = try store.imported(Data(layout.utf8))
+        #expect(imported == store.active)
+    }
+
     @Test func factoryTransportAndBothDeleteKeys() throws {
         let store = try store()
         for (key, command) in [("space", EditorCommand.playPause), ("j", .rewind), ("f5", .rewind),

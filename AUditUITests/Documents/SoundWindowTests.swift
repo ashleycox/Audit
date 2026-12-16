@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class SoundWindowTests: EditorTestCase {
     func testDeletingAndRestoringTheWholeSoundUpdatesTheEditor() throws {
-        let app = try practiceSound()
+        let app = try openTestSound()
         app.typeKey("a", modifierFlags: .command)
         app.typeKey(.delete, modifierFlags: [])
         let empty = app.buttons["emptyEditor.record"].ready()
@@ -16,7 +16,7 @@ final class SoundWindowTests: EditorTestCase {
     }
 
     func testCancelEffectRestoresKeyboardEditing() throws {
-        let app = try practiceSound()
+        let app = try openTestSound()
         app.typeKey("a", modifierFlags: .command)
         choose(app, "Effects", "Change Volume…")
         let preview = app.buttons["effect.preview"].ready()

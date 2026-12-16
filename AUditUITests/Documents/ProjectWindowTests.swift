@@ -39,7 +39,7 @@ final class ProjectWindowTests: EditorTestCase {
     }
 
     func testLeavingTheTrackListAndReturningPreservesTheEditTarget() throws {
-        let app = try practiceSound()
+        let app = try openTestSound()
         choose(app, "Tracks", "Mono Track")
         let selectors = app.checkBoxes.matching(NSPredicate(format: "identifier BEGINSWITH %@", "track.select."))
         selectors.element(boundBy: 1).ready()
@@ -61,7 +61,7 @@ final class ProjectWindowTests: EditorTestCase {
     }
 
     func testUndoAddingATrackRestoresTheOriginalSound() throws {
-        let app = try practiceSound()
+        let app = try openTestSound()
         let waveform = app.buttons["selectionReadout"]
         choose(app, "Tracks", "Mono Track")
         waveform.waitUntilGone()
