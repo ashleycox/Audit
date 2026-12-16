@@ -41,6 +41,9 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         InterfaceShortcuts.shared.register(SpeedMeasurementShortcuts.targets)
         InterfaceShortcuts.shared.register(BatchSplitPresetControls.shortcutTargets)
         InterfaceShortcuts.shared.register(AlbumView.shortcutTargets)
+        InterfaceShortcuts.shared.register(CompressedEditView.targets.union([CompressedEditView.openTarget]))
+        InterfaceShortcuts.shared.register(AnalysisBrowser.editingTargets)
+        InterfaceShortcuts.shared.register(CommandPaletteView.targets)
         InterfaceShortcuts.shared.register(PrepareShareView.shortcutTargets)
         InterfaceShortcuts.shared.register(SpectrogramInspector.shortcutTargets)
         InterfaceShortcuts.shared.register(SpectrogramChannelSheet.shortcutTargets)
@@ -641,35 +644,8 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         guard !canRunPaletteCommand(command, in: window) else { return nil }
         let context = ApplicationMenus(shortcuts: shortcuts, softwareUpdater: softwareUpdater,
                                        openExternalURL: openExternalURL, keyWindow: { window })
-        if command == .assignFocusedShortcut { return "Move keyboard focus to a button, list or editable control." }
-        if window?.attachedSheet != nil || NSApp.modalWindow != nil { return "Finish the open dialog first." }
-        if let timeline = context.timeline {
-            if timeline.recording { return "Stop recording before editing the project." }
-            if !timeline.project.missingMedia.isEmpty { return "Relink the missing recordings first." }
-            if timeline.busy { return "Wait for project processing to finish." }
-            if let locked = timeline.project.tracks.first(where: { timeline.selectedTracks.contains($0.id) && $0.locked }) {
-                return "Unlock " + locked.name + " before editing this track."
-            }
-            if timeline.selectedTracks.isEmpty { return "Select a track in the project." }
-        } else if let editor = context.editor {
-            if editor.isBusy { return "Wait for audio processing to finish." }
-            if editor.clip.frameCount == 0 { return "Open, paste or record some audio first." }
-            if command == .crossfadeClipboard, editor.selectedChannels.count != editor.clip.channelCount {
-                return "Select all channels before crossfading."
-            }
-        } else { return "Open a sound or project and focus its editor." }
-        switch command {
-        case .repairCentre: return "Select a waveform channel or unlock the selected audio tracks."
-        case .reviewStagedEdits: return "Stage an edit from a selection, named range or finding first."
-        case .stageNamedCuts, .stageNamedGain: return "Name a range shorter than the document first."
-        case .stageFindingCut, .stageFindingRepair, .stageFindingRoomTone: return "Choose a compatible finding in Analysis."
-        case .paste, .pasteFileStart, .pasteFileEnd, .pasteFinish, .crossfadeClipboard: return "Copy compatible audio to the clipboard first."
-        case .undo: return "There is no earlier edit in this window."
-        case .redo: return "Undo a change before using Redo."
-        case .cut, .copy, .deleteSelection, .compareEdit, .trim, .stageMarkedCut, .stageMarkedGain:
-            return "Mark a nonempty passage with the brackets. Leave some sound outside a cut."
-        default: return "Unavailable in this window. " + command.helpTagText
-        }
+        let target = AnalysisWindows.commands.contains(command) ? context.analysisDocument : context.document
+        return CommandGuidance.reason(command, document: target, window: window)
     }
 
     func runPaletteCommand(_ command: EditorCommand, in window: NSWindow?) -> Bool {

@@ -28,7 +28,12 @@ final class CommandPalette: NSWindowController, NSWindowDelegate {
             execute: { command in
                 Self.current?.run(command, menus: menus)
             }, close: { Self.current?.close() },
-            reason: { [weak owner] command in menus.unavailableReason(command, in: owner) })
+            reason: { [weak owner] command in menus.unavailableReason(command, in: owner) },
+            announce: { [weak owner] text in
+                let doc = owner?.windowController?.document as? NSDocument
+                let speech = doc?.activeTimeline?.speech ?? (doc as? SoundDocument)?.session?.speech ?? EditorSpeech()
+                speech.speak(text)
+            })
         let window = NSPanel(contentViewController: ShortcutSurface.hosting(content))
         window.styleMask = [.titled, .closable, .resizable, .utilityWindow]
         window.title = "Run Command"
@@ -75,6 +80,14 @@ struct CommandPaletteView: View {
     let execute: (EditorCommand) -> Void
     let close: () -> Void
     var reason: (EditorCommand) -> String? = { _ in nil }
+    var announce: (String) -> Void = { _ in }
+
+    static let targets = Set([
+        ("search", "Search commands", "Focus"), ("results", "Matching commands", "Focus"),
+        ("pin", "Pin or Unpin", "Activate"), ("shortcut", "Shortcut…", "Activate"),
+        ("help", "Help", "Activate"), ("run", "Run", "Activate"), ("explain", "Read Explanation", "Activate")
+    ].map { ShortcutTarget(kind: "control", context: "Run Command", name: "commandPalette." + $0.0, action: $0.2, label: $0.1) })
+
     @AppStorage(CommandPalette.showUnavailableKey) private var showUnavailable = true
     @AppStorage(CommandPalette.showKeysKey) private var showShortcuts = true
     @AppStorage("commandPalettePinned") private var pinned = ""
@@ -131,7 +144,14 @@ struct CommandPaletteView: View {
             }
             if rows.isEmpty { Text("No matching commands").foregroundStyle(.secondary) }
             if let selected, !available(selected) {
-                Text(reason(selected) ?? selected.helpTagText).foregroundStyle(.secondary).textSelection(.enabled)
+                HStack(alignment: .top) {
+                    Text(reason(selected) ?? selected.helpTagText).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Read Explanation", systemImage: "speaker.wave.2") { explain(selected) }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("commandPalette.explain")
+                        .helpTag("Read how to enable this command with VoiceOver.")
+                }
             }
             HStack {
                 Button(selected.map { pins.contains($0.rawValue) } == true ? "Unpin" : "Pin", action: togglePin)
@@ -170,8 +190,14 @@ struct CommandPaletteView: View {
         return .handled
     }
 
+    private func explain(_ command: EditorCommand) {
+        guard !available(command) else { return }
+        announce(reason(command) ?? command.helpTagText)
+    }
+
     private func runSelected() {
-        guard let selected, available(selected) else { return }
+        guard let selected else { return }
+        guard available(selected) else { explain(selected); return }
         execute(selected)
     }
 

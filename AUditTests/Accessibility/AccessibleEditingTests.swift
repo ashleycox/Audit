@@ -164,8 +164,40 @@ import Testing
         #expect(invoked == .stop)
     }
 
+    @Test func readUnavailableCommandWithoutExecutingIt() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var message = ""
+        let remedy = "Unlock Music in Track Settings before editing it."
+        let palette = CommandPaletteView(commands: [.previewCutAllTracks], title: { $0.title },
+                                         available: { _ in false }, execute: { _ in Issue.record("Disabled command ran") },
+                                         close: {}, reason: { _ in remedy }, announce: { message = $0 })
+        let view = palette.defaultAppStorage(defaults).background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 410, height: 310))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let actions = InterfaceShortcuts().controls(in: window)
+        let target = ShortcutTarget(kind: "control", context: "Run Command", name: "commandPalette.explain", action: "Activate")
+        #expect(CommandPaletteView.targets.contains(target))
+        try #require(try #require(actions.first { $0.target == target }).perform())
+        #expect(message == remedy)
+        try captureQualityWindow(window, name: "command-reason", appearance: .aqua)
+        window.setContentSize(.init(width: 520, height: 380))
+        try captureQualityWindow(window, name: "command-reason-dark", appearance: .darkAqua)
+    }
+
     @Test func renderNewReadoutsAndCommandSearchOffscreen() async throws {
         guard ProcessInfo.processInfo.environment["AUDIT_QUALITY_IMAGES"] != nil else { return }
+        // Keep the guide's example in time units even when the editor uses frames or live updates.
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(true, forKey: EditStatusWindow.enabledKey)
         let data = EditStatusSnapshot(transport: "Paused", playhead: 122_400, range: 120_000..<125_000, rate: 48_000,
                                       target: "Narration, Both channels", lastEdit: "Undid Delete Selection",
                                       warnings: ["Input 2 reached full scale."])
@@ -179,10 +211,12 @@ import Testing
         let fixtures: [(String, AnyView)] = [("run-command", AnyView(palette)), ("edit-status", AnyView(status)),
                                             ("preview-measurements", AnyView(measurement))]
         for (name, content) in fixtures {
-            let window = NSWindow(contentViewController: ShortcutSurface.hosting(content.background(Color(nsColor: .windowBackgroundColor))))
+            let view = content.defaultAppStorage(defaults).background(Color(nsColor: .windowBackgroundColor))
+            let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
             window.isReleasedWhenClosed = false
             defer { window.close() }
-            window.setContentSize(NSSize(width: 490, height: 410))
+            // Show the readout at its minimum size. The list and measurement panel need more room.
+            window.setContentSize(name == "edit-status" ? NSSize(width: 360, height: 240) : NSSize(width: 490, height: 410))
             await Task.yield()
             for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 try captureQualityWindow(window, name: name + "-" + suffix, appearance: appearance)

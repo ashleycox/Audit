@@ -326,3 +326,65 @@ import SwiftUI
         windows.removeValue(forKey: pair.key)
     }
 }
+
+extension AnalysisWindows {
+    /// Reading a disabled command must not instantiate an analysis workspace
+    /// or change its current finding. Use exactly the target selected by can().
+    static func guidance(_ command: EditorCommand, source: AnalysisSource, document: NSDocument) -> String {
+        let workspace = shared.editors[ObjectIdentifier(document)]
+        if workspace?.busy == true { return "Wait for Analysis to finish or cancel the current task." }
+        if command == .stopFindingAudition { return "Audition an analysis finding first." }
+        if source.duration == 0 { return CommandGuidance.audio }
+        if command.stagesMarkedAudio || command == .repairCentre {
+            if let timeline = source.timeline {
+                let tracks = timeline.project.tracks.filter { timeline.selectedTracks.contains($0.id) }
+                if let locked = tracks.first(where: \.locked) { return CommandGuidance.unlock(locked) }
+                if tracks.isEmpty { return CommandGuidance.track }
+                if command == .repairCentre { return "Select a track containing audio to scan." }
+            }
+            if command == .stageNamedCuts || command == .stageNamedGain {
+                let names = source.timeline?.project.namedRanges ?? source.waveform?.clip.namedRanges ?? []
+                if names.isEmpty { return "Mark a passage and save it as a named range." }
+                if let item = names.first(where: { $0.frames.count >= source.duration }) {
+                    return "Shorten the named range " + item.name + " so the cut leaves some audio."
+                }
+            }
+            if command == .repairCentre { return "Choose at least one audio channel to scan." }
+            return source.selection.isEmpty ? CommandGuidance.select : CommandGuidance.shorter
+        }
+        if command.quickAnalysisMethod != nil {
+            if command == .analyseMusic && !AnalysisMethod.quickCommands.contains(command) { return "Music analysis requires macOS 27 or later." }
+            return "Select a source with audio in the marked range or clear Marked range in Analysis."
+        }
+        if command.findingReview != nil { return "Choose a current finding with a different review state." }
+        if command == .stageFindingCut || command == .stageFindingRoomTone || command == .stageFindingRepair {
+            if let workspace, let finding = workspace.selected {
+                if workspace.stagedEdits.entries.contains(where: { $0.findingID == finding.id && $0.revision == source.revision }) {
+                    return "This finding is already staged. Edit or remove it in Review Staged Edits."
+                }
+                if let id = finding.trackID ?? workspace.track,
+                   let locked = source.timeline?.project.tracks.first(where: { $0.id == id && $0.locked }) {
+                    return CommandGuidance.unlock(locked)
+                }
+            } else { return "Select a finding in Analysis first." }
+        }
+        switch command {
+        case .reviewStagedEdits: return "Stage an edit from a selection, named range or finding first."
+        case .chooseStagedRoomTone: return "Select a room tone finding in Analysis."
+        case .stageFindingRoomTone: return "Choose room tone from this track and channel, then select a different passage."
+        case .stageFindingCut: return "Choose an editable finding shorter than its source on a single track or waveform."
+        case .stageFindingRepair, .repairClipping: return "Select a clipped peak with clean samples on either side in one editable clip."
+        case .findSimilarSelection: return "Mark at least half a second on one or all channels. Leave at least the same length, up to three seconds, on one side."
+        case .compareAnalysisChannels: return "Choose a source with at least two channels and audio in the selected range."
+        case .describeAnalysisSelection: return "Select one channel or all channels and mark audio in the analysis source."
+        case .nextFinding, .auditionNextFinding: return "Choose an earlier finding or clear the filters to reveal later results."
+        case .previousFinding: return "Choose a later finding or clear the filters to reveal earlier results."
+        case .cueSectionBoundaries, .nextDownbeat, .nextMusicSection, .nextVocalEntry, .selectFourBars, .loopMusicalPhrase:
+            return "Run music analysis and place the playhead before a matching passage."
+        case .nextSignificantChange: return "Analyse loudness and move before a detected change."
+        case .focusAudioEditor, .toggleAnalysisPane, .focusAnalysisPane, .toggleFindingsLane:
+            return CommandGuidance.focus
+        default: return "Run Analysis for this recording and select a current finding."
+        }
+    }
+}
