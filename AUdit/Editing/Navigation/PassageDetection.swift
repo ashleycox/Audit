@@ -175,11 +175,27 @@ struct PassageDetector {
     }
 
     mutating func scan(_ clip: AudioClip, channels: [Int], match: (Range<Int>) -> Void) throws {
+        try Task.checkCancellation()
         let source = try clip.selectingChannels(channels)
+        var cursor = bounds.lowerBound
+
+        // Inserted silence may span hours without occupying any sample
+        // storage. All channel rules agree on zero. Treat that span as one
+        // block so gap merging still sees its exact start and duration.
+        try source.forEachStoredRange(in: bounds) { audio in
+            if cursor < audio.lowerBound, let run = consume(0, range: cursor..<audio.lowerBound) { match(run) }
+            try scanSamples(source, within: audio, match: match)
+            cursor = audio.upperBound
+        }
+        if cursor < bounds.upperBound, let run = consume(0, range: cursor..<bounds.upperBound) { match(run) }
+        if let run = finish() { match(run) }
+    }
+
+    private mutating func scanSamples(_ source: AudioClip, within audio: Range<Int>, match: (Range<Int>) -> Void) throws {
         let step = max(1, 32_768 / source.channelCount)
-        for first in stride(from: bounds.lowerBound, to: bounds.upperBound, by: step) {
+        for first in stride(from: audio.lowerBound, to: audio.upperBound, by: step) {
             try Task.checkCancellation()
-            let range = first..<(first + min(step, bounds.upperBound - first))
+            let range = first..<(first + min(step, audio.upperBound - first))
             let samples = source.interleaved(range)
             for frame in range {
                 let first = (frame - range.lowerBound) * source.channelCount
@@ -187,25 +203,5 @@ struct PassageDetector {
                 if let run = consume(level, range: frame..<(frame + 1)) { match(run) }
             }
         }
-        if let run = finish() { match(run) }
-    }
-}
-
-extension SoundSearch {
-    @concurrent static func matches(in clip: AudioClip, range: Range<Int>, channels: [Int],
-                                    options: DetectionOptions, quiet: Bool) async throws -> [Range<Int>] {
-        guard options.isValid(for: .find), range.lowerBound >= 0, range.upperBound <= clip.frameCount else {
-            throw AudioEditError.invalidParameter
-        }
-        let selected = options.indices(in: channels)
-        try clip.validateChannels(selected)
-        var detector = PassageDetector(options, rate: clip.sampleRate, bounds: range, quiet: quiet)
-        var runs: [Range<Int>] = []
-        try detector.scan(clip, channels: selected) { runs.append($0) }
-        for index in runs.indices {
-            if index.isMultiple(of: 4096) { try Task.checkCancellation() }
-            runs[index] = detector.padded(runs[index])
-        }
-        return runs
     }
 }

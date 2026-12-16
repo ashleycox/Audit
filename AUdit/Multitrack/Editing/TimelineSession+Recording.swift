@@ -373,19 +373,14 @@ extension TimelineSession {
     }
 
     func openLiveEditor(_ insert: PluginInsert, generic: Bool) async {
-        if await recorder.openVSTEditor(for: insert.id, vendor: !generic) { return }
+        if await recorder.openVSTEditor(for: insert.id, vendor: !generic, window: HostedEditorWindow(analysisDocument)) { return }
         guard let unit = await recorder.liveUnit(for: insert.id) else { return }
-        let controller: NSViewController
         let custom = !generic ? await unit.auAudioUnit.requestViewController() : nil
-        if let custom { controller = custom }
-        else { controller = ShortcutSurface.hosting(AudioUnitParameters(unit: unit.auAudioUnit)) }
-        guard checkingInputs || recording else { return }
-        let window = NSPanel(contentViewController: controller)
-        if custom != nil { AUPluginDisplayReader.install(in: window) }
-        window.styleMask = [.titled, .resizable, .closable, .utilityWindow]
-        window.isFloatingPanel = true
-        window.title = insert.descriptor.name
-        if window.frame.width < 100 { window.setContentSize(NSSize(width: 500, height: 320)) }
+        // Monitoring may have restarted while a vendor constructed its UI.
+        // Never attach a view to an old instance of the same insert.
+        guard checkingInputs || recording, await recorder.liveUnit(for: insert.id) === unit else { return }
+        let window = PluginWindows.audioUnitWindow(unit.auAudioUnit, custom: custom,
+                                                  title: insert.descriptor.name, owner: analysisDocument)
         liveEditors[insert.id]?.close()
         let manager = NSWindowController(window: window)
         liveEditors[insert.id] = manager

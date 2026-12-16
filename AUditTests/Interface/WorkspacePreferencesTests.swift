@@ -268,3 +268,260 @@ extension WorkspacePreferencesTests {
         }
     }
 }
+
+extension WorkspacePreferencesTests {
+    @Test(arguments: [false, true])
+    func directTrackAndComparisonKeysReachOnlyTheVisiblePane(_ inProject: Bool) async throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let project = inProject ? ProjectPreferences(application: app, suite: suite) : nil
+        let defaults = project?.defaults ?? app
+        let controller = SettingsWindowController(defaults: defaults, project: project)
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let scope = inProject ? "Project Settings" : "AUdit Settings"
+        let router = InterfaceShortcuts()
+        router.register(TrackShortcutCatalogue.targets)
+        func control(_ key: String, action: String = "Activate") -> ShortcutTarget {
+            ShortcutTarget(kind: "control", context: scope, name: key, action: action)
+        }
+        for (pane, keys) in [(SettingsPane.templates, ["newTrack.linked", "newTrack.format", "newClip.overlap", "trackHeader.solo"]),
+                             (.effects, ["compare.match", "compare.tail", PreviewMeasurements.effectsKey])] {
+            controller.navigation.show(pane)
+            await Task.yield()
+            window.contentView?.layoutSubtreeIfNeeded()
+            let available = router.controls(in: window)
+            for key in keys {
+                let target = control(key)
+                #expect(router.known.contains(target), "Not registered: \(key)")
+                #expect(available.contains { $0.target == target }, "Not available: \(key) in \(scope)")
+            }
+            let key = try #require(keys.first)
+            let target = control(key)
+            let toggle = try #require(available.first { $0.target == target })
+            #expect(toggle.enabled)
+            #expect(!defaults.bool(forKey: key))
+            // SwiftUI checkboxes can return false from the accessibility
+            // press after toggling. Verify dispatch and the observed state.
+            let store = ShortcutStore(defaults: app)
+            try store.assign(.init("q"), to: target, replacingConflict: true)
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                      windowNumber: 0, context: nil, characters: "q",
+                                                      charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12))
+            #expect(router.handle(event, store: store, keyWindow: window))
+            #expect(defaults.bool(forKey: key))
+            if inProject { #expect(!app.bool(forKey: key)) }
+            if pane == .effects {
+                #expect(!available.contains { $0.target == control("newTrack.linked") })
+            }
+        }
+    }
+}
+
+extension WorkspacePreferencesTests {
+    @Test func resettingTheStartingChoiceFollowsSharedParametersWithoutDeletingProjectPresets() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let project = ProjectPreferences(application: app, suite: suite)
+        let gain = EffectDefinition.basic(.gain)
+        let key = "effect.start." + gain.title
+        let entry = try #require(SettingEntry.catalogue(in: project.defaults).first { $0.key == key })
+        app.set("preset.Speech", forKey: key)
+        app.set(["Speech": ["value": -3]], forKey: "effect.presets." + gain.title)
+        project.pin(entry)
+        app.set(["Speech": ["value": -6]], forKey: "effect.presets." + gain.title)
+        #expect(ProjectEffectLibrary.initial(gain, channels: 1, in: project.defaults)["value"] == -3)
+        project.reset([entry])
+        #expect(ProjectEffectLibrary.initial(gain, channels: 1, in: project.defaults)["value"] == -6)
+        #expect(ProjectEffectLibrary.initial(gain, channels: 1, named: "Speech", in: project.defaults)["value"] == -3)
+        let copy = ProjectPreferences(application: app, suite: suite)
+        let file = try ProjectSettingTransfer.capture(project, panes: [.effects], includeInherited: true)
+        try ProjectSettingTransfer.apply(file, to: copy, panes: [.effects], replacing: false)
+        #expect(ProjectEffectLibrary.initial(gain, channels: 1, in: copy.defaults)["value"] == -6)
+        project.pin(entry)
+        app.set(["Speech": ["value": -12]], forKey: "effect.presets." + gain.title)
+        #expect(ProjectEffectLibrary.initial(gain, channels: 1, in: project.defaults)["value"] == -6)
+        #expect(ProjectEffectLibrary.initial(gain, channels: 1, named: "Speech", in: project.defaults)["value"] == -3)
+    }
+
+    @Test func unsupportedEffectDataCannotRunEvenWithASameNamedInstalledPreset() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let gain = EffectDefinition.basic(.gain)
+        let name = "Interview"
+        app.set([name: ["value": -9]], forKey: "effect.presets." + gain.title)
+        let project = ProjectPreferences(application: app, suite: suite)
+        let values: [String: Any] = [
+            "effect.start." + gain.title: "preset." + name, "effect.presets." + gain.title: [name: ["value": 5]],
+            "effect.last." + gain.title: ["value": -2],
+            ProjectEffectLibrary.manifestKey: Data(#"{"version":7,"presets":{},"last":[],"chains":[]}"#.utf8)
+        ]
+        project.load(try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0))
+        #expect(ProjectEffectLibrary.issue(gain, in: project.defaults) != nil)
+        #expect(ProjectEffectLibrary.parameters(gain, in: project.defaults) == nil)
+        var saved: Data?
+        project.changed = { saved = $0 }
+        project.defaults.set(1.5, forKey: "rewindSpeed")
+        let copy = ProjectPreferences(application: app, suite: suite)
+        let archive = try #require(saved)
+        copy.load(archive)
+        #expect(ProjectEffectLibrary.issue(gain, in: copy.defaults) != nil)
+        #expect(ProjectEffectLibrary.initial(gain, channels: 1, in: copy.defaults)["value"] != -9)
+    }
+}
+
+extension WorkspacePreferencesTests {
+    @Test func templateIncludesOnlyTheSelectedRecipeAndPreservesModifiedControls() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        let session = TimelineSession(speech: EditorSpeech(defaults: app, voiceOverEnabled: { false }, post: { _, _ in }),
+                                      defaults: app, transport: SilentTimelinePlayback())
+        defer { session.close(); app.removePersistentDomain(forName: suite) }
+        app.set(-20, forKey: "analysis.target")
+        let saved = SavedAnalysisRecipe(name: "Dialogue", value: AnalysisRecipe(app))
+        app.set(-16, forKey: "analysis.target")
+        let unrelated = SavedAnalysisRecipe(name: "Podcast", value: AnalysisRecipe(app))
+        app.set(try JSONEncoder().encode([unrelated, saved]), forKey: SavedAnalysisRecipe.key)
+        app.set(saved.name, forKey: SavedAnalysisRecipe.selectedKey)
+        let choices = TemplateChoices(panes: [.analysis])
+        let template = try choices.capture(session, name: "Interview")
+        let copy = ProjectPreferences(application: app, suite: suite)
+        copy.load(template.project.preferences)
+        #expect(SavedAnalysisRecipe.decode(copy.storedValue(SavedAnalysisRecipe.key) as? Data) == [saved])
+        #expect(AnalysisRecipe(copy.defaults).target == -16)
+        #expect(SavedAnalysisRecipe.label(AnalysisRecipe(copy.defaults), in: copy.defaults) == "Dialogue (modified)")
+        let same = try choices.capture(session, name: template.name)
+        let review = TemplateReview(item: same, previous: template, session: session, defaults: app)
+        #expect(review.changes.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func recipeImportProtectsBothNamesAndIdentifiers(replacing: Bool) throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let shared = SavedAnalysisRecipe(name: "Interview", value: AnalysisRecipe(app))
+        app.set(try JSONEncoder().encode([shared]), forKey: SavedAnalysisRecipe.key)
+        let source = ProjectPreferences(application: app, suite: suite)
+        source.defaults.set(-17, forKey: "analysis.target")
+        let edited = SavedAnalysisRecipe(id: shared.id, name: "Interview", value: AnalysisRecipe(source.defaults))
+        source.defaults.set(try JSONEncoder().encode([edited]), forKey: SavedAnalysisRecipe.key)
+        source.defaults.set(edited.name, forKey: SavedAnalysisRecipe.selectedKey)
+        let data = try ProjectSettingTransfer.capture(source, panes: [.analysis])
+        let receiving = ProjectPreferences(application: app, suite: suite)
+        let review = try ProjectSettingTransfer.review(data, for: receiving, panes: [.analysis], replacing: replacing)
+        #expect(review.changes.contains { $0.contains("Interview (2)") })
+        #expect(receiving.explicitValues.isEmpty)
+        for _ in 0..<2 {
+            try ProjectSettingTransfer.apply(data, to: receiving, panes: [.analysis], replacing: replacing)
+            let library = SavedAnalysisRecipe.decode(receiving.defaults.data(forKey: SavedAnalysisRecipe.key))
+            try #require(library.count == 2)
+            #expect(library[0] == shared)
+            #expect(library[1].id != edited.id)
+            #expect(library[1].value == edited.value)
+            #expect(SavedAnalysisRecipe.label(AnalysisRecipe(receiving.defaults), in: receiving.defaults) == "Interview (2)")
+        }
+        #expect(SavedAnalysisRecipe.decode(app.data(forKey: SavedAnalysisRecipe.key)) == [shared])
+    }
+
+    @Test func aMissingRecipeBlocksOnlyTheAffectedSection() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let source = ProjectPreferences(application: app, suite: suite)
+        let receiving = ProjectPreferences(application: app, suite: suite)
+        source.defaults.set("Absent", forKey: SavedAnalysisRecipe.selectedKey)
+        source.defaults.set(2, forKey: "rewindSpeed")
+        let data = try ProjectSettingTransfer.capture(source, panes: [.analysis, .transport])
+        let diff = try ProjectSettingTransfer.review(data, for: receiving, panes: [.analysis, .transport], replacing: false)
+        #expect(diff.missing == ["Missing analysis recipe “Absent”."])
+        #expect(throws: (any Error).self) { try ProjectSettingTransfer.apply(data, to: receiving, panes: [.analysis, .transport], replacing: false) }
+        #expect(receiving.explicitValues.isEmpty)
+        try ProjectSettingTransfer.apply(data, to: receiving, panes: [.transport], replacing: false)
+        #expect(receiving.defaults.double(forKey: "rewindSpeed") == 2)
+        #expect(!receiving.overrides(key: SavedAnalysisRecipe.selectedKey))
+    }
+}
+
+extension WorkspacePreferencesTests {
+    @Test func exportReviewListsOnlyRecipesAndSetupsPresentInTheFile() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let source = ProjectPreferences(application: app, suite: suite)
+        let other = ProjectPreferences(application: app, suite: suite)
+        let audio = try AudioClip(samples: [[0, 0.5, 0]], sampleRate: 48_000)
+        let options = MultipleExportOptions(source: .waveform(audio, 0..<0, [0]), name: "audit-demo",
+                                            initial: .sound, folder: nil, defaults: app)
+        defer { options.close() }
+        let local = try ExportSetup(name: "Local album", options: options, verification: .automatic)
+        let included = try ExportSetup(name: "Podcast", options: options, verification: .always)
+        app.set(try ExportSetup.encoded([local]), forKey: ExportSetup.key)
+        source.defaults.set(try ExportSetup.encoded([included]), forKey: ExportSetup.key)
+        let radio = SavedAnalysisRecipe(name: "Radio", value: AnalysisRecipe(app))
+        let music = SavedAnalysisRecipe(name: "Music", value: AnalysisRecipe(app))
+        app.set(try JSONEncoder().encode([radio, music]), forKey: SavedAnalysisRecipe.key)
+        source.defaults.set(radio.name, forKey: SavedAnalysisRecipe.selectedKey)
+        let panes: Set<SettingsPane> = [.analysis, .files]
+        let file = try ProjectSettingTransfer.capture(source, panes: panes)
+        let review = try ProjectSettingTransfer.review(file, for: other, panes: panes, replacing: false, exporting: true)
+        let summary = review.exported.joined(separator: "\n")
+        #expect(summary.contains("Podcast") && summary.contains("Radio"))
+        #expect(!summary.contains("Local album") && !summary.contains("Music"))
+        #expect(SavedAnalysisRecipe.decode(review.result[SavedAnalysisRecipe.key] as? Data) == [radio])
+        #expect(try ExportSetup.decode(review.result[ExportSetup.key] as? Data ?? Data()) == [included])
+        #expect(other.explicitValues.isEmpty)
+    }
+
+    @Test func transferRejectsARecipeLibraryInsteadOfOneMatchingDependency() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let source = ProjectPreferences(application: app, suite: suite)
+        let receiving = ProjectPreferences(application: app, suite: suite)
+        let first = SavedAnalysisRecipe(name: "Dialogue", value: AnalysisRecipe(app))
+        let second = SavedAnalysisRecipe(name: "Reader", value: AnalysisRecipe(app))
+        source.defaults.set(try JSONEncoder().encode([first, second]), forKey: SavedAnalysisRecipe.key)
+        source.defaults.set(first.name, forKey: SavedAnalysisRecipe.selectedKey)
+        let file = try ProjectSettingTransfer.capture(source, panes: [.analysis])
+        var root = try #require(try PropertyListSerialization.propertyList(from: file, format: nil) as? [String: Any])
+        root["values"] = source.explicitValues
+        let edited = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        #expect(throws: (any Error).self) { try ProjectSettingTransfer.apply(edited, to: receiving, panes: [.analysis], replacing: true) }
+        #expect(receiving.explicitValues.isEmpty)
+    }
+}
+
+extension WorkspacePreferencesTests {
+    @Test(arguments: [false, true])
+    func analysisTransferOffersTheExplicitChoiceAtMinimumSize(named: Bool) async throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let project = ProjectPreferences(application: app, suite: suite)
+        let model = SettingsNavigation(defaults: project.defaults, project: project)
+        model.pane = .analysis
+        project.defaults.set(-20, forKey: "analysis.target")
+        if named {
+            let recipe = SavedAnalysisRecipe(name: "Dialogue", value: AnalysisRecipe(project.defaults))
+            project.defaults.set(try JSONEncoder().encode([recipe]), forKey: SavedAnalysisRecipe.key)
+            project.defaults.set(recipe.name, forKey: SavedAnalysisRecipe.selectedKey)
+        }
+        let host = ShortcutSurface.hosting(SettingsTransferView(model: model, project: project))
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 735, height: 540))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        let title = named ? "settings-transfer-recipe" : "settings-transfer-single"
+        try captureQualityWindow(window, name: title, appearance: .aqua)
+        try captureQualityWindow(window, name: title + "-dark", appearance: .darkAqua)
+        let export = ShortcutTarget(kind: "control", context: SettingsTransferView.scope,
+                                    name: "settingReview.finish", action: "Activate")
+        #expect(InterfaceShortcuts().controls(in: window).contains { $0.target == export && $0.enabled })
+    }
+}

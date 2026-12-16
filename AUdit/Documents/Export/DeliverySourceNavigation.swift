@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor final class DeliverySourceNavigation {
-    private weak var document: NSDocument?
+    private(set) weak var document: NSDocument?
     private weak var waveform: EditorSession?
     private weak var timeline: TimelineSession?
     private let sampleIdentity: UUID?

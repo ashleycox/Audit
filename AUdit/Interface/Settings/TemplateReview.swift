@@ -97,6 +97,12 @@ struct TemplateChoices {
         let prior = values(previous?.settings), incoming = values(item.settings)
         let entries = Dictionary(SettingEntry.catalogue(in: defaults).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         for key in Set(prior.keys).union(incoming.keys).sorted() where prior[key] != incoming[key] {
+            // The enabled checks are a Set. A second encoding can use
+            // a different order while describing the very same recipe.
+            if key == SavedAnalysisRecipe.key,
+               SavedAnalysisRecipe.decode(prior[key] as? Data) == SavedAnalysisRecipe.decode(incoming[key] as? Data) {
+                continue
+            }
             let entry = entries[key]
             let label = entry?.label ?? key
             // Encoded recipes are opaque. Describe the changed recipe by

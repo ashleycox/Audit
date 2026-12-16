@@ -13,6 +13,17 @@ struct RecordingRoute: Codable, Hashable, Sendable {
     // source's aggregate offset when assembling a take.
     var firstChannel: Int
     var channels: Int
+
+    /// Device presence is checked on the recording Mac. A missing interface
+    /// must retain its identity, but the stored channel span must be safe.
+    var validConfiguration: Bool {
+        guard (1...2).contains(channels), firstChannel >= 0, firstChannel <= Int.max - channels else { return false }
+        switch source {
+        case .device(let id), .application(let id):
+            return !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && id.rangeOfCharacter(from: .controlCharacters) == nil
+        case .system, .role: return true
+        }
+    }
 }
 
 struct InputChoice: Identifiable, Hashable, Sendable {

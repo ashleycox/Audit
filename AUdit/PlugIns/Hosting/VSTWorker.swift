@@ -54,13 +54,13 @@ enum VSTWorker {
         return data
     }
 
-    static func edit(_ insert: PluginInsert, vendor: Bool) async throws -> PluginInsert {
+    static func edit(_ insert: PluginInsert, vendor: Bool, window: HostedEditorWindow?) async throws -> PluginInsert {
         try await PluginHealth.shared.require(insert.descriptor)
         guard let path = insert.descriptor.vstPath, let id = insert.descriptor.vstClass else { throw PluginError.unavailable(insert.descriptor.name) }
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         try JSONEncoder().encode(insert).write(to: url)
-        let bindings = Task { await VSTEditorShortcuts.observe(state: url, classID: id) }
+        let bindings = Task { await VSTEditorShortcuts.observe(state: url, classID: id, window: window) }
         defer { bindings.cancel() }
         _ = try await run([vendor ? "editor" : "parameters", path, id, url.path])
         var updated = try JSONDecoder().decode(PluginInsert.self, from: Data(contentsOf: url))

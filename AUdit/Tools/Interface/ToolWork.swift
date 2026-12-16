@@ -22,7 +22,18 @@ import UniformTypeIdentifiers
 
     func needsReview(_ message: String) {
         guard running else { return }
-        reviewMessage = message
+        // Keep the earliest warning. A later export summary must not hide
+        // the point where file verification was interrupted.
+        if reviewMessage == nil { reviewMessage = message }
+    }
+
+    /// Some tools have a separate results table and can publish a subset
+    /// of their work. Accept their final report, including any committed
+    /// destinations, without inventing another list of tool controls.
+    func reportResult(_ state: DocumentActivity.State, message: String, outputs: [URL], recovery: String,
+                      retryTitle: String = "Retry", retry: (() -> Bool)? = nil) {
+        guard running, !state.active else { return }
+        entry?.finish(state, message, outputs: outputs, recovery: recovery, retryTitle: retryTitle, retry: retry)
     }
 
     func run(count: Int, defaults: UserDefaults = .standard, destination: URL? = nil,
@@ -43,6 +54,7 @@ import UniformTypeIdentifiers
             defer { entry = nil; running = false; activity = ""; operation = nil }
             do {
                 try await work(self)
+                guard row.state.active else { return }
                 // Verification may be stopped after all writes committed.
                 // Keep these files available and distinguish that case from
                 // a cancelled render that never reached the destination.

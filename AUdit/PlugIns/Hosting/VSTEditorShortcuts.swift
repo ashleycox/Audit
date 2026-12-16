@@ -27,6 +27,9 @@ enum VSTEditorShortcuts {
                 let shortcuts: [ShortcutChord]
                 let fallback: EditorCommand? = switch control.name {
                 case "Close Editor": .closeDocument
+                case "Return to Document": .returnToDocument
+                case "Bring Related Windows Forward": .bringRelatedWindows
+                case "Arrange Related Windows on This Screen": .arrangeRelatedWindows
                 case "Read Plug-in Display": .readPluginDisplay
                 default: nil
                 }
@@ -46,17 +49,20 @@ enum VSTEditorShortcuts {
         return result
     }
 
-    @concurrent static func observe(state: URL, classID: String) async {
+    @concurrent static func observe(state: URL, classID: String, window: HostedEditorWindow?) async {
         // The helper publishes the controls its editor exposes, and the app writes its chosen
         // bindings to a separate file. Audio data stays on the worker connection.
         let inventory = state.appendingPathExtension("controls"), assignments = state.appendingPathExtension("shortcuts")
+        var files = HostedEditorFiles(state: state)
         defer {
+            files.remove()
             try? FileManager.default.removeItem(at: assignments)
             try? FileManager.default.removeItem(at: inventory)
         }
         let decoder = JSONDecoder(), encoder = JSONEncoder()
         var previous: [Binding]?
         while !Task.isCancelled {
+            if let window { await files.update(window) }
             if let size = try? inventory.resourceValues(forKeys: [.fileSizeKey]).fileSize, (0...8_388_608).contains(size),
                let data = try? Data(contentsOf: inventory), let controls = try? decoder.decode([Control].self, from: data) {
                 let current = await bindings(for: controls, classID: classID)
@@ -66,5 +72,6 @@ enum VSTEditorShortcuts {
             } else { previous = nil }
             do { try await Task.sleep(for: .milliseconds(300)) } catch { break }
         }
+        await window?.detach()
     }
 }

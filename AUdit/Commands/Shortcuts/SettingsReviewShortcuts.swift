@@ -9,6 +9,8 @@ import Foundation
             result.insert(ShortcutTarget(kind: "control", context: scope, name: "settingReview." + id, action: verb, label: label))
         }
         for scope in ["AUdit Settings", "Project Settings"] {
+            result.insert(.init(kind: "control", context: scope, name: "encoder.defaults.resetFormat",
+                                action: "Activate", label: "Reset This Format…"))
             add(scope, "open", "Review…")
             add(scope, "undo", "Undo Reset")
             add(scope, "help", "Help")
@@ -47,6 +49,7 @@ import Foundation
         }
         add(SettingsResetView.scope, "cancel", "Cancel")
         add(SettingsResetView.scope, "confirm", "Reset")
+        add(SettingsResetView.scope, "values", "Settings to reset", "Focus")
         add(SettingsReviewView.scope, "search", "Search settings", "Focus")
         for (id, label) in [("filter", "Show"), ("show", "Show Setting"), ("help", "Help"), ("done", "Done"),
                             ("pin", "Keep or inherit selected setting")] {

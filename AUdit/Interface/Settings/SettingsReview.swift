@@ -57,11 +57,25 @@ extension SettingsNavigation {
     }
 
     func applicationRestoration(for entries: [SettingEntry]) -> @MainActor () -> Void {
-        let keys = Set(entries.map { entry in entry.encoder.map(EncoderSettings.key) ?? entry.key })
+        let keys = Set(entries.filter { $0.option == nil }.map(\.key))
+        let profiles = Dictionary(grouping: entries.filter { $0.option != nil }, by: \.encoder)
+        var saved = [AudioEncoding: EncoderSettings]()
+        for case let format? in profiles.keys {
+            saved[format] = EncoderSettings.defaults(for: format, in: defaults)
+        }
         let before = Dictionary(uniqueKeysWithValues: keys.map { ($0, defaults.object(forKey: $0)) })
         let active = shortcuts.activeName
         return { [weak self] in
             guard let self else { return }
+            // Merge the reviewed fields into the profile that exists now.
+            // Restoring its original blob would overwrite later edits.
+            for (format, original) in saved {
+                var current = EncoderSettings.defaults(for: format, in: self.defaults)
+                for option in (profiles[format] ?? []).compactMap(\.option) {
+                    option.copy(original, &current)
+                }
+                current.save(in: self.defaults)
+            }
             for (key, value) in before {
                 switch key {
                 case "shortcutLibrary.v1": self.shortcuts.select(active)
@@ -86,11 +100,9 @@ extension SettingsNavigation {
 
     func missingRequirement(_ entry: SettingEntry) -> String? {
         if project?.needsLocalFolder(entry.key) == true { return "Choose this folder on this Mac." }
-        if entry.key.hasPrefix("effect.start."), let choice = defaults.string(forKey: entry.key), choice.hasPrefix("preset."),
+        if entry.key.hasPrefix("effect.start."),
            let effect = EffectDefinition.all.first(where: { "effect.start." + $0.title == entry.key }) {
-            let name = String(choice.dropFirst("preset.".count))
-            if EffectPresetStore.userPresets(for: effect, defaults: defaults)[name] == nil,
-               EffectPresetStore.factory(for: effect)[name] == nil { return "Preset “\(name)” is unavailable." }
+            return ProjectEffectLibrary.issue(effect, in: defaults)
         }
         if entry.key == "generator.speech.voice", let voice = defaults.string(forKey: entry.key),
            !voice.isEmpty, SpeechVoiceCatalog.name(for: voice) == nil { return "Voice unavailable on this Mac." }
@@ -111,16 +123,24 @@ struct SettingsResetView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(model.project == nil ? "Restore factory defaults?" : "Use AUdit settings?")
                 .font(.title2.bold())
-            Text("\(model.pane.title) · \(model.pendingReset.count) settings")
-            List(model.pendingReset) { entry in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.label).fontWeight(.medium)
-                    let current = entry.value(in: model.defaults, shortcuts: model.shortcuts)
-                    let result = entry.value(in: model.project?.local, shortcuts: model.shortcuts)
-                    Text(current + " → " + result)
-                    Text(entry.key).font(.caption).foregroundStyle(.secondary)
-                }.accessibilityElement(children: .combine)
-            }.listStyle(.bordered)
+            Text(model.pane.title + " · " + (model.pendingReset.count == 1 ? "1 setting" : "\(model.pendingReset.count) settings"))
+            List {
+                ForEach(model.pendingReset) { entry in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.label).fontWeight(.medium)
+                        let current = entry.value(in: model.defaults, shortcuts: model.shortcuts)
+                        let result = entry.value(in: model.project?.local, shortcuts: model.shortcuts)
+                        Text(current + " → " + result)
+                        Text(entry.key).font(.caption).foregroundStyle(.secondary)
+                    }.accessibilityElement(children: .combine)
+                }
+                let changes = model.encoderConsequences
+                if !changes.isEmpty {
+                    Section("Dependent options") {
+                        ForEach(changes, id: \.self) { Text($0) }
+                    }
+                }
+            }.listStyle(.bordered).shortcutField("settingReview.values")
             Text("Saved items, shortcut layouts and warnings are kept. Undo Reset restores these settings.")
                 .foregroundStyle(.secondary)
             HStack {

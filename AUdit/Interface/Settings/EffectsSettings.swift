@@ -170,12 +170,19 @@ private struct StartingEffectPicker: View {
         Picker("Start effect with", selection: $choice) {
             Text("Last applied values").tag("last")
             Text("Factory default").tag("factory")
-            let named = Set(EffectPresetStore.factory(for: effect).keys).union(EffectPresetStore.userPresets(for: effect, defaults: defaults).keys)
+            let named = Set(EffectPresetStore.factory(for: effect).keys).union(ProjectEffectLibrary.presets(effect, in: defaults).keys)
+            if let selected = ProjectEffectLibrary.choice(effect, in: defaults),
+               !named.contains(selected) {
+                Text("Unavailable · " + selected).tag(choice)
+            }
             ForEach(named.sorted(), id: \.self) { name in
                 Text(name).tag("preset." + name)
                     .accessibilityIdentifier(ShortcutTarget.presetChoice(name, in: effect.title).presetChoiceIdentifier)
             }
         }.accessibilityIdentifier("effect.start." + effect.title)
+        if let warning = ProjectEffectLibrary.issue(effect, in: defaults) {
+            EffectDependencyWarning(text: warning)
+        }
     }
 }
 

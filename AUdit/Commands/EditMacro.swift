@@ -261,9 +261,7 @@ extension EditMacro {
         if let project = source.timeline?.project { original = .project(project) }
         else if let clip = source.waveform?.clip { original = .waveform(clip) }
         else { return nil }
-        let chains = model.defaults.data(forKey: "builtInChains").flatMap {
-            try? JSONDecoder().decode([String: [BuiltInStep]].self, from: $0)
-        } ?? [:]
+        let chains = ProjectEffectLibrary.chains(in: model.defaults)
         return Scope(source: original, selection: source.selection, tracks: source.timeline?.selectedTracks ?? [],
                           channels: source.waveform?.selectedChannels ?? [], revision: revision, chains: chains)
     }
@@ -314,6 +312,15 @@ extension EditMacro {
                     model.saveReview()
                 } else if let mark = result.mark {
                     source.setSelection(mark, track: nil)
+                }
+                // A rehearsal is read-only. Attach only the chain definitions
+                // used by the macro after a successful run in a project.
+                if source.timeline != nil, let steps = try? commands() {
+                    for case .chain(let name) in steps {
+                        if let chain = scope.chains[name] {
+                            ProjectEffectLibrary.saveChain(chain, named: name, in: model.defaults)
+                        }
+                    }
                 }
                 model.status = result.staged.isEmpty ? name + " complete." : "Staged " + String(result.staged.count) + " edits."
                 (source.waveform?.speech ?? source.timeline?.speech)?.speak(model.status)

@@ -49,7 +49,7 @@ import Foundation
             guard !excluded.contains(key), !ProjectPreferenceSchema.shared.contains(key),
                   !ProjectPreferenceSchema.folders.contains(key), !key.hasPrefix("warning."),
                   !key.hasPrefix("recordingCalibration."), !key.hasPrefix("shortcut") else { return nil }
-            if key.hasPrefix("plugin.editor.") { return key.contains("/") ? nil : .effects }
+            if key.hasPrefix("plugin.editor.") { return ProjectPreferenceSchema.isPlugin(key) ? .effects : nil }
             return sections[key]
         }
 
@@ -58,7 +58,7 @@ import Foundation
             // Opaque data can carry a device, a bookmark or an entire library.
             // Transfer only blobs with a checked decoder.
             if value is Data {
-                if key == ExportSetup.key { return true }
+                if key == ExportSetup.key || key == SavedAnalysisRecipe.key { return true }
                 return AudioEncoding.allCases.contains { key == ProjectEncoderOverrides.key($0) || key == DeliverySpecification.key($0) }
             }
             return true
@@ -94,13 +94,17 @@ import Foundation
             guard let section = index.section(pair.key), selected.contains(section) else { return false }
             return index.accepts(pair.key, value: pair.value)
         }
+        try captureRecipe(in: &values, from: defaults)
         // Transfer only presets actually referenced by a starting choice.
         for effect in EffectDefinition.all {
             let key = "effect.presets." + effect.title
-            let presets = values.removeValue(forKey: key) as? [String: [String: Double]]
+            values.removeValue(forKey: key)
             guard let choice = values["effect.start." + effect.title] as? String, choice.hasPrefix("preset.") else { continue }
             let name = String(choice.dropFirst("preset.".count))
-            if let parameters = presets?[name] ?? EffectPresetStore.userPresets(for: effect, defaults: defaults)[name] {
+            // An unavailable dependency must not be replaced by a local
+            // preset of the same name during export or template capture.
+            if let issue = ProjectEffectLibrary.issue(effect, in: defaults) { throw TimelineFailure.invalid(issue) }
+            if let parameters = ProjectEffectLibrary.parameters(effect, in: defaults) {
                 values[key] = [name: parameters]
             }
         }
@@ -121,7 +125,7 @@ import Foundation
               let root = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let version = root["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
               version == NSNumber(value: Self.version),
-              let names = root["sections"] as? [String], let values = root["values"] as? [String: Any] else {
+              let names = root["sections"] as? [String], var values = root["values"] as? [String: Any] else {
             throw TimelineFailure.invalid("Choose an AUdit settings file in a supported version.")
         }
         let sections = Set(names.compactMap(SettingsPane.init(rawValue:)))
@@ -133,6 +137,7 @@ import Foundation
                 throw TimelineFailure.invalid("Cannot import the setting “\(key)”. No settings were changed.")
             }
         }
+        try checkedRecipe(in: &values)
         return (sections, values)
     }
 
@@ -145,26 +150,51 @@ import Foundation
     }
 
     private static func missingDependencies(_ values: [String: Any]) -> [String] {
-        EffectDefinition.all.compactMap { effect in
+        var missing = EffectDefinition.all.compactMap { effect -> String? in
             guard let choice = values["effect.start." + effect.title] as? String, choice.hasPrefix("preset.") else { return nil }
             let name = String(choice.dropFirst("preset.".count))
             let presets = values["effect.presets." + effect.title] as? [String: [String: Double]]
             return presets?[name] == nil && EffectPresetStore.factory(for: effect)[name] == nil ? "Missing \(effect.title) preset “\(name)”." : nil
         }
+        if let name = values[SavedAnalysisRecipe.selectedKey] as? String, !name.isEmpty,
+           values[SavedAnalysisRecipe.key] == nil {
+            missing.append("Missing analysis recipe “\(name)”.")
+        }
+        return missing
     }
 
     /// Validate the whole transfer before computing a new domain. Replacing
     /// only clears portable keys in sections the source explicitly supplied.
-    static func review(_ data: Data, for preferences: ProjectPreferences, panes: Set<SettingsPane>, replacing: Bool) throws -> Review {
+    static func review(_ data: Data, for preferences: ProjectPreferences, panes: Set<SettingsPane>, replacing: Bool,
+                       exporting: Bool = false) throws -> Review {
         let index = Index(preferences.defaults)
         let decoded = try decode(data, index: index)
         let chosen = panes.intersection(decoded.sections)
         func includes(_ key: String) -> Bool { index.section(key).map(chosen.contains) == true }
-        let incoming = decoded.values.filter { includes($0.key) }
+        var incoming = decoded.values.filter { includes($0.key) }
         let original = preferences.explicitValues
+        // A merge can update a starting choice. It must never overwrite
+        // another preset saved under the same name in the receiving project.
+        for effect in EffectDefinition.all {
+            let key = "effect.presets." + effect.title, choice = "effect.start." + effect.title
+            guard let presets = incoming[key] as? ProjectEffectLibrary.Presets,
+                  let existing = original[key] as? ProjectEffectLibrary.Presets else { continue }
+            var imported = ProjectEffectLibrary.Presets()
+            var reserved = existing
+            let start = incoming[choice] as? String
+            for name in presets.keys.sorted() {
+                guard let parameters = presets[name] else { continue }
+                let label = ProjectEffectLibrary.retain(parameters, named: name, in: &reserved)
+                imported[label] = parameters
+                if start == "preset." + name { incoming[choice] = "preset." + label }
+            }
+            incoming[key] = imported
+        }
+        if !exporting { try mergeRecipe(in: &incoming, into: preferences.defaults) }
         var next = original
         if replacing {
-            for (key, value) in original where includes(key) && index.accepts(key, value: value) && !key.hasPrefix("effect.presets.") {
+            for (key, value) in original where includes(key) && index.accepts(key, value: value)
+                && !key.hasPrefix("effect.presets.") && key != SavedAnalysisRecipe.key {
                 next[key] = nil
             }
         }
@@ -174,7 +204,7 @@ import Foundation
                 // Merge by the same stable, case-insensitive name as the UI.
                 let imported = try ExportSetup.decode(data)
                 let ids = Set(imported.map(\.id))
-                let current = replacing ? [] : try ExportSetup.decode(preferences.defaults.data(forKey: key) ?? Data())
+                let current = replacing || exporting ? [] : try ExportSetup.decode(preferences.defaults.data(forKey: key) ?? Data())
                 next[key] = try ExportSetup.encoded(current.filter { !ids.contains($0.id) } + imported)
             } else if key.hasPrefix("effect.presets."), let presets = value as? [String: [String: Double]] {
                 var combined = original[key] as? [String: [String: Double]] ?? [:]
@@ -213,6 +243,10 @@ import Foundation
                     guard let value else { return "Use AUdit Setting" }
                     if AudioEncoding.allCases.contains(where: { DeliverySpecification.key($0) == key }),
                        let limits = DeliverySpecification.decode(value as? Data) { return limits.summary }
+                    if key == SavedAnalysisRecipe.selectedKey, value as? String == "" { return "Current settings" }
+                    if key == SavedAnalysisRecipe.key {
+                        return SavedAnalysisRecipe.decode(value as? Data).map(\.name).joined(separator: ", ")
+                    }
                     if let presets = value as? [String: [String: Double]] { return presets.keys.sorted().joined(separator: ", ") }
                     return entry?.display(value) ?? String(describing: value)
                 }

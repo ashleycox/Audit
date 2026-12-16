@@ -14,6 +14,9 @@ import Testing
         // leaves a second input which succeeds and must be excluded from retry.
         try await writeRecording(short, frames: 2)
         let setup = BatchSplitSetup(job: ToolWork(), announce: { _ in })
+        let document = SoundDocument()
+        setup.job.document = document
+        defer { ActivityLedger.shared.clear(ActivityLedger.shared.entries(for: document)); document.close() }
         let locale = Locale(identifier: "en_GB")
         let options = BatchSplitPreset.Options(criterion: .pieceCount(3), silence: .init(searchSeconds: 1.25),
                                                naming: .init(folderSuffix: "Sections", piecePrefix: "Section"))
@@ -25,6 +28,10 @@ import Testing
         #expect(setup.report?.completed.map(\.file) == [good])
         #expect(setup.report?.failures.map(\.file) == [short])
 
+        let activity = try #require(ActivityLedger.shared.entries(for: document).first)
+        #expect(activity.state == .attention && activity.canRetry)
+        #expect(activity.outputs == setup.report?.completed.map(\.folder))
+        #expect(activity.destination == folder && activity.completed == 2)
         setup.trashOriginals = true
         #expect(setup.canRetryFailedFiles)
         let window = NSWindow(contentViewController: ShortcutSurface.hosting(

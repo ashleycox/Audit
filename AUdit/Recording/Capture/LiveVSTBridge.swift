@@ -113,11 +113,11 @@ final class LiveVSTBridge: @unchecked Sendable {
         if !wakePending.exchange(true, ordering: .acquiringAndReleasing) { wake.signal() }
     }
 
-    func requestEditor(vendor: Bool) {
+    func requestEditor(vendor: Bool, window: HostedEditorWindow?) {
         if let id = original.descriptor.vstClass {
             let state = stateURL
             shortcutObserver.withLock { task in
-                if task == nil { task = Task { await VSTEditorShortcuts.observe(state: state, classID: id) } }
+                if task == nil { task = Task { await VSTEditorShortcuts.observe(state: state, classID: id, window: window) } }
             }
         }
         requestedEditor.store(vendor ? UInt32.max : UInt32.max - 1, ordering: .releasing)

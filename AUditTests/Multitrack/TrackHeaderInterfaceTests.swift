@@ -90,7 +90,6 @@ import Testing
         let initialSize = NSSize(width: 1080, height: 450)
         let window = fixture.window(size: initialSize)
         defer { window.close() }
-        let tracks = fixture.session.project.tracks
         for (name, size, appearance) in [
             ("timeline", initialSize, NSAppearance.Name.aqua),
             ("track-headers-minimum-light", NSSize(width: 420, height: 320), .aqua),
@@ -104,9 +103,7 @@ import Testing
             }
             window.setContentSize(size)
             window.appearance = NSAppearance(named: appearance)
-            for track in size.width > 420 ? tracks : Array(tracks.prefix(1)) {
-                try await waitForWaveform(in: window, track: track, visible: fixture.session.visibleRange)
-            }
+            try await waitForWaveforms(in: window, session: fixture.session, firstOnly: size.width == 420)
             try captureQualityWindow(window, name: name, appearance: appearance, includesTitlebar: true)
         }
         fixture.defaults.removeObject(forKey: EditorDisplay.Key.textSize)
@@ -114,21 +111,19 @@ import Testing
         fixture.session.trackHeadersVisible = false
         window.setContentSize(.init(width: 740, height: 470))
         window.appearance = NSAppearance(named: .darkAqua)
-        try await waitForWaveform(in: window, track: tracks[0], visible: fixture.session.visibleRange)
+        try await waitForWaveforms(in: window, session: fixture.session)
         try captureQualityWindow(window, name: "track-headers-collapsed-dark", appearance: .darkAqua)
 
         fixture.session.trackHeadersVisible = true
         fixture.session.busy = true
-        try await waitForWaveform(in: window, track: tracks[0], visible: fixture.session.visibleRange)
+        try await waitForWaveforms(in: window, session: fixture.session)
         try captureQualityWindow(window, name: "track-headers-busy-dark", appearance: .darkAqua)
         fixture.session.busy = false
 
         #expect(fixture.session.openBrowser())
-        window.setContentSize(.init(width: 1110, height: 575))
+        window.setContentSize(.init(width: 1110, height: 640))
         window.appearance = NSAppearance(named: .aqua)
-        for track in tracks {
-            try await waitForWaveform(in: window, track: track, visible: fixture.session.visibleRange)
-        }
+        try await waitForWaveforms(in: window, session: fixture.session)
         try captureQualityWindow(window, name: "timeline-browser", appearance: .aqua, includesTitlebar: true)
 
         let controls = fixture.controlsWindow()
@@ -149,6 +144,15 @@ import Testing
             queue.append(contentsOf: AUditControlChildren(item).map { $0 as AnyObject })
         }
         return nil
+    }
+
+    /// Lanes draw independently. At minimum size only the first lane is fully visible,
+    /// so waiting for both would try to inspect pixels outside the window.
+    private func waitForWaveforms(in window: NSWindow, session: TimelineSession, firstOnly: Bool = false) async throws {
+        for track in session.project.tracks {
+            try await waitForWaveform(in: window, track: track, visible: session.visibleRange)
+            if firstOnly { break }
+        }
     }
 
     private func waitForWaveform(in window: NSWindow, track: TimelineTrack, visible: Range<Int>) async throws {
@@ -402,7 +406,7 @@ extension TrackHeaderInterfaceTests {
         session.panels.pin = session.panels.target(session)
         let window = fixture.window(size: NSSize(width: 1290, height: 625))
         defer { window.close() }
-        try await waitForWaveform(in: window, track: track, visible: session.visibleRange)
+        try await waitForWaveforms(in: window, session: session)
         try captureQualityWindow(window, name: "project-inspector", appearance: .aqua)
         try captureQualityWindow(window, name: "project-inspector-dark", appearance: .darkAqua)
         let found = Set(InterfaceShortcuts().controls(in: window).map(\.target))
@@ -551,7 +555,7 @@ extension TrackHeaderInterfaceTests {
         session.toggleAutomationLane(track.id)
         let window = fixture.window(size: NSSize(width: 1160, height: 680))
         defer { window.close() }
-        try await waitForWaveform(in: window, track: track, visible: session.visibleRange)
+        try await waitForWaveforms(in: window, session: session)
         try captureQualityWindow(window, name: "track-automation", appearance: .aqua)
         try captureQualityWindow(window, name: "track-automation-dark", appearance: .darkAqua)
         let controls = InterfaceShortcuts().controls(in: window)

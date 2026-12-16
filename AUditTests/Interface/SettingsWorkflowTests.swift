@@ -339,3 +339,65 @@ extension SettingsWorkflowTests {
         }
     }
 }
+
+extension SettingsWorkflowTests {
+    @Test(arguments: [false, true])
+    func undoRestoresOnlyReviewedEncoderFields(_ project: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = project ? ProjectPreferences(application: defaults, suite: suite) : nil
+        let model = SettingsNavigation(defaults: owner?.defaults ?? defaults, project: owner)
+        model.show(.files)
+        var mp3 = EncoderSettings(encoding: .mp3)
+        mp3.mp3Mode = .constant
+        mp3.bitrate = 128_000
+        mp3.save(in: model.defaults)
+        let options = model.encoderEntries(for: .mp3)
+        let bitrate = try #require(options.first { $0.option?.id == "encoder.bitrate" })
+        model.requestReset([bitrate])
+        model.confirmReset()
+        var settings = EncoderSettings.defaults(for: .mp3, in: model.defaults)
+        #expect(settings.bitrate == 0)
+        settings.includeTags = false
+        settings.save(in: model.defaults)
+        model.restoreReset()
+        let restored = EncoderSettings.defaults(for: .mp3, in: model.defaults)
+        #expect(restored.bitrate == 128_000)
+        #expect(!restored.includeTags)
+        #expect(restored.mp3Mode == .constant)
+    }
+
+    @Test func resetFormatShowsDependenciesAndPreservesOtherFormats() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let prefs = ProjectPreferences(application: app, suite: suite)
+        let model = SettingsNavigation(defaults: prefs.defaults, project: prefs)
+        model.show(.files)
+        var other = EncoderSettings(encoding: .wave)
+        other.includeTags = false
+        other.save(in: prefs.defaults)
+        var mp3 = EncoderSettings(encoding: .mp3)
+        mp3.mp3Mode = .constant
+        mp3.bitrate = 128_000
+        mp3.save(in: prefs.defaults)
+        let controls = EncoderResetControls(model: model, format: .mp3).padding(10)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(controls.shortcutScope("Project Settings")))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let target = ShortcutTarget(kind: "control", context: "Project Settings", name: "encoder.defaults.resetFormat", action: "Activate")
+        #expect(SettingsReviewShortcuts.targets.contains(target))
+        let reset = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == target })
+        #expect(reset.perform())
+        #expect(model.pendingReset.count == 2)
+        #expect(model.encoderConsequences.count == 2)
+        #expect(EncoderSettings.defaults(for: .mp3, in: prefs.defaults).bitrate == 128_000)
+        try inspectEditSheet(SettingsResetView(model: model), "encoder-review", 580, 390)
+        model.confirmReset()
+        #expect(EncoderSettings.defaults(for: .mp3, in: prefs.defaults).mp3Mode == .variable)
+        #expect(ProjectEncoderOverrides.read(.mp3, in: prefs.defaults) == nil)
+        #expect(!EncoderSettings.defaults(for: .wave, in: prefs.defaults).includeTags)
+    }
+}

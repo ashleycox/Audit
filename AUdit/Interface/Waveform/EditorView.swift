@@ -111,9 +111,6 @@ struct EditorView: View {
         .alert("Playback", isPresented: Binding(get: { session.playbackError != nil }, set: { if !$0 { session.playbackError = nil } })) {
             Button("OK") { session.playbackError = nil }
         } message: { Text(session.playbackError ?? "") }
-        .alert("Find Audio", isPresented: Binding(get: { session.navigation.searchNotice != nil }, set: { if !$0 { session.navigation.searchNotice = nil } })) {
-            Button("OK") { session.navigation.searchNotice = nil }
-        } message: { Text(session.navigation.searchNotice ?? "") }
         .sheet(item: Binding(get: { session.navigation.dialog }, set: { session.navigation.dialog = $0 }),
                onDismiss: session.stopNamedRangeAudition) { mode in
             switch mode {

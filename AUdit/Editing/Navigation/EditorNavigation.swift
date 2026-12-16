@@ -36,9 +36,8 @@ enum NavigationDialog: Hashable, Identifiable {
     var activePlayCommand: EditorCommand?
     var normalRate = 1.0
     var preserveSpeechPitch = false
-    var lastMatch: (revision: UInt64, frame: Int)?
+    var lastMatch: PassageLocation?
     var lastAddedMarker: Int?
-    var searchNotice: String?
     var dialog: NavigationDialog?
     var cutMeasurement: PreviewMeasurementView.Work?
     var showSpectrogram = false
@@ -309,26 +308,6 @@ extension EditorSession {
             let result = try clip.replacing(position..<position, with: silence)
             change(to: result, playhead: position, selected: position..<(position + frames), name: "Insert Silence", family: .insert)
         } catch { present(error) }
-    }
-
-    func findPassages(threshold: Double, quiet: Double, addCues: Bool) {
-        guard quiet.isFinite, (0...3600).contains(quiet) else { return }
-        let source = clip, channels = selectedChannels
-        let range = addCues ? selection : position..<clip.frameCount
-        let silence = max(1, Int((quiet * clip.sampleRate).rounded()))
-        let continuing = !addCues && navigation.lastMatch?.revision == waveformRevision && navigation.lastMatch?.frame == position
-        runSelectionJob { [weak self] in
-            let matches = try await SoundSearch.passages(in: source, range: range, channels: channels,
-                                                        thresholdDB: threshold, quietFrames: silence, firstOnly: !addCues, skipInitialPassage: continuing)
-            try Task.checkCancellation()
-            guard let self else { return }
-            if let first = matches.first {
-                if addCues { setCues(Array(Set(cues + matches)).sorted()) }
-                else { navigation.lastMatch = (waveformRevision, first); seek(to: first) }
-            } else {
-                navigation.searchNotice = "No audio reached the threshold in the search range."
-            }
-        }
     }
 
     func markerFrame(_ frame: Int) -> Int {

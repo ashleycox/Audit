@@ -49,8 +49,7 @@ struct SoundSearchSheet: View {
     private let range: Range<Int>
     private let selected: [Int]
     private(set) var task: Task<Void, Never>?
-    private(set) var matches = [Range<Int>]()
-    private(set) var newMarkers = [Int]()
+    private(set) var results: PassageIndex?
     private(set) var index = 0
     private(set) var notice: String?
 
@@ -70,11 +69,23 @@ struct SoundSearchSheet: View {
     }
 
     var channels: [Int] { settings.indices(in: selected) }
-    var current: Range<Int>? { matches.indices.contains(index) ? matches[index] : nil }
+    private var query: PassageQuery {
+        PassageQuery(range: range, channels: selected, options: settings, quiet: quiet)
+    }
+    var count: Int { results?.count ?? 0 }
+    var current: Range<Int>? { results?.match(at: index) }
     var valid: Bool {
         revision == session.waveformRevision && !session.isBusy && settings.isValid(for: tool) && !range.isEmpty && !channels.isEmpty
     }
-    var canApply: Bool { valid && current != nil && (tool == .find || !newMarkers.isEmpty) }
+    private var ready: Bool { valid && task == nil && results?.query == query }
+    var canListen: Bool { audition.playing || (ready && current != nil) }
+    var canApply: Bool { ready && current != nil && (tool == .find || (results?.newMarkers ?? 0) > 0) }
+
+    /// Previous can return from the end-of-search notice, where there is
+    /// no current match to hear or apply.
+    func canStep(_ delta: Int) -> Bool {
+        (delta == 1 || delta == -1) && ready && (0..<count).contains(index + delta)
+    }
 
     var criteria: String {
         let comparison = quiet ? "at or below" : "at or above"
@@ -86,12 +97,17 @@ struct SoundSearchSheet: View {
         return "\(rule) \(comparison) \(settings.threshold.formatted()) dBFS for at least \(length). Channels: \(names)."
     }
 
-    func clear() {
+    /// Stopping a page load keeps the match that was already on screen.
+    /// Changing the criteria discards the old index as well.
+    func stop() {
         task?.cancel()
         task = nil
         audition.stop()
-        matches = []
-        newMarkers = []
+    }
+
+    func clear() {
+        stop()
+        results = nil
         notice = nil
         index = 0
     }
@@ -99,26 +115,25 @@ struct SoundSearchSheet: View {
     func search() {
         clear()
         guard valid else { return }
-        let source = session.clip, channels = channels, settings = settings, quiet = quiet
-        task = Task { [weak self, range] in
+        let source = session.clip, query = query, start = tool == .markers ? range.lowerBound : origin
+        let last = session.navigation.lastMatch
+        let repeated = tool == .find && last?.revision == revision && last?.frame == origin && last?.query == query
+        let after = repeated ? last?.index : nil
+        task = Task { [weak self] in
             defer { if !Task.isCancelled { self?.task = nil } }
             do {
-                let found = try await SoundSearch.matches(in: source, range: range, channels: channels, options: settings, quiet: quiet)
+                let found = try await query.search(source, from: start, after: after)
                 try Task.checkCancellation()
-                guard let self, self.valid else { return }
-                self.matches = found
-                if self.tool == .markers {
-                    self.newMarkers = Set(found.map(\.lowerBound)).subtracting(self.session.cues).sorted()
-                    if !found.isEmpty { self.notice = "New markers: \(self.newMarkers.count.formatted()). Existing markers stay in place." }
-                } else {
-                    // Include earlier runs in the index so Previous also
-                    // works after searching from the middle or end.
-                    let repeated = self.session.navigation.lastMatch?.revision == self.revision &&
-                        self.session.navigation.lastMatch?.frame == self.origin
-                    self.index = found.firstIndex { repeated ? $0.lowerBound > self.origin : $0.upperBound > self.origin } ?? found.count
-                    if self.index == found.count, !found.isEmpty { self.notice = "No match after the playhead. Choose Previous to search back." }
+                guard let self, self.valid, self.query == query else { return }
+                self.results = found
+                self.index = found.initialIndex
+                if found.count == 0 {
+                    self.notice = "No \(query.quiet ? "silence" : "audio") met this level and duration on the searched channels."
+                } else if self.tool == .markers {
+                    self.notice = "New markers: \(found.newMarkers.formatted()). Existing markers stay in place."
+                } else if self.index == found.count {
+                    self.notice = "No match after the playhead. Choose Previous to search back."
                 }
-                if found.isEmpty { self.notice = "No \(quiet ? "silence" : "audio") met this level and duration on the searched channels." }
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.notice = error.localizedDescription
@@ -127,27 +142,52 @@ struct SoundSearchSheet: View {
     }
 
     func step(_ delta: Int) {
-        guard matches.indices.contains(index + delta) else { return }
+        guard canStep(delta), let results else { return }
         audition.stop()
-        index += delta
         if tool == .find { notice = nil }
+        let target = index + delta
+        if results.match(at: target) != nil {
+            index = target
+            return
+        }
+        let source = session.clip
+        task = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.task = nil } }
+            do {
+                let page = try await results.loading(target, in: source)
+                try Task.checkCancellation()
+                guard let self, self.valid, self.query == page.query else { return }
+                self.results = page
+                self.index = target
+            } catch {
+                if !Task.isCancelled { self?.notice = error.localizedDescription }
+            }
+        }
     }
 
     func listen() {
         if audition.playing { audition.stop(); return }
-        guard valid, let current else { return }
+        guard canListen, let current else { return }
         session.halt()
         audition.play(session.clip, range: current, channels: IndexSet(channels))
     }
 
     func apply(select: Bool = false) {
-        guard canApply, let current else { return }
+        guard canApply, let results, let current else { return }
         audition.stop()
         if tool == .markers {
-            session.setCues((session.cues + newMarkers).sorted())
+            let source = session.clip
+            session.runSelectionJob(title: "Add Markers", kind: .analysis) { [weak session, revision] in
+                let markers = try await results.addingMarkers(to: source)
+                try Task.checkCancellation()
+                guard let session, session.waveformRevision == revision, session.clip.cuePoints == source.cuePoints else {
+                    throw AudioEditError.invalidRange
+                }
+                session.setCuePoints(markers, action: "Add Markers")
+            }
         } else {
             if select { session.select(current) }
-            session.navigation.lastMatch = (revision, current.lowerBound)
+            session.navigation.lastMatch = .init(revision: revision, query: query, frame: current.lowerBound, index: index)
             session.seek(to: current.lowerBound)
         }
     }
@@ -195,19 +235,19 @@ struct PassageSearchView: View {
             Divider()
             HStack {
                 Button(review.task == nil ? (markers ? "Count Markers" : "Find") : "Stop Search") {
-                    if review.task == nil { review.search() } else { review.clear() }
+                    if review.task == nil { review.search() } else { review.stop() }
                 }.accessibilityIdentifier(markers ? "waveform.find.count" : "Find")
                     .disabled(!review.valid && review.task == nil)
                     .keyboardShortcut(.defaultAction)
                 Spacer()
-                Button("Previous") { review.step(-1) }.disabled(review.index == 0)
-                Button("Next") { review.step(1) }.disabled(review.index + 1 >= review.matches.count)
+                Button("Previous") { review.step(-1) }.disabled(!review.canStep(-1))
+                Button("Next") { review.step(1) }.disabled(!review.canStep(1))
                 Button(review.audition.playing ? "Stop" : "Listen") { review.listen() }
-                    .accessibilityIdentifier("waveform.find.listen").disabled(review.current == nil || !review.valid)
+                    .accessibilityIdentifier("waveform.find.listen").disabled(!review.canListen)
             }
             if let current = review.current {
                 let rate = review.session.clip.sampleRate
-                Text("Match \(review.index + 1) of \(review.matches.count)  ·  \(EditorTime.string(frame: current.lowerBound, rate: rate)) – \(EditorTime.string(frame: current.upperBound, rate: rate))")
+                Text("Match \(review.index + 1) of \(review.count)  ·  \(EditorTime.string(frame: current.lowerBound, rate: rate)) – \(EditorTime.string(frame: current.upperBound, rate: rate))")
                     .monospacedDigit()
                 Text("Start frame \(current.lowerBound)   Finish frame \(current.upperBound)   Length \(current.count) frames")
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()

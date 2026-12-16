@@ -48,6 +48,8 @@ import Testing
             session.perform(.cancelProcessing)
         }
         #expect(throws: CancellationError.self) { try result.get() }
+        #expect(!session.isBusy)
+        #expect(ActivityLedger.shared.entries.first(where: { $0.title == "Generate Text to Speech" })?.state == .cancelled)
         #expect(session.clip.frameCount == 0 && session.waveformRevision == 0)
     }
 
@@ -59,5 +61,6 @@ import Testing
         }
         #expect(throws: (any Error).self) { try result.get() }
         #expect(session.waveformRevision == 0)
+        #expect(ActivityLedger.shared.entries.first(where: { $0.title == "Generate Text to Speech" })?.state == .failed)
     }
 }

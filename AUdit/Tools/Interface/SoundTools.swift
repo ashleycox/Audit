@@ -100,6 +100,10 @@ enum SoundToolID: String, CaseIterable, Sendable {
             return
         }
         let job = ToolWork()
+        job.document = finderInputs == nil ? document ?? ApplicationActions.current : nil
+        job.title = type.title
+        if type == .batch || type == .batchSplit { job.category = .batch }
+        if type == .transcribe { job.category = .analysis }
         var close = job.cancel
         let contents: NSViewController
         switch type {

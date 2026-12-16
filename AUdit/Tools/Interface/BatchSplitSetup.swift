@@ -53,7 +53,16 @@ import Observation
     private(set) var listening = false
     private(set) var isPreparingAudio = false
     private(set) var listeningError: String?
-    var progress: BatchSplit.Progress?
+    @ObservationIgnored private var splitID = UUID()
+    var progress: BatchSplit.Progress? {
+        didSet {
+            guard let progress, job.running else { return }
+            job.total = progress.fileCount
+            job.completed = progress.fileNumber - 1
+            let label = progress.isMovingOriginals ? "Checking original " : showingPreview ? "Checking " : "Splitting "
+            job.activity = label + progress.file.lastPathComponent
+        }
+    }
     var report: BatchSplit.Report?
     var results: [Result] = []
     var selectedResult: URL?
@@ -187,7 +196,9 @@ import Observation
         clearPreview()
         showingPreview = false
         showingResults = true
-        job.run(count: files.count) { _ in
+        let id = UUID()
+        splitID = id
+        job.run(count: files.count, destination: folder) { work in
             let result = await BatchSplit.run(
                 inputs: files, outputFolder: folder, criterion: options.criterion, trashOriginals: trash,
                 sourceFolders: folders, silence: options.silence, naming: options.naming, preview: preview,
@@ -195,6 +206,24 @@ import Observation
                 progress: { self.progress = $0 }
             )
             if !self.closed { self.finish(result) }
+            // A warning about moving an original to the Trash does not
+            // invalidate its output folder. Offer to retry only input files
+            // whose pieces have not already been published.
+            let state: DocumentActivity.State = result.cancelled ? .cancelled : result.failures.isEmpty ? .completed : .attention
+            let published = result.completed.map(\.folder)
+            let attempted = Set(result.completed.map(\.file) + result.failures.map(\.file))
+            work.total = files.count
+            work.completed = attempted.count
+            let firstIssue = result.failures.first.map { " " + $0.message } ?? ""
+            let summary = self.closed ? String(published.count) + " output folders saved." : self.summary + firstIssue
+            let retry: (() -> Bool)? = self.closed || self.retryInputs.isEmpty ? nil : { [weak owner = self] in
+                guard let owner, owner.splitID == id, owner.canRetryFailedFiles else { return false }
+                owner.retryFailedFiles(locale: .current)
+                return true
+            }
+            work.reportResult(state, message: summary, outputs: published,
+                              recovery: state == .completed ? "" : "Check the split results. Already saved folders are excluded from retry.",
+                              retryTitle: "Retry Failed Files", retry: retry)
         }
     }
 
@@ -213,6 +242,8 @@ import Observation
             try Task.checkCancellation()
             self.preview = preview
             self.selectedPreviewFile = (preview.entries.first { $0.plan != nil } ?? preview.entries.first)?.file
+            self.job.completed = files.count
+            if preview.entries.contains(where: { $0.plan == nil }) { self.job.needsReview(self.previewSummary) }
             self.announce(self.previewSummary)
         }
     }

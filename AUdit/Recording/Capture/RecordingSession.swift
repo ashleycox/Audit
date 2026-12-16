@@ -612,9 +612,9 @@ actor RecordingSession {
         }
     }
 
-    func openVSTEditor(for id: UUID, vendor: Bool) -> Bool {
+    func openVSTEditor(for id: UUID, vendor: Bool, window: HostedEditorWindow?) -> Bool {
         guard let bridge = monitor?.vst[id] else { return false }
-        bridge.requestEditor(vendor: vendor)
+        bridge.requestEditor(vendor: vendor, window: window)
         return true
     }
 

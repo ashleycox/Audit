@@ -126,6 +126,7 @@ struct MultipleExportView: View {
             .background(Color(nsColor: .windowBackgroundColor))
             .shortcutScope("Export Audio")
             .sheet(item: $chapterDraft) { draft in SequenceEditor(draft: draft, job: options.job) }
+            .onChange(of: options.activityReview) { page = .review }
             .onChange(of: options.verificationAvailable) {
                 if options.verificationAvailable { page = .verification }
             }
@@ -282,6 +283,7 @@ struct MultipleExportView: View {
                                             sourceNavigation: DeliverySourceNavigation(document: document))
         let panel = NSPanel(contentRect: .init(x: 0, y: 0, width: 660, height: 600),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        options.panel = panel
         panel.title = "Export Audio"
         panel.isReleasedWhenClosed = false
         panel.contentViewController = ShortcutSurface.hosting(MultipleExportView(options: options) { [weak panel] in

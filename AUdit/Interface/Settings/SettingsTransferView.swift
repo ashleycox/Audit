@@ -91,7 +91,9 @@ struct SettingsTransferView: View {
                     } else if let preview {
                         if selected.isEmpty { Text("Select at least one section.") }
                         else {
-                            Text("\(preview.changes.count) settings" + (source == nil ? "" : " · \(preview.conflicts) conflicts"))
+                            let count = preview.changes.count == 1 ? "1 setting" : "\(preview.changes.count) settings"
+                            let conflicts = preview.conflicts == 1 ? "1 conflict" : "\(preview.conflicts) conflicts"
+                            Text(source == nil ? count : count + " · " + conflicts)
                             ForEach(preview.missing, id: \.self) { Text($0).foregroundStyle(.red) }
                             List(preview.changes.indices, id: \.self) { i in
                                 Text(source == nil ? preview.exported[i] : preview.changes[i]).fixedSize(horizontal: false, vertical: true)
@@ -100,7 +102,7 @@ struct SettingsTransferView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text("Shortcuts, device access, local folders, saved libraries and recent activity stay on this Mac.")
+            Text("Keyboard shortcuts, device assignments, folder permissions and recent activity stay on this Mac.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 if busy { ProgressView().controlSize(.small) }
@@ -130,7 +132,7 @@ struct SettingsTransferView: View {
                 exportData = data
                 // An empty target shows every exported setting, including
                 // explicit choices equal to the application value.
-                preview = try ProjectSettingTransfer.review(data, for: ProjectPreferences(), panes: selected, replacing: false)
+                preview = try ProjectSettingTransfer.review(data, for: ProjectPreferences(), panes: selected, replacing: false, exporting: true)
             }
         } catch { problem = error.localizedDescription }
     }

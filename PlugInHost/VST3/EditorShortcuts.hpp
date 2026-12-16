@@ -1,5 +1,6 @@
 #pragma once
 #import <AppKit/AppKit.h>
+#import "WindowLink.hpp"
 #import "../../AUdit/PlugIns/Interface/PluginDisplayReader.h"
 
 // Commands and bindings are exchanged with the document app through private
@@ -8,6 +9,7 @@
 @property(nonatomic, weak) NSWindow* window;
 @property(nonatomic, weak) NSWindow* shortcutWindow;
 @property(nonatomic, strong) NSURL* inventory;
+@property(nonatomic, strong) AUHostWindowLink* windowLink;
 @property(nonatomic, strong) NSURL* bindingURL;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSMutableDictionary<NSString*, BOOL (^)(void)>*>* actions;
 @property(nonatomic, copy) NSArray<NSDictionary*>* bindings;
@@ -26,6 +28,7 @@
     self = [super init];
     if (self) {
         self.window = window;
+        self.windowLink = [[AUHostWindowLink alloc] initWithWindow:window settings:url];
         self.inventory = [url URLByAppendingPathExtension:@"controls"];
         self.bindingURL = [url URLByAppendingPathExtension:@"shortcuts"];
         self.actions = [NSMutableDictionary dictionary];
@@ -102,6 +105,11 @@
         if (!window.isVisible || window.attachedSheet) return NO;
         [window performClose:nil]; return YES;
     }];
+    [self.windowLink refresh];
+    __weak AUHostWindowLink* link = self.windowLink;
+    for (NSMenuItem* item in self.windowLink.windowMenu.submenu.itemArray) {
+        [self add:item.title action:@"Choose" perform:^BOOL { return [link requestCommand:item]; }];
+    }
     NSMutableArray* controls = [NSMutableArray array];
     for (NSString* name in [self.actions.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         NSArray* verbs = [self.actions[name].allKeys sortedArrayUsingSelector:@selector(compare:)];
@@ -165,6 +173,7 @@
 
 - (void)stop {
     [self.timer invalidate];
+    [self.windowLink stop];
     if (self.monitor) [NSEvent removeMonitor:self.monitor];
     [NSFileManager.defaultManager removeItemAtURL:self.inventory error:nil];
     [self.actions removeAllObjects];

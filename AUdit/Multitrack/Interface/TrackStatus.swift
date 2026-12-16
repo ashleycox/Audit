@@ -66,6 +66,25 @@ import SwiftUI
         Set(buttons.map { ShortcutTarget(kind: "control", context: context, name: $0.key, action: "Activate", label: $0.value) })
             .union(focus.map { ShortcutTarget(kind: "control", context: context, name: $0.key, action: "Focus", label: $0.value) })
     }
+    /// Direct actions are restricted to the pane containing the control.
+    /// “Show” commands are registered separately by the settings search.
+    private static var settingControls: Set<ShortcutTarget> {
+        var actions = [String: String]()
+        let direct = [PreviewMeasurements.effectsKey, PreviewMeasurements.loudnessKey]
+        for entry in SettingEntry.catalogue(in: .standard) {
+            let key = entry.key
+            if (entry.pane == .templates && key != "newTrack.prefix" && key != "newSoundChannels"
+                && key != TimelineBrowserState.cueSecondsKey) || key.hasPrefix("compare.") || direct.contains(key) {
+                actions[key] = entry.label
+            }
+        }
+        var items = controls("Project Settings", actions.filter { !ProjectPreferenceSchema.shared.contains($0.key) },
+                             focus: ["templates.name": "Template name"])
+        for title in ["Remove Selected Template", "Rescan Plug-ins", "Add VST3 Folder…"] { actions[title] = title }
+        items.formUnion(controls("AUdit Settings", actions, focus: ["templates.name": "Template name"]))
+        return items
+    }
+
     static var targets: Set<ShortcutTarget> {
         controls("Multitrack", ["timeline.trackStatus": TrackStatusView.title])
             .union(TrackStatusView.targets)
@@ -74,6 +93,7 @@ import SwiftUI
             .union(MixerView.targets)
             .union(AutomationLane.targets)
             .union(TemplateOptions.targets)
+            .union(settingControls)
     }
 }
 

@@ -718,22 +718,35 @@ final class EditorSession {
 
 
     func runSelectionJob(title: String = "Process Audio", kind: DocumentActivity.Kind = .render, retry: (() -> Bool)? = nil,
+                         completion: (@MainActor (Result<Void, any Error>) -> Void)? = nil,
                          _ work: @escaping @MainActor () async throws -> Void) {
-        guard !isBusy else { return }
+        guard !isBusy else {
+            completion?(.failure(ToolFailure.problem("The document is busy.")))
+            return
+        }
         processing = true
         let row = ActivityLedger.shared.begin(kind, title, document: analysisDocument) { [weak self] in
             self?.operation?.cancel()
         }
         operation = Task { [weak self] in
-            defer { self?.processing = false; self?.operation = nil }
+            // A task can be cancelled before work starts. Its completion
+            // belongs here, outside work, so waiting sheets always resume.
+            let result: Result<Void, any Error>
             do {
                 try Task.checkCancellation()
                 try await work()
                 row.finish(.completed, "Finished.")
+                result = .success(())
             } catch {
                 row.failed(error, recovery: "Check the audio and selection before trying again.", retry: retry)
-                if !(error is CancellationError) { self?.present(error) }
+                result = .failure(error)
             }
+            self?.processing = false
+            self?.operation = nil
+            // Allow the completion to start another job. A sheet receiving
+            // the error handles its own presentation.
+            if let completion { completion(result) }
+            else if case .failure(let error) = result, !(error is CancellationError) { self?.present(error) }
         }
     }
 

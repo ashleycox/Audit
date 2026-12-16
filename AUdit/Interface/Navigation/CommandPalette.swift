@@ -60,7 +60,7 @@ final class CommandPalette: NSWindowController, NSWindowDelegate {
         let defaults = (owner?.windowController?.document as? NSDocument)?.activeTimeline?.defaults ?? .standard
         let window = NSPanel(contentViewController: ShortcutSurface.hosting(content.defaultAppStorage(defaults)))
         window.styleMask = [.titled, .closable, .resizable, .utilityWindow]
-        window.title = "Run Command"
+        RelatedDocumentWindows.shared.attach(window, to: document, title: "Run Command")
         window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)

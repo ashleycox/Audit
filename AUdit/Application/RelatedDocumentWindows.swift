@@ -21,6 +21,14 @@ extension EditorCommand {
     }
 
     private var tools: [Tool] = []
+    private let hosts = NSHashTable<HostedEditorWindow>.weakObjects()
+
+    func register(_ host: HostedEditorWindow) { hosts.add(host) }
+
+    func hosted(by document: NSDocument) -> [HostedEditorWindow] {
+        hosts.allObjects.filter { $0.document === document && $0.instance != nil }
+            .sorted { ($0.instance?.uuidString ?? "") < ($1.instance?.uuidString ?? "") }
+    }
 
     override init() {
         super.init()
@@ -28,7 +36,7 @@ extension EditorCommand {
         center.addObserver(self, selector: #selector(closing(_:)), name: NSWindow.willCloseNotification, object: nil)
         center.addObserver(self, selector: #selector(refreshTitles), name: NSWindow.didBecomeKeyNotification, object: nil)
         for name in [NSApplication.didChangeScreenParametersNotification, NSWindow.didExitFullScreenNotification,
-                     NSWindow.didEnterFullScreenNotification] {
+                     NSWindow.didEnterFullScreenNotification, NSWindow.didDeminiaturizeNotification] {
             center.addObserver(self, selector: #selector(screenChanged), name: name, object: nil)
         }
     }
@@ -73,9 +81,9 @@ extension EditorCommand {
               let document = document(for: window), let owner = editor(for: document) else { return false }
         switch command {
         case .returnToDocument: return owner !== window
-        case .bringRelatedWindows: return !related(to: document).isEmpty
+        case .bringRelatedWindows: return !related(to: document).isEmpty || !hosted(by: document).isEmpty
         case .arrangeRelatedWindows:
-            return !owner.styleMask.contains(.fullScreen) || related(to: document).contains { !$0.styleMask.contains(.fullScreen) }
+            return !owner.styleMask.contains(.fullScreen) || !hosted(by: document).isEmpty || related(to: document).contains { !$0.styleMask.contains(.fullScreen) }
         default: return false
         }
     }
@@ -83,30 +91,51 @@ extension EditorCommand {
     @discardableResult func perform(_ command: EditorCommand, from window: NSWindow?) -> Bool {
         guard canPerform(command, from: window), let window, let document = document(for: window),
               let owner = editor(for: document) else { return false }
+        show(command, document: document, owner: owner, invoking: window, screen: window.screen)
+        return true
+    }
+
+    func perform(_ command: EditorCommand, from helper: HostedEditorWindow) {
+        guard command.managesRelatedWindows, let document = helper.document, let owner = editor(for: document),
+              NSApp.modalWindow == nil, hosts.contains(helper), helper.instance != nil else { return }
+        let point = NSPoint(x: helper.frame.midX, y: helper.frame.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(point) }
+        // Return is the only operation that transfers keyboard focus out
+        // of the helper. The helper explicitly yields activation for it.
+        if command == .returnToDocument { NSApp.activate() }
+        show(command, document: document, owner: owner, invoking: nil, screen: screen)
+    }
+
+    private func show(_ command: EditorCommand, document: NSDocument, owner: DocumentWindow,
+                      invoking window: NSWindow?, screen: NSScreen?) {
         if owner.isMiniaturized { owner.deminiaturize(nil) }
         if command == .returnToDocument {
             // Reuse the existing responder, including a field editor with
             // unsaved text. An attached sheet still belongs to its document.
             (owner.attachedSheet ?? owner).makeKeyAndOrderFront(nil)
-            return true
+            return
         }
         let windows = [owner] + related(to: document)
+        let helpers = hosted(by: document)
         for member in windows where member.isMiniaturized { member.deminiaturize(nil) }
-        if command == .arrangeRelatedWindows,
-           let screen = window.screen ?? owner.screen ?? NSScreen.main {
-            arrange(windows, within: screen.visibleFrame)
+        if command == .arrangeRelatedWindows, let screen = screen ?? owner.screen ?? NSScreen.main {
+            arrange(windows, hosted: helpers, within: screen.visibleFrame)
+        } else {
+            for helper in helpers { helper.present(front: true) }
         }
-        // Keep the invoking window key throughout. orderFront does not
-        // reassign keyboard input or make a different document current.
-        for member in windows where member !== window { member.orderFront(nil) }
-        window.orderFront(nil)
-        return true
+        // Keep the invoking window key throughout. When invoked by a helper,
+        // the editor and its tools must also rise above other applications.
+        for member in windows where member !== window {
+            if window == nil { member.orderFrontRegardless() }
+            else { member.orderFront(nil) }
+        }
+        window?.orderFront(nil)
     }
 
     /// Tile on a single display when each window can fit. Preserve native
     /// minimums, non-resizable tools and tab groups. The shared arrangement
     /// policy uses a cascade when the minimums cannot be tiled.
-    func arrange(_ windows: [NSWindow], within area: NSRect) {
+    func arrange(_ windows: [NSWindow], hosted: [HostedEditorWindow] = [], within area: NSRect) {
         let movable = windows.filter { !$0.styleMask.contains(.fullScreen) && $0.sheetParent == nil }
         let specifications = movable.map { window in
             let minimum = (window.tabbedWindows ?? [window]).reduce(NSSize.zero) { size, tab in
@@ -117,7 +146,15 @@ extension EditorCommand {
             let resizes = window.styleMask.contains(.resizable)
             return DocumentWindowArrangement.Window(size: window.frame.size, minimum: resizes ? minimum : window.frame.size)
         }
-        let frames = DocumentWindowArrangement.frames(.vertical, windows: specifications, within: area)
+        // Vendor views can be fixed-size. Move the host frame without
+        // changing the dimensions negotiated with its plug-in controller.
+        let fixed = hosted.map { DocumentWindowArrangement.Window(size: $0.frame.size, minimum: $0.frame.size) }
+        let frames = DocumentWindowArrangement.frames(.vertical, windows: specifications + fixed, within: area)
+        for (helper, frame) in zip(hosted, frames.dropFirst(movable.count)) {
+            var proposed = helper.frame
+            proposed.origin = .init(x: frame.minX, y: frame.maxY - proposed.height)
+            helper.present(at: Self.recovered(proposed, within: area).origin, front: true)
+        }
         for (member, frame) in zip(movable, frames) {
             var proposed = frame
             if !member.styleMask.contains(.resizable) {
@@ -145,6 +182,11 @@ extension EditorCommand {
 
     private func recoverWindows() {
         let screens = NSScreen.screens
+        for helper in hosts.allObjects where helper.instance != nil {
+            guard let document = helper.document, let screen = editor(for: document)?.screen ?? NSScreen.main,
+                  !screens.contains(where: { $0.visibleFrame.contains(helper.frame) }) else { continue }
+            helper.present(at: Self.recovered(helper.frame, within: screen.visibleFrame).origin, front: false)
+        }
         for tool in tools {
             guard let window = tool.window, let document = tool.document, let owner = editor(for: document),
                   !window.styleMask.contains(.fullScreen), !window.isMiniaturized,
@@ -169,6 +211,7 @@ extension EditorCommand {
             guard !document.windowControllers.contains(where: {
                 $0.window is DocumentWindow && $0.window !== window
             }) else { return }
+            for helper in hosted(by: document) { helper.close() }
             let attached = related(to: document)
             tools.removeAll { $0.document === document }
             for member in attached where !(member.windowController is FloatingTransport) { member.close() }
@@ -180,12 +223,20 @@ extension EditorCommand {
 
     @objc private func refreshTitles() { updateLabels(excluding: nil) }
 
+    private var documents: [NSDocument] {
+        var documents = NSDocumentController.shared.documents
+        for document in tools.compactMap(\.document) + hosts.allObjects.compactMap(\.document)
+            where !documents.contains(where: { $0 === document }) {
+            documents.append(document)
+        }
+        return documents
+    }
+
+    func label(for document: NSDocument) -> String { Self.label(for: document, among: documents) }
+
     private func updateLabels(excluding window: NSWindow?) {
         guard !tools.isEmpty else { return }
-        var documents = NSDocumentController.shared.documents
-        for tool in tools {
-            if let document = tool.document, !documents.contains(where: { $0 === document }) { documents.append(document) }
-        }
+        var documents = self.documents
         documents.removeAll { document in window != nil && editor(for: document) === window }
         for tool in tools {
             guard let document = tool.document, let window = tool.window else { continue }

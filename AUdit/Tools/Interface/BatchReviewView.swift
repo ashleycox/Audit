@@ -19,6 +19,7 @@ struct ProcessingOrder: View {
 }
 
 @MainActor @Observable final class BatchRun: Identifiable {
+    weak var document: NSDocument?
     var review: BatchReview
     var selected: UUID?
     private(set) var stage = ""
@@ -56,7 +57,10 @@ struct ProcessingOrder: View {
         progress = 0
         total = indices.count
         stage = work.rawValue
-        task = Task {
+        let row = ActivityLedger.shared.begin(.batch, "Batch Processing", document: document, destination: review.directory,
+                                              total: total, cancel: { [weak self] in self?.stop() })
+        row.update(stage)
+        task = Task { [self] in
             defer { stage = ""; task = nil }
             // Retain successful and previously reviewed names when retrying
             // only failures. A concurrent name collision never overwrites.
@@ -65,6 +69,7 @@ struct ProcessingOrder: View {
                 if Task.isCancelled { break }
                 let item = review.items[index]
                 stage = work.rawValue + " " + item.input.url.lastPathComponent
+                row.update(stage)
                 let result: BatchReview.Item
                 if work == .prepare {
                     do { result = try await review.prepare(item, reserved: reserved) }
@@ -82,6 +87,23 @@ struct ProcessingOrder: View {
                 // arrives immediately after the filesystem publishes it.
                 review.items[index] = result
                 progress += 1
+                row.update(completed: progress)
+            }
+            let published = review.items.filter { $0.state == .written }.compactMap(\.destination)
+            let issue = indices.first { review.items[$0].state == .failed || review.items[$0].state == .cancelled }
+            if issue != nil || progress < indices.count {
+                let interrupted = Task.isCancelled || indices.contains { review.items[$0].state == .cancelled }
+                let details = issue.flatMap { review.items[$0].history.last }
+                row.finish(interrupted ? .cancelled : .attention, [summary, details].compactMap { $0 }.joined(separator: ". "),
+                           outputs: published,
+                           recovery: "Check remaining inputs. Written files keep their names and are excluded from the next pass.",
+                           retryTitle: "Check Remaining") { [weak owner = self] in
+                    guard let self = owner, !self.running, self.remaining > self.ready else { return false }
+                    self.start(.prepare)
+                    return true
+                }
+            } else {
+                row.finish(.completed, summary, outputs: published)
             }
         }
     }
@@ -156,7 +178,7 @@ struct BatchReviewView: View {
             }
         }.padding(20).frame(minWidth: 720, minHeight: 525)
             .shortcutScope(Self.scope).interactiveDismissDisabled(run.running)
-            .onAppear { run.start(.prepare) }
+            .onAppear { run.document = job.document; run.start(.prepare) }
             .onDisappear { run.stop(); job.outputs = run.results() }
     }
 }

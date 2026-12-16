@@ -271,7 +271,7 @@ import Foundation
         for effect in EffectDefinition.all {
             add(.effects, "effect.start." + effect.title, effect.title + " starting values", "last")
         }
-        for key in defaults.dictionaryRepresentation().keys.sorted() where key.hasPrefix("plugin.editor.") {
+        for key in defaults.dictionaryRepresentation().keys.sorted() where ProjectPreferenceSchema.isPlugin(key) {
             add(.effects, key, "Editor · " + String(key.dropFirst("plugin.editor.".count)), "default")
         }
         items += waveformEntries(in: defaults)

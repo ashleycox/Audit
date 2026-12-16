@@ -111,22 +111,9 @@ private struct DefaultEncoderFields: View {
             DisclosureGroup("Example filename and channel mapping") {
                 ExportConversionExample(settings: settings, pattern: pattern)
             }.accessibilityIdentifier("encoder.example")
-            Menu("Reset One Option") {
-                ForEach(options) { option in
-                    if let navigation, let project = navigation.project {
-                        let entry = SettingEntry(pane: .files, key: EncoderSettings.key(encoding) + "." + option.id,
-                                                 label: option.label, factory: nil, keywords: option.keywords,
-                                                 encoder: encoding, option: option)
-                        Button(option.label) { navigation.reset([entry]) }.disabled(!project.overrides(entry))
-                    } else {
-                        Button(option.label) {
-                            var current = binding.wrappedValue
-                            option.reset(&current)
-                            binding.wrappedValue = current
-                        }.disabled(!option.changed(settings))
-                    }
-                }
-            }.accessibilityIdentifier("encoder.defaults.resetOption")
+            if let navigation {
+                EncoderResetControls(model: navigation, format: encoding)
+            }
         }
     }
 }

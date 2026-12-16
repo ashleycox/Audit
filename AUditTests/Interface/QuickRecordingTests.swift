@@ -284,6 +284,11 @@ extension QuickRecordingTests {
         #expect(recorder.plan.duration == 60)
         #expect(!recorder.canPause && recorder.canStop)
         await Task.yield()
+        // The waiting phase adds the input meter and Write Now. Size this
+        // offscreen window to its new contents before AppKit's resize completes.
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        window.setContentSize(content.fittingSize)
         try captureQualityWindow(window, name: "recording-waiting", appearance: .aqua)
         try press("write")
         while recorder.phase != .recording, ContinuousClock.now < deadline { await Task.yield() }

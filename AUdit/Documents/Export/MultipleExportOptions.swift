@@ -23,6 +23,11 @@ import UniformTypeIdentifiers
     private var failedFiles = Set<ExportPlan.OutputID>()
     private var protectedFiles = Set<ExportPlan.PublishedFile>()
     private(set) var retrying = false
+    // A retry belongs to a specific export. Never apply the failed-file
+    // selection from a later job to an earlier Activity row.
+    @ObservationIgnored private var lastExport: UUID?
+    @ObservationIgnored weak var panel: NSWindow?
+    private(set) var activityReview: UUID?
     var canRetry: Bool { !failedFiles.isEmpty && !job.running }
 
     var outputCount: String {
@@ -98,6 +103,9 @@ import UniformTypeIdentifiers
         self.folder = bookmark == nil ? folder : nil
         settings = Dictionary(uniqueKeysWithValues: AudioEncoding.allCases.map { ($0, .defaults(for: $0, in: defaults)) })
         deliverySpecifications = Dictionary(uniqueKeysWithValues: AudioEncoding.allCases.map { ($0, .saved(for: $0, in: defaults)) })
+        job.document = sourceNavigation?.document
+        job.title = "Export Audio"
+        job.category = .export
         if let initialInterval { interval = initialInterval }
         else if initial == .marked { interval = ExportInterval(time: .brackets) }
         if let bookmark {
@@ -236,6 +244,7 @@ import UniformTypeIdentifiers
     }
 
     func close() {
+        lastExport = nil
         previewPlayback.stop()
         reviewTask?.cancel()
         folderTask?.cancel()
@@ -264,10 +273,20 @@ import UniformTypeIdentifiers
         panel.allowedContentTypes = [UTType(filenameExtension: file.settings.encoding.fileExtension) ?? .data]
         panel.isExtensionHidden = false
         let specifications = verifyExportedFiles ? deliverySpecifications : nil
-        panel.begin { response in
+        panel.begin { [self] response in
             guard response == .OK, let url = panel.url, !self.job.running else { return }
+            let id = UUID()
+            self.lastExport = id
             self.clearVerification()
-            self.job.run(count: 1, defaults: self.defaults) { work in
+            self.job.run(count: 1, defaults: self.defaults, destination: url,
+                         recovery: "Choose the destination again. Check the existing file before replacing it.",
+                         retryTitle: "Choose Destination…", retry: { [weak owner = self] in
+                guard let self = owner, self.lastExport == id, !self.job.running, !self.retrying, self.singleFileEncoderIssue == nil,
+                      case .success(let current) = self.plan, current.files.count == 1 else { return false }
+                self.panel?.makeKeyAndOrderFront(nil)
+                self.chooseSingleFile()
+                return true
+            }) { work in
                 defer { self.endExport() }
                 work.activity = url.lastPathComponent
                 let output = try await ExportWriter.writeSingle(plan, to: url)
@@ -284,9 +303,20 @@ import UniformTypeIdentifiers
         guard !job.running, let folder, let review, review.canWrite, approved == review.replacements, case .success(let plan) = plan else { return }
         previewPlayback.stop()
         clearVerification()
+        let id = UUID()
+        lastExport = id
         let policy = collision
         let specifications = verifyExportedFiles ? deliverySpecifications : nil
-        job.run(count: plan.files.count, defaults: defaults) { work in
+        job.run(count: plan.files.count, defaults: defaults, destination: folder,
+                recovery: "Review the failed outputs or check the destination again. Confirm any replacements in Export Audio.",
+                retryTitle: "Review Export", retry: { [weak self] in
+            guard let self, self.lastExport == id, !self.job.running, self.panel?.attachedSheet == nil else { return false }
+            if self.canRetry { self.reviewFailedOutputs() }
+            else { self.refreshReview() }
+            self.activityReview = id
+            self.panel?.makeKeyAndOrderFront(nil)
+            return true
+        }) { work in
             defer {
                 // Archive the actual publication decisions for review. A
                 // failed transaction still needs a new directory inspection.
@@ -317,6 +347,7 @@ import UniformTypeIdentifiers
                     self.protectedFiles.insert(identity)
                 }
             }
+            if !self.failedFiles.isEmpty { work.needsReview(self.reviewMessage) }
             self.retrying = false
             self.applyingSetup = true
             self.answers = [:]
@@ -362,9 +393,11 @@ import UniformTypeIdentifiers
                 verificationMessage = reviewed == 0 ? "All exported files passed the checks."
                     : "\(reviewed.formatted()) of \(written.count.formatted()) exported files need review."
             }
+            if reviewed > 0 { work.needsReview(verificationMessage) }
         } catch {
             let checked = verificationResults.count
             verificationMessage = "Verification stopped after \(checked.formatted()) of \(written.count.formatted()) files. The exported files are still available."
+            work.needsReview(verificationMessage)
         }
     }
 }

@@ -183,6 +183,11 @@ import Testing
         let timeline = try project(in: defaults)
         let track = try #require(timeline.project.tracks.first)
         timeline.playbackPeakHold.update(.init(tracks: [track.id: 1.2], master: [1.05, 0.5], trackOverloads: [track.id], masterOverloads: [0]), at: 1, profiles: .init())
+        // This fixture is stopped. Match TimelineSession.halt so the held
+        // peak remains visible without reporting an overload on silence.
+        timeline.playbackPeakHold.stop()
+        #expect(timeline.playbackPeakHold.master[0]?.clipped == true)
+        #expect(timeline.playbackPeakHold.live.masterOverloads.isEmpty)
         defer { editor.close(); timeline.close() }
 
         try await inspect(EditorView(session: editor).defaultAppStorage(defaults), name: "large-waveform") { content in

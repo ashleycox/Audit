@@ -370,12 +370,14 @@ extension WaveformMarkerWorkflowTests {
         let clip = try AudioClip(samples: [[0, 0.11, 0.09, 0, 0.15, 0, 0, 0, 0.2, 0, 0], Array(repeating: 0.5, count: 11)], sampleRate: 1_000)
         let options = DetectionOptions(threshold: -20, minimum: 0.004, gap: 0.002, leading: 0.002,
                                        trailing: 0.001, hysteresis: 3, channels: .one)
-        let runs = try await SoundSearch.matches(in: clip, range: 0..<11, channels: [0, 1], options: options, quiet: false)
-        #expect(runs == [0..<6])
+        let query = PassageQuery(range: 0..<11, channels: [0, 1], options: options, quiet: false)
+        let runs = try await query.search(clip, from: 0)
+        #expect(runs.page == [0..<6] && runs.count == 1)
         var all = options
         all.channels = .all
-        let quiet = try await SoundSearch.matches(in: clip, range: 0..<11, channels: [0, 1], options: all, quiet: true)
-        #expect(quiet.isEmpty)
+        let silence = PassageQuery(range: 0..<11, channels: [0, 1], options: all, quiet: true)
+        let quiet = try await silence.search(clip, from: 0)
+        #expect(quiet.count == 0 && quiet.page.isEmpty)
     }
 
     @MainActor @Test func findingSilenceCanBeHeardAndCancelledWithoutMovingAnything() async throws {
@@ -393,7 +395,7 @@ extension WaveformMarkerWorkflowTests {
         review.settings.channels = .one
         review.search()
         await review.task?.value
-        #expect(review.matches == [1..<3, 5..<8])
+        #expect(review.results?.page == [1..<3, 5..<8])
         #expect(review.current == 5..<8)
         review.step(-1)
         review.listen()
@@ -420,5 +422,143 @@ extension WaveformMarkerWorkflowTests {
         DetectionTool.find.store(find, in: defaults)
         #expect(DetectionTool.markers.options(defaults).threshold == -33)
         #expect(DetectionTool.markers.options(defaults).channels == .all)
+    }
+
+    @Test func virtualSilenceKeepsExactSearchBoundariesAcrossADayOfAudio() async throws {
+        let end = 48_000 * 60 * 60 * 24
+        let silence = try AudioClip.silence(frames: end, sampleRate: 48_000, channels: 2)
+        let signal = try AudioClip(samples: [[0, 0], [1, 1]], sampleRate: 48_000)
+        var clip = try silence.replacing(3..<5, with: signal)
+        clip = try clip.replacing(6..<8, with: signal)
+        clip = try clip.replacing((end - 5)..<(end - 3), with: signal)
+        let bounds = 1..<(end - 1)
+        let notes = PassageQuery(range: bounds, channels: [1],
+            options: DetectionOptions(gap: 2.0 / 48_000), quiet: false)
+        let pauses = PassageQuery(range: bounds, channels: [1], options: DetectionOptions(), quiet: true)
+        let heard = try await notes.search(clip, from: 8)
+        #expect(heard.initialIndex == 1)
+        #expect(heard.page == [3..<8, (end - 5)..<(end - 3)])
+        let quiet = try await pauses.search(clip, from: 0)
+        #expect(quiet.page == [1..<3, 5..<6, 8..<(end - 5), (end - 3)..<(end - 1)])
+    }
+
+    @Test func denseMatchesKeepOnePageAndRebuildPaddedEdgesExactly() async throws {
+        let capacity = PassageIndex.pageSize
+        let count = 64 * capacity + 3
+        let samples = (0..<count * 4).map { [Float(0.5), 0.2, 0, 0][$0 % 4] }
+        let clip = try AudioClip(samples: [samples], sampleRate: 1_000)
+        // The second sample only qualifies under hysteresis. Each page
+        // must include it and padding beyond that page's raw scan bounds.
+        let options = DetectionOptions(threshold: -12, minimum: 0.002, leading: 0.003, trailing: 0.003, hysteresis: 6)
+        let query = PassageQuery(range: 0..<samples.count, channels: [0], options: options, quiet: false)
+        let middle = try await query.search(clip, from: 4 * capacity + 1)
+        #expect(middle.count == count && middle.initialIndex == capacity)
+        #expect(middle.page.count == capacity && middle.match(at: capacity - 1) == nil)
+        let earlier = try await middle.loading(capacity - 1, in: clip)
+        #expect(earlier.match(at: capacity - 1) == (4 * capacity - 7)..<(4 * capacity + 1))
+        let later = try await earlier.loading(capacity, in: clip)
+        #expect(later.match(at: capacity) == (4 * capacity - 3)..<(4 * capacity + 5))
+        let last = try await middle.loading(count - 1, in: clip)
+        #expect(last.page.count == 3 && last.match(at: count - 1) == (samples.count - 7)..<samples.count)
+    }
+
+    @Test func automaticMarkersMergePaddedStartsAndPreserveOriginalNamesAcrossPages() async throws {
+        let count = PassageIndex.pageSize + 3
+        let samples = (0..<count * 2).map { Float($0.isMultiple(of: 2) ? 0.5 : 0) }
+        var clip = try AudioClip(samples: [samples], sampleRate: 1_000)
+        let existing: [AudioClip.Cue] = [.init(frame: 0, name: "Opening"), .init(frame: 3, name: "Note"),
+                                         .init(frame: clip.frameCount, name: "End")]
+        clip.cuePoints = existing
+        let options = DetectionOptions(leading: 0.002)
+        let query = PassageQuery(range: 0..<samples.count, channels: [0], options: options, quiet: false)
+        let index = try await query.search(clip, from: 0)
+        let proposed = try await index.addingMarkers(to: clip)
+        #expect(index.newMarkers == count - 2)
+        #expect(proposed.count == existing.count + index.newMarkers)
+        #expect(proposed.filter { !$0.name.isEmpty } == existing)
+        #expect(proposed.map(\.frame) == (Array(stride(from: 0, to: clip.frameCount - 2, by: 2)) + [3, clip.frameCount]).sorted())
+        #expect(clip.cuePoints == existing)
+    }
+
+    @MainActor @Test func changedSearchCriteriaReconsiderTheSamePlayheadEvenAfterARepeatedMatch() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let source = try AudioClip(samples: [[0.25, 0, 0.8, 0], [0.5, 0, 0.6, 0]], sampleRate: 1_000)
+        let session = EditorSession(clip: source, displayName: "audit-demo.wav",
+            speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }), defaults: defaults)
+        defer { session.close(); defaults.removePersistentDomain(forName: domain) }
+        func search(_ options: DetectionOptions) async -> PassageReview {
+            let review = PassageReview(session: session, tool: .find, player: SilentPlayback())
+            review.settings = options
+            review.search()
+            await review.task?.value
+            return review
+        }
+        var settings = DetectionOptions(leading: 0.002)
+        let first = await search(settings)
+        first.apply()
+        #expect(first.current == 0..<1)
+        let repeated = await search(settings)
+        #expect(repeated.index == 1 && repeated.current == 0..<3)
+        settings.threshold = -20
+        let changed = await search(settings)
+        #expect(changed.current == 0..<1)
+        changed.apply()
+        session.setChannelScope([1])
+        let channel = await search(settings)
+        #expect(channel.current == 0..<1)
+        #expect(session.position == 0)
+    }
+
+    @MainActor @Test func cancellingAPageLoadLeavesTheCurrentMatchAvailable() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        let boundary = 2 * PassageIndex.pageSize
+        let samples = (0..<(boundary + 4)).map { Float($0.isMultiple(of: 2) ? 0.5 : 0) }
+        let source = try AudioClip(samples: [samples], sampleRate: 1_000)
+        let session = EditorSession(clip: source, displayName: "audit-demo.wav",
+            speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }), defaults: defaults)
+        defer { session.close(); defaults.removePersistentDomain(forName: domain) }
+        session.seek(to: boundary)
+        let review = PassageReview(session: session, tool: .find, player: SilentPlayback())
+        review.search()
+        await review.task?.value
+        try #require(review.current == boundary..<(boundary + 1))
+        review.step(-1)
+        let loading = try #require(review.task)
+        #expect(!review.canStep(-1) && !review.canApply && !review.canListen)
+        review.stop()
+        await loading.value
+        #expect(review.current == boundary..<(boundary + 1) && review.canApply)
+        review.step(-1)
+        await review.task?.value
+        #expect(review.current == (boundary - 2)..<(boundary - 1))
+        session.documentAllowsEdits = { false }
+        #expect(!review.canStep(1) && !review.canApply && !review.canListen)
+        review.step(1)
+        #expect(review.current == (boundary - 2)..<(boundary - 1))
+        #expect(session.position == boundary)
+    }
+
+    @MainActor @Test func addMarkersAppliesTheReviewedCountWithoutChangingTheBrackets() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        var source = try AudioClip(samples: [[0.5, 0, 0.25, 0, 0.75, 0, 0.5]], sampleRate: 1_000)
+        source.cuePoints = [.init(frame: 4, name: "Phrase")]
+        let session = EditorSession(clip: source, displayName: "audit-demo.wav",
+            speech: EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in }), defaults: defaults)
+        defer { session.close(); defaults.removePersistentDomain(forName: domain) }
+        session.select(1..<6)
+        let review = PassageReview(session: session, tool: .markers, player: SilentPlayback())
+        review.settings.gap = 0
+        review.search()
+        await review.task?.value
+        try #require(review.canApply && review.results?.newMarkers == 1)
+        #expect(session.clip.cuePoints == source.cuePoints)
+        review.apply()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while session.processing && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(!session.processing && session.selection == 1..<6)
+        #expect(session.cues == [2, 4] && session.clip.cuePoints.last == source.cuePoints.first)
     }
 }

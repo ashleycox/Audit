@@ -66,19 +66,24 @@ enum EffectWindows {
 
 struct EffectEditor: View {
     let effect: EffectDefinition
+    private let openedPreset: String?
     let editor: EditorSession
     let dismiss: () -> Void
     @State private var values: [String: Double]
     @State private var presets: [String: [String: Double]]
     @State private var presetName = ""
+    @State private var presetProblem: String?
     @State private var audition: EffectAudition
 
     init(effect: EffectDefinition, editor: EditorSession, named: String?, audition: EffectAudition? = nil, dismiss: @escaping () -> Void) {
         _audition = State(initialValue: audition ?? EffectAudition(defaults: editor.defaults))
         self.effect = effect; self.editor = editor; self.dismiss = dismiss
-        let user = EffectPresetStore.userPresets(for: effect, defaults: editor.defaults)
+        openedPreset = named
+        let user = ProjectEffectLibrary.presets(effect, in: editor.defaults)
         let selected = named.flatMap { user[$0] ?? EffectPresetStore.factory(for: effect)[$0] }
-        _values = State(initialValue: EffectPreferences.initial(effect, channels: editor.selectedChannels.count, named: named, defaults: editor.defaults))
+        _presetProblem = State(initialValue: ProjectEffectLibrary.issue(effect, in: editor.defaults, named: named))
+        _values = State(initialValue: ProjectEffectLibrary.initial(effect, channels: editor.selectedChannels.count,
+                                                                  named: named, in: editor.defaults))
         _presetName = State(initialValue: selected == nil ? "" : named ?? "")
         _presets = State(initialValue: user)
     }
@@ -100,7 +105,7 @@ struct EffectEditor: View {
     // Check every target channel count in a project, since tracks may have different
     // layouts. Clipboard and format constraints also gate application.
     private var valid: Bool {
-        !editor.isBusy && !editor.selection.isEmpty &&
+        presetProblem == nil && !editor.isBusy && !editor.selection.isEmpty &&
             (editor.projectTarget?.channelCounts ?? [editor.selectedChannels.count]).allSatisfy { effect.accepts(values, channels: $0) } &&
             filterFormatIssue == nil &&
             (!effect.requiresClipboard(values) || (EditorSession.clipboard?.frameCount ?? 0) > 0)
@@ -151,7 +156,10 @@ struct EffectEditor: View {
                 Label((EditorSession.clipboard?.frameCount ?? 0) == 0 ? "Copy a reference recording before applying this effect." : "Using the audio clipboard",
                       systemImage: "waveform")
             }
-            if !effect.parameters(for: editor.selectedChannels.count).isEmpty {
+            if let presetProblem {
+                EffectDependencyWarning(text: presetProblem)
+            }
+            if presetProblem != nil || !effect.parameters(for: editor.selectedChannels.count).isEmpty {
                 presetControls
                 parameterControls
             }
@@ -176,6 +184,12 @@ struct EffectEditor: View {
                 Button("Apply to Audio") {
                     audition.stop()
                     let settings = values, noise = effect.requiresClipboard(values) ? EditorSession.clipboard : nil, channels = editor.selectedChannels, sourceCount = editor.clip.channelCount
+                    // A toolbar choice can bypass the Presets menu. Save
+                    // the chosen definition separately from later tweaks.
+                    if let openedPreset, openedPreset == presetName, ProjectPreferences.owner(of: editor.defaults) != nil,
+                       let original = presets[openedPreset] ?? EffectPresetStore.factory(for: effect)[openedPreset] {
+                        ProjectEffectLibrary.savePreset(original, named: openedPreset, for: effect, in: editor.defaults)
+                    }
                     editor.defaults.set(settings, forKey: "effect.last." + effect.title)
                     editor.process(name: effect.title) { input in
                         let profile = try await ChannelEditing.profile(noise, channels: channels, sourceCount: sourceCount)
@@ -224,15 +238,15 @@ struct EffectEditor: View {
             }
             TextField("Preset name", text: $presetName)
             Button("Save Preset") {
-                presets[name] = values
+                ProjectEffectLibrary.savePreset(values, named: name, for: effect, in: editor.defaults)
+                presets = ProjectEffectLibrary.presets(effect, in: editor.defaults)
                 presetName = name
-                savePresets()
-            }.disabled(!effect.accepts(values, channels: editor.selectedChannels.count) || name.isEmpty || name == "Default")
+            }.disabled(presetProblem != nil || !effect.accepts(values, channels: editor.selectedChannels.count) || name.isEmpty || name == "Default")
             Button("Remove Preset", systemImage: "minus") {
-                presets.removeValue(forKey: name)
+                ProjectEffectLibrary.savePreset(nil, named: name, for: effect, in: editor.defaults)
+                presets = ProjectEffectLibrary.presets(effect, in: editor.defaults)
                 presetName = ""
-                savePresets()
-            }.labelStyle(.iconOnly).disabled(presets[name] == nil)
+            }.labelStyle(.iconOnly).disabled(ProjectEffectLibrary.writable(effect, in: editor.defaults)[name] == nil)
         }
     }
 
@@ -302,11 +316,17 @@ struct EffectEditor: View {
     // Merge the preset over defaults for controls introduced after it was saved, and refresh
     // the audition if one is already running.
     private func recall(name: String, settings: [String: Double]) {
+        guard effect.accepts(settings, channels: editor.selectedChannels.count) else {
+            presetProblem = "Preset “\(name)” is incompatible. Choose another preset or reset the parameters."
+            return
+        }
+        presetProblem = nil
         values = effect.defaults(channels: editor.selectedChannels.count).merging(settings) { _, saved in saved }
         presetName = name
+        if !name.isEmpty, ProjectPreferences.owner(of: editor.defaults) != nil {
+            ProjectEffectLibrary.savePreset(settings, named: name, for: effect, in: editor.defaults)
+        }
     }
-
-    private func savePresets() { editor.defaults.set(presets, forKey: "effect.presets." + effect.title) }
 
     private func measureComparison() -> PreviewMeasurementView.Work {
         let settings = values, definition = effect, channels = editor.selectedChannels, count = editor.clip.channelCount
@@ -330,5 +350,20 @@ struct EffectEditor: View {
             let profile = try await ChannelEditing.profile(noise, channels: channels, sourceCount: count)
             return try await definition.render(input, values: settings, clipboard: profile)
         }
+    }
+}
+
+/// Retain the system text colour for contrast in both appearances. The
+/// symbol and the wording convey the warning independently of its colour.
+struct EffectDependencyWarning: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

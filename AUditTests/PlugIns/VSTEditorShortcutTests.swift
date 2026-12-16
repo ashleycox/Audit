@@ -1,4 +1,6 @@
-import Foundation
+import AppKit
+import AVFAudio
+import AudioToolbox
 import Testing
 @testable import AUdit
 
@@ -61,5 +63,99 @@ import Testing
         #expect(bindings.contains { $0.key == voiceOver.key && $0.modifiers == voiceOver.modifiers.rawValue && $0.availableDuringTextEntry })
         #expect(bindings.contains { $0.key == "d" && !$0.availableDuringTextEntry && !$0.isUnmodifiedSymbol })
         #expect(bindings.contains { $0.key == "/" && !$0.availableDuringTextEntry && $0.isUnmodifiedSymbol })
+    }
+
+    @Test func popupWindowCommandsInheritTheDocumentBindings() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ShortcutStore(defaults: defaults)
+        let command = EditorCommand.returnToDocument
+        let controls = [VSTEditorShortcuts.Control(name: command.title, actions: ["Choose"])]
+        let bindings = VSTEditorShortcuts.bindings(for: controls, classID: "fixture", store: store)
+        #expect(bindings.count == 1 && bindings.first?.key == "f8")
+        #expect(bindings.first?.modifiers == ShortcutChord("f8", .option).modifiers.rawValue)
+    }
+
+    @Test func reopeningTheSameInsertCannotReplayAnOldWindowPlacement() throws {
+        let registry = RelatedDocumentWindows()
+        let owner = SoundDocument()
+        let other = SoundDocument()
+        defer { owner.close(); other.close() }
+        owner.fileURL = URL(fileURLWithPath: "/Sessions/Music/audit-demo.wav")
+        other.fileURL = URL(fileURLWithPath: "/Sessions/Interview/audit-demo.wav")
+        let link = try #require(HostedEditorWindow(owner))
+        let sibling = try #require(HostedEditorWindow(other))
+        func report(_ id: UUID = UUID()) -> HostedEditorWindow.Report {
+            .init(instance: id, x: 200, y: 100, width: 560, height: 380, requestID: nil, command: nil)
+        }
+        let first = report()
+        let second = report()
+        _ = sibling.receive(second, registry: registry)
+        let initial = try #require(link.receive(first, registry: registry))
+        #expect(initial.document.contains("Music") && !initial.document.contains("/"))
+        #expect(registry.hosted(by: owner).count == 1)
+        let screen = NSRect(x: -1440, y: 60, width: 1440, height: 840)
+        registry.arrange([], hosted: registry.hosted(by: owner), within: screen)
+        let positioned = try #require(link.receive(first, registry: registry))
+        #expect(positioned.front && positioned.action != nil)
+        let frame = NSRect(x: try #require(positioned.x), y: try #require(positioned.y), width: first.width, height: first.height)
+        #expect(screen.contains(frame))
+        let independent = try #require(sibling.receive(second, registry: registry))
+        #expect(independent.action == nil && !independent.front)
+        let reopened = try #require(link.receive(report(), registry: registry))
+        #expect(reopened.action == nil && reopened.x == nil && !reopened.front && !reopened.close)
+        link.detach()
+        #expect(registry.hosted(by: owner).isEmpty)
+    }
+
+    @Test func hostedWindowReportsRoundTripAndRejectInvalidGeometry() async throws {
+        let owner = SoundDocument()
+        defer { owner.close() }
+        let link = try #require(HostedEditorWindow(owner))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var files = HostedEditorFiles(state: url)
+        defer { files.remove() }
+        let id = UUID()
+        let report = HostedEditorWindow.Report(instance: id, x: 100, y: 125, width: 320, height: 420,
+                                               requestID: UUID(), command: EditorCommand.deleteSelection.rawValue)
+        try JSONEncoder().encode(report).write(to: files.status)
+        await files.update(link)
+        let data = try Data(contentsOf: files.response)
+        let reply = try JSONDecoder().decode(HostedEditorWindow.Presentation.self, from: data)
+        #expect(reply.instance == id && reply.document == owner.displayName)
+        #expect(!reply.close && !reply.front)
+        let malformed = HostedEditorWindow.Report(instance: id, x: 0, y: 0, width: -1, height: 100,
+                                                 requestID: nil, command: nil)
+        try JSONEncoder().encode(malformed).write(to: files.status)
+        await files.update(link)
+        #expect(link.instance == nil && RelatedDocumentWindows.shared.hosted(by: owner).isEmpty)
+        link.close()
+        #expect(link.receive(report)?.close == true)
+    }
+}
+
+@MainActor struct AudioUnitWindowOwnershipTests {
+    @Test func parameterWindowsShowTheDocumentWithoutRenamingTheShortcutScope() async throws {
+        let owner = SoundDocument()
+        owner.fileURL = URL(fileURLWithPath: "/Sessions/Reading/audit-demo.wav")
+        defer { owner.close() }
+        let desc = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_HighPassFilter,
+                                             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+        let unit = try await AVAudioUnit.instantiate(with: desc, options: [.loadOutOfProcess])
+        let window = PluginWindows.audioUnitWindow(unit.auAudioUnit, custom: nil, title: "High-pass Filter", owner: owner)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        #expect(window.title.contains("audit-demo") && !window.title.contains("/"))
+        #expect(InterfaceShortcuts().context(for: window) == "High-pass Filter")
+        #expect(RelatedDocumentWindows.shared.document(for: window) === owner)
+        #expect(window.collectionBehavior.contains(.fullScreenAuxiliary))
+        for (width, appearance) in [(420, NSAppearance.Name.aqua), (640, .darkAqua)] {
+            window.setContentSize(.init(width: width, height: 240))
+            await Task.yield()
+            window.contentView?.layoutSubtreeIfNeeded()
+            try captureQualityWindow(window, name: "audio-unit-window-\(width)", appearance: appearance, includesTitlebar: true)
+        }
+        #expect(!window.isVisible)
     }
 }

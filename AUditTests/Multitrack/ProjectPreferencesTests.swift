@@ -325,7 +325,7 @@ extension ProjectPreferencesTests {
     @Test func nativeApplicationDomainInheritance() throws {
         // Probe a disposable, unregistered key in the actual host domain. A
         // named test suite alone cannot exercise Foundation's own-bundle path.
-        let key = "plugin.editor." + UUID().uuidString
+        let key = "plugin.editor.vst3." + UUID().uuidString
         let defaults = UserDefaults.standard
         defer { defaults.removeObject(forKey: key) }
         defaults.set("parameters", forKey: key)
@@ -637,5 +637,300 @@ extension ProjectPreferencesTests {
         #expect(!prefs.defaults.bool(forKey: ProjectListeningPreview.preferenceKey))
         #expect(reopened.defaults.bool(forKey: ProjectListeningPreview.preferenceKey))
         #expect(app.object(forKey: ProjectListeningPreview.preferenceKey) == nil)
+    }
+}
+
+extension ProjectPreferencesTests {
+    /// Populate the real storage domain once, to detect both a missing key
+    /// and one whose writer collides with a neighbouring setting. The second
+    /// project has the same parent but never receives an explicit value.
+    @Test func everyProjectSettingRoundTripsWithoutLeakingToItsSibling() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let first = ProjectPreferences(application: app, suite: suite)
+        let second = ProjectPreferences(application: app, suite: suite)
+        let entries = SettingEntry.catalogue(in: app)
+        let schema = ProjectPreferenceSchema(entries)
+        var factories = [String: Any]()
+        for entry in entries where entry.encoder == nil {
+            if ProjectPreferenceSchema.shared.contains(entry.key) {
+                #expect(schema.rules[entry.key] == nil)
+                continue
+            }
+            #expect(schema.rules[entry.key] != nil, "Missing rule for \(entry.key)")
+            if let factory = entry.factory {
+                #expect(schema.accepts(entry.key, value: factory), "Invalid factory value for \(entry.key)")
+                factories[entry.key] = factory
+            }
+        }
+        app.setPersistentDomain(factories, forName: suite)
+        var overrides = try payloadFixtures()
+        // Both kinds of dynamic plug-in IDs must work even on a computer
+        // that has never discovered or installed the component.
+        overrides["plugin.editor.100.200.300"] = "parameters"
+        overrides["plugin.editor.vst3.ABCDEF0123456789"] = "vendor"
+        for (key, rule) in schema.rules {
+            if overrides[key] != nil { continue }
+            let current = factories[key] as? NSObject
+            switch rule {
+            case .flag:
+                overrides[key] = !((current as? Bool) ?? false)
+            case .number(let range, _):
+                let candidates = [0, 1, 2, 5, 10, range.lowerBound, range.upperBound]
+                overrides[key] = candidates.first { range.contains($0) && current?.isEqual($0) != true }
+            case .numbers(let choices):
+                overrides[key] = choices.sorted().first { current?.isEqual($0) != true }
+            case .choices(let choices):
+                overrides[key] = choices.sorted().first { current?.isEqual($0) != true }
+            case .string:
+                let candidates = ["factory", "cut", "time,track,cue,channel", "de", "Interview", "0.25", "1200", "123",
+                                  "1 0.1@180", "20@-4 2000@0", "-6", "10000000-0000-0000-0000-000000000000"]
+                overrides[key] = candidates.first { current?.isEqual($0) != true && rule.accepts($0) }
+            case .parameters(let effect):
+                overrides[key] = effect.defaults(channels: 2)
+            case .presets(let effect):
+                overrides[key] = ["Interview": effect.defaults(channels: 2)]
+            case .data:
+                Issue.record("Missing payload fixture for \(key)")
+            }
+        }
+        for key in schema.rules.keys {
+            let sample = try #require(overrides[key], "Missing sample for \(key)")
+            #expect(schema.accepts(key, value: sample), "Rejected sample for \(key)")
+            #expect((factories[key] as? NSObject)?.isEqual(sample) != true, "Not an override for \(key)")
+        }
+        var archive: Data?
+        first.changed = { archive = $0 }
+        first.replaceValues(overrides)
+        let data = try #require(archive)
+        let raw = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let remoteSuite = UUID().uuidString
+        let remote = try #require(UserDefaults(suiteName: remoteSuite))
+        defer { remote.removePersistentDomain(forName: remoteSuite) }
+        remote.setPersistentDomain(factories, forName: remoteSuite)
+        let reopened = ProjectPreferences(application: remote, suite: remoteSuite)
+        reopened.load(data)
+        let saved = reopened.explicitValues
+        for (key, value) in overrides {
+            #expect(first.overrides(key: key) && reopened.overrides(key: key), "Lost \(key)")
+            #expect(!second.overrides(key: key), "Sibling pinned \(key)")
+            if let factory = factories[key] {
+                #expect((second.defaults.object(forKey: key) as? NSObject)?.isEqual(factory) == true, "Changed sibling \(key)")
+            } else { #expect(second.defaults.object(forKey: key) == nil, "Inherited \(key) unexpectedly") }
+            if ProjectPreferenceSchema.folders.contains(key) {
+                #expect((raw[key] as? String).flatMap(UUID.init(uuidString:)) != nil)
+                #expect(reopened.needsLocalFolder(key))
+                let bookmark = try #require(value as? Data)
+                #expect(data.range(of: bookmark) == nil)
+            } else {
+                #expect((raw[key] as? NSObject)?.isEqual(value) == true, "Unexpected package value for \(key)")
+                #expect((saved[key] as? NSObject)?.isEqual(value) == true, "Unexpected override for \(key)")
+                #expect((reopened.defaults.object(forKey: key) as? NSObject)?.isEqual(value) == true, "Wrong effective value for \(key)")
+            }
+        }
+        #expect(second.explicitValues.isEmpty)
+    }
+
+    private func payloadFixtures() throws -> [String: Any] {
+        let suite = UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let encoder = JSONEncoder()
+        var values: [String: Any] = [:]
+        for key in ProjectPreferenceSchema.folders { values[key] = Data(("Local test bookmark for " + key).utf8) }
+        let role = EquipmentRole(id: UUID(), name: "Desk", kind: .input, channels: 1)
+        values[EquipmentRole.libraryKey] = try encoder.encode([role])
+        let route = RecordingRoute(source: .role(role.id), firstChannel: 0, channels: 1)
+        for key in ["recordingInput", "dictationInput", "projectRecordingInput"] { values[key] = try encoder.encode(route) }
+        var library = QuickRecordingPresets(in: store)
+        try library.save(.init(name: "Interview", route: route, rate: 48_000), editing: false, in: store)
+        values[QuickRecordingPresets.libraryKey] = store.data(forKey: QuickRecordingPresets.libraryKey)
+        values[WaveformWindowLayout.toolbar] = try encoder.encode(["play", "stop"])
+        values["documentLayouts"] = try encoder.encode(["Interview": WaveformWindowLayout(defaults: store)])
+        values["projectTemplates"] = try encoder.encode([ProjectTemplate(name: "Voice", project: TimelineProject())])
+        let chain = [BuiltInStep(title: EffectDefinition.basic(.gain).title, values: ["value": -7])]
+        values["builtInChains"] = try encoder.encode(["Speech": chain])
+        let list = SpeechGeneratorOptions.PunctuationList(rules: [.init(punctuation: "+", speakAs: "plus")])
+        values["generator.speech.list"] = try encoder.encode(list)
+        let preset = SpeechPunctuationPreset(id: UUID(), name: "Signs", rules: list.rules)
+        values[SpeechPunctuationPreset.storageKey] = try encoder.encode([preset])
+        values[SavedAnalysisRecipe.key] = try encoder.encode([SavedAnalysisRecipe(name: "Voice", value: .init(store))])
+        let audio = try AudioClip(samples: [[0, 0.5, 0]], sampleRate: 48_000)
+        let model = MultipleExportOptions(source: .waveform(audio, 0..<0, [0]), name: "audit-demo",
+                                          initial: .sound, folder: nil, defaults: store)
+        defer { model.close() }
+        values[ExportSetup.key] = try ExportSetup.encoded([ExportSetup(name: "Voice", options: model, verification: .always)])
+        for format in AudioEncoding.allCases {
+            let specification = DeliverySpecification(sampleRate: 48_000, maximumTruePeak: -1)
+            specification.save(for: format, in: store)
+            let key = DeliverySpecification.key(format)
+            values[key] = store.data(forKey: key)
+            var profile = ProjectEncoderOverrides(format: format)
+            var settings = EncoderSettings(encoding: format)
+            settings.includeTags = false
+            profile.record(settings, against: nil)
+            profile.write(to: &values)
+        }
+        return values
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func malformedAndLocalOnlyValuesNeverBecomeProjectOverrides() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let prefs = ProjectPreferences(application: app, suite: suite)
+        let invalidRoute = RecordingRoute(source: .system, firstChannel: Int.max, channels: 2)
+        let invalid: [String: Any] = [
+            "rewindSpeed": true, "sample.length": 0.5, "markerWidth": 20, "pausedWindMode": "unknown",
+            "showMeter": 1, "guide.playhead": "invalid", "pointer.dragThreshold": 10,
+            "defaults.tone.duration": "nan", "defaults.noise.spectrum": "50@1 10@1", "defaults.tone.level": "1100",
+            "detection.find.channels": "wrong", "analysis.dropoutMinimumMS": 0, "takeSplitSeconds": -100,
+            "recordingInput": try JSONEncoder().encode(invalidRoute), "projectTemplates": Data("bad".utf8),
+            "layout.toolbarItems": Data("bad".utf8), "builtInChains": Data("bad".utf8),
+            "plugin.editor.": "vendor", "plugin.editor.vst3./private": "parameters",
+            "effect.last.Change Volume": ["value": 1000.0], "effect.presets.Change Volume": ["Test": ["value": true]],
+            "lastSettingsPane": "effects", "shortcutLibrary.v1": Data("forbidden".utf8),
+            "NSWindow Frame Settings": "none", "nextVersion": ["foo": "bar"]
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: invalid.merging(["markerPreviewSeconds": 1.5]) { $1 },
+                                                     format: .binary, options: 0)
+        prefs.load(data)
+        #expect(prefs.explicitValues.keys.sorted() == ["markerPreviewSeconds"])
+        #expect(prefs.defaults.double(forKey: "markerPreviewSeconds") == 1.5)
+        for key in invalid.keys {
+            #expect(prefs.defaults.persistentDomain(forName: prefs.domain.name)?[key] == nil, "Activated \(key)")
+        }
+        prefs.replaceValues(invalid)
+        #expect(prefs.explicitValues.isEmpty)
+        #expect(prefs.defaults.persistentDomain(forName: prefs.domain.name)?.isEmpty != false)
+    }
+}
+
+extension ProjectPreferencesTests {
+    @Test func presetAndChainUseProjectValuesDespiteConflictingLibrariesOnAnotherMac() async throws {
+        let suite = UUID().uuidString
+        let shared = try #require(UserDefaults(suiteName: suite))
+        defer { shared.removePersistentDomain(forName: suite) }
+        let effect = EffectDefinition.basic(.gain)
+        let presets = "effect.presets." + effect.title, last = "effect.last." + effect.title
+        let choice = "effect.start." + effect.title, chains = ProjectEffectLibrary.chainsKey
+        let values = ["value": -6.020599913279624]
+        let steps = [BuiltInStep(title: effect.title, values: values)]
+        let unrelated = [BuiltInStep(title: effect.title, values: ["value": 1])]
+        shared.set(["Voice": values, "Unrelated": ["value": 7.0]], forKey: presets)
+        shared.set(["value": -8], forKey: last)
+        shared.set(try JSONEncoder().encode(["Speech": steps, "Unused": unrelated]), forKey: chains)
+        let project = ProjectPreferences(application: shared, suite: suite)
+        var snapshot: Data?
+        project.changed = { snapshot = $0 }
+        project.defaults.set("last", forKey: choice)
+        project.defaults.set("preset.Voice", forKey: choice)
+        ProjectEffectLibrary.saveChain(steps, named: "Speech", in: project.defaults)
+        let data = try #require(snapshot)
+        let package = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(package[ProjectEffectLibrary.manifestKey] != nil)
+        #expect(package[presets] as? ProjectEffectLibrary.Presets == ["Voice": values])
+        #expect(ProjectEffectLibrary.decoded(package[chains] as? Data) == ["Speech": steps])
+        for sameName in [true, false] {
+            let remoteSuite = UUID().uuidString
+            let remote = try #require(UserDefaults(suiteName: remoteSuite))
+            defer { remote.removePersistentDomain(forName: remoteSuite) }
+            if sameName {
+                remote.set(["Voice": ["value": 4.0], "Usable": ["value": -1]], forKey: presets)
+                remote.set(try JSONEncoder().encode(["Speech": unrelated, "Evening": unrelated]), forKey: chains)
+            }
+            let original = remote.persistentDomain(forName: remoteSuite) as NSDictionary?
+            let copy = ProjectPreferences(application: remote, suite: remoteSuite)
+            copy.load(data)
+            let defaults = copy.defaults
+            #expect(ProjectEffectLibrary.issue(effect, in: defaults) == nil)
+            #expect(ProjectEffectLibrary.initial(effect, channels: 1, in: defaults)["value"] == values["value"])
+            #expect(defaults.dictionary(forKey: last) as? [String: Double] == ["value": -8])
+            let chain = try #require(ProjectEffectLibrary.chains(in: defaults)["Speech"])
+            let input = try AudioClip(samples: [[0.5, -0.5, 0]], sampleRate: 8_000)
+            let output = try await EffectChainWindow.render(input, chain: chain, clipboard: nil)
+            #expect(output.interleaved(0..<3) == [0.25, -0.25, 0])
+            if sameName {
+                #expect(ProjectEffectLibrary.presets(effect, in: defaults)["Usable"] != nil)
+                #expect(ProjectEffectLibrary.chains(in: defaults)["Evening"] != nil)
+            }
+            ProjectEffectLibrary.saveChain(steps, named: "Evening", in: defaults)
+            ProjectEffectLibrary.savePreset(["value": -12], named: "Usable", for: effect, in: defaults)
+            #expect(original == remote.persistentDomain(forName: remoteSuite) as NSDictionary?)
+        }
+    }
+
+    @Test func missingDependencyPreventsPreviewAndApplicationUntilAnExplicitChoice() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let effect = EffectDefinition.basic(.gain)
+        let key = "effect.start." + effect.title
+        let prefs = ProjectPreferences(application: app, suite: suite)
+        let chain = [BuiltInStep(title: effect.title, values: ["value": -6])]
+        let incompatible = [BuiltInStep(title: "Unsupported processor", values: [:])]
+        let library = try JSONEncoder().encode(["Available": chain, "Programme": incompatible])
+        let values: [String: Any] = [key: "preset.Dialogue", ProjectEffectLibrary.chainsKey: library]
+        app.set(["Dialogue": ["value": 12.0]], forKey: "effect.presets." + effect.title)
+        app.set(try JSONEncoder().encode(["Programme": chain]), forKey: ProjectEffectLibrary.chainsKey)
+        prefs.load(try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0))
+        let defaults = prefs.defaults
+        #expect(ProjectEffectLibrary.issue(effect, in: defaults)?.contains("Dialogue") == true)
+        #expect(ProjectEffectLibrary.initial(effect, channels: 1, in: defaults)["value"] != 12)
+        #expect(ProjectEffectLibrary.missingChains(in: defaults) == ["Programme"])
+        #expect(ProjectEffectLibrary.chains(in: defaults) == ["Available": chain])
+        #expect(throws: (any Error).self) { try ProjectSettingTransfer.capture(prefs, panes: [.effects]) }
+        let clip = try AudioClip(samples: [[0, 0.25, -0.25]], sampleRate: 48_000)
+        let speech = EditorSpeech(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+        let editor = EditorSession(clip: clip, displayName: "audit-demo.wav", speech: speech, defaults: defaults, audio: SilentPlayback())
+        defer { editor.close() }
+        editor.select(0..<3)
+        let screen = EffectEditor(effect: effect, editor: editor, named: nil, audition: .init(player: SilentPlayback())) {}
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(screen))
+        panel.title = effect.title
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 540, height: 340))
+        try captureQualityWindow(panel, name: "preset-missing", appearance: .aqua)
+        let actions = InterfaceShortcuts().controls(in: panel)
+        for id in ["Apply", "effect.preview"] {
+            let target = ShortcutTarget(kind: "control", context: effect.title, name: id, action: "Activate")
+            let action = try #require(actions.first { $0.target == target })
+            #expect(!action.enabled && !action.perform())
+        }
+        #expect(editor.waveformRevision == 0)
+        panel.setContentSize(.init(width: 670, height: 530))
+        try captureQualityWindow(panel, name: "preset-missing-dark", appearance: .darkAqua)
+        try inspectEditSheet(ChainForm(editor: editor) {}, "chain-missing", 630, 525)
+        ProjectEffectLibrary.saveChain(chain, named: "Programme", in: defaults)
+        ProjectEffectLibrary.savePreset(["value": -9], named: "Dialogue", for: effect, in: defaults)
+        #expect(ProjectEffectLibrary.missingChains(in: defaults).isEmpty)
+        #expect(ProjectEffectLibrary.issue(effect, in: defaults) == nil)
+        #expect(ProjectEffectLibrary.initial(effect, channels: 1, in: defaults)["value"] == -9)
+    }
+
+    @Test func transferKeepsReceivingPresetWhenNamesCollide() throws {
+        let suite = UUID().uuidString
+        let app = try #require(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let effect = EffectDefinition.basic(.gain), name = "Dialogue"
+        let source = ProjectPreferences(application: app, suite: suite)
+        let recipient = ProjectPreferences(application: app, suite: suite)
+        let key = "effect.start." + effect.title
+        ProjectEffectLibrary.savePreset(["value": -9], named: name, for: effect, in: source.defaults)
+        source.defaults.set("preset." + name, forKey: key)
+        ProjectEffectLibrary.savePreset(["value": -3], named: name, for: effect, in: recipient.defaults)
+        let data = try ProjectSettingTransfer.capture(source, panes: [.effects])
+        for replacing in [false, true] {
+            try ProjectSettingTransfer.apply(data, to: recipient, panes: [.effects], replacing: replacing)
+            let library = ProjectEffectLibrary.presets(effect, in: recipient.defaults)
+            #expect(library.count == 2)
+            #expect(library[name] == ["value": -3])
+            #expect(ProjectEffectLibrary.initial(effect, channels: 1, in: recipient.defaults)["value"] == -9)
+            #expect(EffectPresetStore.userPresets(for: effect, defaults: app).isEmpty)
+        }
     }
 }

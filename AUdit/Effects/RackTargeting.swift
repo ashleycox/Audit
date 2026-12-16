@@ -36,7 +36,7 @@ extension RackEditor {
     var insertionRange: Range<Int> { insertEntire ? bounds : selection }
 
     func candidate(_ effect: EffectDefinition) -> RackStep {
-        let values = EffectPreferences.initial(effect, channels: channels.count, defaults: defaults)
+        let values = ProjectEffectLibrary.initial(effect, channels: channels.count, in: defaults)
         return RackStep(processor: .effect(.init(title: effect.title, values: values)),
                         ranges: [insertionRange], channels: channels.sorted())
     }
@@ -44,7 +44,11 @@ extension RackEditor {
     func add(_ processor: RackStep.Processor) {
         guard !plan.frozen, task == nil else { return }
         switch processor {
-        case .effect:
+        case .effect(let builtIn):
+            if let effect = EffectDefinition(title: builtIn.title), let issue = ProjectEffectLibrary.issue(effect, in: defaults) {
+                message = issue
+                return
+            }
             let step = RackStep(processor: processor, ranges: [insertionRange], channels: channels.sorted())
             guard valid(step) else { return }
             plan.steps.append(step)

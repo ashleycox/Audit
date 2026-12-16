@@ -110,7 +110,7 @@ struct EffectsRackView: View {
                     Menu("Add Effect") {
                         ForEach(EffectDefinition.all, id: \.title) { effect in
                             let step = model.candidate(effect)
-                            let issue = step.issue(rate: model.audio.sampleRate)
+                            let issue = ProjectEffectLibrary.issue(effect, in: model.defaults) ?? step.issue(rate: model.audio.sampleRate)
                             Button(issue.map { effect.title + " · " + $0 } ?? effect.title) {
                                 model.add(step.processor)
                             }.disabled(issue != nil)

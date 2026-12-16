@@ -56,3 +56,15 @@ struct ProjectEncoderOverrides: Codable, Sendable {
         dictionary[Self.key(values.encoding)] = fields.isEmpty ? nil : try? JSONEncoder().encode(self)
     }
 }
+
+extension ProjectEncoderOverrides {
+    /// A reset is reversible at field granularity. Restore a previous pin
+    /// even if its value matched the parent at the time of the reset.
+    mutating func restore(_ option: EncoderOption, from previous: Self?) {
+        if let previous, previous.fields.contains(option.id) {
+            pin(option, from: previous.values)
+        } else {
+            inherit(option)
+        }
+    }
+}

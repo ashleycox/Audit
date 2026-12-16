@@ -170,6 +170,9 @@ enum DocumentShareSource: Sendable {
         panel.isReleasedWhenClosed = false
         let name = document.fileURL?.deletingPathExtension().lastPathComponent ?? document.displayName ?? "Untitled"
         let job = ToolWork()
+        job.document = document
+        job.title = "Prepare Share"
+        job.category = .export
         panel.contentViewController = ShortcutSurface.hosting(PrepareShareView(source: source, name: name, job: job) { [weak panel] in
             if let panel { panel.sheetParent?.endSheet(panel) }
         })

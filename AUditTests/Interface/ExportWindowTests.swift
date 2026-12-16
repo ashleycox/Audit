@@ -548,6 +548,47 @@ extension ExportWindowTests {
         #expect(try AudioFiles.read(failed.url).channelCount == 1)
     }
 
+    @Test func activityReviewReopensFailedOutputsWithoutWritingAnotherFile() async throws {
+        let domain = UUID().uuidString, folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let document = SoundDocument()
+        defer {
+            ActivityLedger.shared.clear(ActivityLedger.shared.entries(for: document))
+            document.close()
+            defaults.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let clip = try AudioClip.silence(frames: 2400, sampleRate: 48_000, channels: 1)
+        let options = MultipleExportOptions(source: .waveform(clip, 0..<0, [0]), name: "audit-demo",
+                                            initial: .sound, folder: folder, defaults: defaults,
+                                            sourceNavigation: DeliverySourceNavigation(document: document))
+        let host = ShortcutSurface.hosting(MultipleExportView(options: options) {})
+        let panel = NSWindow(contentViewController: host)
+        panel.isReleasedWhenClosed = false
+        panel.setContentSize(.init(width: 660, height: 600))
+        defer { options.close(); panel.close() }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        options.selected = [.wave, .aiff]
+        options.verifyExportedFiles = true
+        options.saveDeliverySpecification(.init(channels: 2), for: .aiff)
+        await options.waitForReview()
+        options.start()
+        await options.job.operation?.value
+        let row = try #require(ActivityLedger.shared.entries(for: document).first)
+        #expect(row.state == .attention && row.outputs.count == 2 && row.canRetry)
+        let previous = try row.outputs.map { try AudioFiles.WrittenFileIdentity(at: $0) }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        row.retry()
+        await options.waitForReview()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let controls = InterfaceShortcuts().controls(in: panel)
+        #expect(controls.contains { $0.target.title.hasSuffix("Edit Options — Activate") })
+        #expect(options.retrying && options.review?.rows.count == 1 && !row.canRetry)
+        #expect(try row.outputs.map { try AudioFiles.WrittenFileIdentity(at: $0) } == previous)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
+    }
+
     @Test func exportReviewAndLivePreferenceExampleUseOnlySyntheticAudio() async throws {
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))

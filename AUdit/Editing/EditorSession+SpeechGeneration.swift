@@ -20,22 +20,17 @@ extension EditorSession {
             return
         }
         let source = clip, revision = waveformRevision, channels = selectedChannels, at = position
-        runSelectionJob { [weak self] in
-            do {
-                let speech = try await render()
-                let edit = try await Self.insertingSpeech(speech, into: source, at: at, channels: channels)
-                try Task.checkCancellation()
-                // A speech synthesis can outlive the edit that launched it. Revalidate the source
-                // clip and captured insertion context before committing.
-                guard let self, waveformRevision == revision, clip.cuePoints == source.cuePoints,
-                      documentAllowsEdits(), !dictation.active else {
-                    throw ToolFailure.problem("The document changed while generating speech. Try inserting again.")
-                }
-                change(to: edit.output, playhead: at, selected: edit.selected, name: "Generate Text to Speech", family: .insert)
-                completion(.success(()))
-            } catch {
-                completion(.failure(error))
+        runSelectionJob(title: "Generate Text to Speech", completion: completion) { [weak self] in
+            let speech = try await render()
+            let edit = try await Self.insertingSpeech(speech, into: source, at: at, channels: channels)
+            try Task.checkCancellation()
+            // A speech synthesis can outlive the edit that launched it. Revalidate the source
+            // clip and captured insertion context before committing.
+            guard let self, waveformRevision == revision, clip.cuePoints == source.cuePoints,
+                  documentAllowsEdits(), !dictation.active else {
+                throw ToolFailure.problem("The document changed while generating speech. Try inserting again.")
             }
+            change(to: edit.output, playhead: at, selected: edit.selected, name: "Generate Text to Speech", family: .insert)
         }
     }
 

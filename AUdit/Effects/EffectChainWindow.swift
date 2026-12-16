@@ -50,6 +50,7 @@ struct ChainForm: View {
     @State private var steps = [BuiltInStep]()
     @State private var selected: UUID?
     @State private var name = ""
+    @State private var missingChains: [String] = []
     @State private var presets = [String: [BuiltInStep]]()
     @State private var audition: EffectAudition
 
@@ -79,23 +80,39 @@ struct ChainForm: View {
             HStack {
                 Menu("Add Effect") {
                     ForEach(EffectDefinition.all.filter { effect in !effect.changesFormat && targetChannelCounts.allSatisfy { effect.supports(channels: $0) } }, id: \.title) { effect in
-                        Button(effect.title) {
-                            let step = BuiltInStep(title: effect.title, values: EffectPreferences.initial(effect, channels: editor.selectedChannels.count, defaults: editor.defaults))
-                            steps.append(step); selected = step.id
-                        }
+                        let issue = ProjectEffectLibrary.issue(effect, in: editor.defaults)
+                        Button(issue.map { effect.title + " · " + $0 } ?? effect.title) {
+                            let values = ProjectEffectLibrary.initial(effect, channels: editor.selectedChannels.count, in: editor.defaults)
+                            let step = BuiltInStep(title: effect.title, values: values)
+                            steps.append(step)
+                            selected = step.id
+                        }.disabled(issue != nil)
                     }
                 }
                 Menu("Presets") {
                     ForEach(presets.keys.sorted(), id: \.self) { key in
-                        Button(key) { steps = presets[key] ?? []; selected = steps.first?.id; name = key }
+                        Button(key) {
+                            guard let saved = presets[key] else { return }
+                            steps = saved
+                            selected = steps.first?.id
+                            name = key
+                            if ProjectPreferences.owner(of: editor.defaults) != nil {
+                                ProjectEffectLibrary.saveChain(saved, named: key, in: editor.defaults)
+                            }
+                        }
                     }
                 }.disabled(presets.isEmpty)
                 TextField("Chain name", text: $name)
                 Button("Save Preset") {
                     let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    presets[key] = steps
-                    if let data = try? JSONEncoder().encode(presets) { editor.defaults.set(data, forKey: "builtInChains") }
-                }.disabled(steps.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    ProjectEffectLibrary.saveChain(steps, named: key, in: editor.defaults)
+                    presets = ProjectEffectLibrary.chains(in: editor.defaults)
+                    missingChains = ProjectEffectLibrary.missingChains(in: editor.defaults)
+                }.disabled(!ProjectEffectLibrary.validChain(steps) || !ProjectPreferenceSchema.Rule.name(name))
+            }
+            if !missingChains.isEmpty {
+                EffectDependencyWarning(text: "Cannot load " + missingChains.joined(separator: ", ") +
+                                        ". Save a replacement chain or open the project in a compatible version.")
             }
             HSplitView {
                 List(selection: $selected) {
@@ -155,7 +172,8 @@ struct ChainForm: View {
             }
         }.padding(20).frame(minWidth: 570)
         .onAppear {
-            if let data = editor.defaults.data(forKey: "builtInChains"), let stored = try? JSONDecoder().decode([String:[BuiltInStep]].self, from: data) { presets = stored }
+            presets = ProjectEffectLibrary.chains(in: editor.defaults)
+            missingChains = ProjectEffectLibrary.missingChains(in: editor.defaults)
         }.onChange(of: steps) { _, _ in
             guard audition.mode != nil else { return }
             if active { listen(original: audition.mode == .original, refreshing: true) } else { audition.stop() }

@@ -305,8 +305,15 @@ extension EditorSettingsPresentationTests {
 
 extension EditorSettingsPresentationTests {
     @Test func independentProjectToolbarsRoundTripWithoutSynchronisingWindows() throws {
-        let windows = [NSWindow(), NSWindow()]
-        for window in windows { window.isReleasedWhenClosed = false }
+        // Give AppKit real document widths. A zero-width fixture cannot
+        // accommodate even the title margins of a unified toolbar.
+        let windows = [420, 1000].map { width in
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: width, height: 320),
+                                  styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            window.title = "audit-demo.audit"
+            window.isReleasedWhenClosed = false
+            return window
+        }
         defer { for window in windows { window.close() } }
         let bars = windows.map { DocumentToolbar(window: $0, waveform: false) }
         let first = try #require(windows[0].toolbar)

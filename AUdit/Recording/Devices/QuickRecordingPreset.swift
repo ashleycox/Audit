@@ -41,6 +41,19 @@ struct QuickRecordingPreset: Codable, Equatable, Identifiable, Sendable {
         var defaultID: UUID?
     }
 
+    /// A preset saved in a project must satisfy the same validation as a
+    /// newly saved preset. Never accept an automatically armed capture plan.
+    static func valid(_ data: Data) -> Bool {
+        guard let library = try? JSONDecoder().decode(Library.self, from: data) else { return false }
+        let ids = Set(library.entries.map(\.id))
+        guard ids.count == library.entries.count, library.defaultID.map(ids.contains) != false else { return false }
+        return library.entries.allSatisfy { preset in
+            !preset.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && DocumentDefaults.rates.contains(preset.rate)
+                && preset.route.validConfiguration
+                && (preset.suggestion == nil || (try? preset.suggestion?.plan.validate()) != nil)
+        }
+    }
+
     init(in defaults: UserDefaults) {
         guard let data = defaults.data(forKey: Self.libraryKey),
               let library = try? JSONDecoder().decode(Library.self, from: data) else { return }
@@ -55,8 +68,7 @@ struct QuickRecordingPreset: Codable, Equatable, Identifiable, Sendable {
         guard !entries.contains(where: { $0.id != preset.id && $0.name.localizedCaseInsensitiveCompare(preset.name) == .orderedSame }) else {
             throw TimelineFailure.invalid("A recording preset already has that name.")
         }
-        guard DocumentDefaults.rates.contains(preset.rate), (1...2).contains(preset.route.channels),
-              preset.route.firstChannel >= 0, preset.route.firstChannel <= Int.max - preset.route.channels else {
+        guard DocumentDefaults.rates.contains(preset.rate), preset.route.validConfiguration else {
             throw TimelineFailure.invalid("Choose a recording input, channel range and sample rate.")
         }
         try preset.suggestion?.plan.validate()

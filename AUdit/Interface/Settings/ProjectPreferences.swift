@@ -16,6 +16,13 @@ import Foundation
             return store
         }
     }
+    /// Only the main-actor editing domain participates in library writes.
+    /// Background readers use the value snapshot in their own search list.
+    private static let owners = NSMapTable<UserDefaults, ProjectPreferences>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .weakMemory)
+    static func owner(of defaults: UserDefaults) -> ProjectPreferences? { owners.object(forKey: defaults) }
+    func storedValue(_ key: String) -> Any? { last[key] }
+    private(set) var effects = ProjectEffectLibrary()
     private let inheritedDomain: ApplicationPreferenceDomain?
     let domain: Domain
     let defaults: UserDefaults
@@ -32,6 +39,7 @@ import Foundation
         inheritedDomain = suite == nil && application === UserDefaults.standard ? ApplicationPreferenceDomain.shared() : nil
         domain = Domain(name: "AUdit.project." + UUID().uuidString, inherited: suite ?? inheritedDomain?.name)
         defaults = domain.open()
+        Self.owners.setObject(self, forKey: defaults)
         observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
             object: defaults, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.publish() }
@@ -74,13 +82,26 @@ import Foundation
         var updated = false
         for effect in EffectDefinition.all {
             let key = "effect.start." + effect.title
-            guard let choice = dictionary[key] as? String, choice.hasPrefix("preset."),
-                  choice != last[key] as? String else { continue }
+            guard let choice = dictionary[key] as? String, choice != last[key] as? String else { continue }
+            if choice == "last" {
+                // Last applied is a separate slot. Taking a snapshot must
+                // never modify an explicitly named preset or its parameters.
+                let applied = "effect.last." + effect.title
+                if dictionary[applied] == nil, let value = local.dictionary(forKey: applied),
+                   schema.accepts(applied, value: value) {
+                    dictionary[applied] = value
+                    updated = true
+                }
+                continue
+            }
+            guard choice.hasPrefix("preset.") else { continue }
             let name = String(choice.dropFirst("preset.".count))
             let presets = "effect.presets." + effect.title
             var stored = dictionary[presets] as? [String: [String: Double]] ?? [:]
             guard stored[name] == nil,
-                  let parameters = EffectPresetStore.userPresets(for: effect, defaults: local)[name] else { continue }
+                  let parameters = EffectPresetStore.userPresets(for: effect, defaults: local)[name]
+                    ?? EffectPresetStore.factory(for: effect)[name],
+                  schema.accepts(presets, value: [name: parameters]) else { continue }
             stored[name] = parameters
             dictionary[presets] = stored
             updated = true
@@ -126,6 +147,7 @@ import Foundation
 
     func pin(_ entry: SettingEntry) {
         guard canPin(entry) else { return }
+        if ProjectEffectLibrary.pinStartingPreset(entry, in: self) { return }
         if let format = entry.deliveryFormat {
             DeliverySpecification.saved(for: format, in: defaults).save(for: format, in: defaults)
             return
@@ -149,7 +171,10 @@ import Foundation
     /// from seeing a succession of half-applied settings.
     func replaceValues(_ replacements: [String: Any]) {
         loading = true
-        defaults.setPersistentDomain(replacements, forName: domain.name)
+        // No unchecked field should enter the live domain, even temporarily.
+        // Callers supply resolved local bookmarks here, never a project file.
+        let checked = replacements.filter { schema.accepts($0.key, value: $0.value) }
+        defaults.setPersistentDomain(checked, forName: domain.name)
         loading = false
         publish()
     }
@@ -158,7 +183,13 @@ import Foundation
     /// folder identifiers so undo on a second Mac restores even a missing
     /// destination without inventing a new permission.
     func restoration(for entries: [SettingEntry]) -> @MainActor () -> Void {
-        let keys = Set(entries.map { entry in
+        let fields = entries.filter { $0.option != nil }
+        let profiles = Dictionary(grouping: fields, by: \.encoder)
+        var patches = [AudioEncoding: ProjectEncoderOverrides]()
+        for case let format? in profiles.keys {
+            patches[format] = ProjectEncoderOverrides.read(format, in: defaults)
+        }
+        let keys = Set(entries.filter { $0.option == nil }.map { entry in
             entry.encoder.map(ProjectEncoderOverrides.key) ?? entry.key
         })
         let previous = values.filter { keys.contains($0.key) }
@@ -166,6 +197,13 @@ import Foundation
         return { [weak self] in
             guard let self else { return }
             var domainValues = self.defaults.persistentDomain(forName: self.domain.name) ?? [:]
+            for case let format? in profiles.keys {
+                var current = ProjectEncoderOverrides.read(format, in: self.defaults) ?? .init(format: format)
+                for option in (profiles[format] ?? []).compactMap(\.option) {
+                    current.restore(option, from: patches[format])
+                }
+                current.write(to: &domainValues)
+            }
             for key in keys {
                 domainValues[key] = previous[key]
                 self.references[key] = folders[key]
@@ -218,6 +256,7 @@ import Foundation
                 incoming[key] = local.data(forKey: "projectFolder." + id.uuidString) ?? Data()
             }
         }
+        effects.read(&incoming)
         incoming = incoming.filter { schema.accepts($0.key, value: $0.value) }
         defaults.setPersistentDomain(incoming, forName: domain.name)
         last = values as NSDictionary
@@ -246,6 +285,7 @@ import Foundation
         }
         last = saved as NSDictionary
         for (key, reference) in references { saved[key] = reference.uuidString }
+        effects.attach(to: &saved)
         if saved.isEmpty { changed?(nil) }
         else if let data = try? PropertyListSerialization.data(fromPropertyList: saved, format: .binary, options: 0) {
             changed?(data)
