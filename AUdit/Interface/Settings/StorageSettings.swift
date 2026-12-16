@@ -86,10 +86,12 @@ struct StorageSettings: View {
     @AppStorage("scratchFolder") private var scratchBookmark: Data?
     @AppStorage("takesFolder") private var recordingBookmark: Data?
     var body: some View {
+        // All groups share one scroll view so recovery controls remain
+        // reachable at the minimum window height and larger text sizes.
         VStack(spacing: 0) {
-            SharedSetting("Waveform sessions on this Mac", pane: .storage, key: WaveformSession.preference) {
-                GroupBox("Waveform sessions") {
-                    VStack(alignment: .leading, spacing: 8) {
+            Form {
+                Section("Waveform sessions") {
+                    SharedSetting("Waveform sessions on this Mac", pane: .storage, key: WaveformSession.preference) {
                         Toggle("Remember waveform sessions", isOn: $rememberSessions)
                             .accessibilityLabel("Remember waveform sessions")
                             .accessibilityIdentifier(WaveformSession.preference)
@@ -99,10 +101,8 @@ struct StorageSettings: View {
                             .accessibilityIdentifier("clearWaveformSessions")
                             .helpTag("Review saved history on this Mac and move selected sessions to the Trash.")
                             .sheet(isPresented: $managingSessions) { SavedSessionsView() }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                    }
                 }
-            }.padding([.horizontal, .top], 16)
-            Form {
                 Section("Privacy") {
                     if let navigation {
                         Button("Review Privacy…") { privacy = true }

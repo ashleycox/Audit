@@ -448,3 +448,97 @@ extension AnalysisWorkflowTests {
         }
     }
 }
+
+extension AnalysisWorkflowTests {
+    @Test func fiftyMixedFindingsKeepTheirIdentityThroughReviewFilteringAndUndo() throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let rows = (0..<50).map { i in
+            AudioLandmark(kind: i.isMultiple(of: 2) ? .sound : .transcript, range: i * 100..<(i * 100 + 80), text: "Take \(i)")
+        }
+        f.model.editCaptions(rows)
+        f.model.kind = .sound
+        f.model.reviewFilter = .toReview
+        f.model.query = "Take"
+        #expect(f.model.pendingCount == 25)
+        f.model.setReview(.keep, for: rows[0].id)
+        #expect(f.model.selectedID == rows[2].id)
+        f.model.skipFinding()
+        #expect(f.model.selectedID == rows[4].id && f.model.pendingCount == 24)
+        f.model.setReview(.dismissed, for: rows[4].id)
+        #expect(f.model.selectedID == rows[6].id && f.model.pendingCount == 23)
+        f.model.clearFindingFilters()
+        f.model.undoAnalysis()
+        #expect(f.model.kind == .sound && f.model.reviewFilter == .toReview && f.model.query == "Take")
+        #expect(f.model.selectedID == rows[4].id && f.model.pendingCount == 24)
+        f.model.redoAnalysis()
+        #expect(f.model.reviewStatus(of: rows[4].id) == .dismissed)
+        f.model.kind = .sound
+        f.model.query = "Take"
+        f.model.reviewFilter = .toReview
+        for _ in 0..<23 {
+            let selected = try #require(f.model.selectedID)
+            f.model.setReview(.keep, for: selected)
+        }
+        #expect(f.model.pendingCount == 0 && f.model.visible.isEmpty)
+        #expect(f.model.status.contains("No unresolved findings in this filter"))
+        f.model.reviewFilter = .dismissed
+        #expect(f.model.selectedID == rows[4].id)
+        f.model.setReview(.toReview, for: rows[4].id)
+        f.model.clearFindingFilters()
+        #expect(f.model.pendingCount == 26 && f.model.visible.count == 50)
+        #expect(f.editor.clip.frameCount == 8_000)
+    }
+
+    @Test func findingReviewControlsUseTheVisibleSelectionAndRespectDisabledStates() throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.populate()
+        f.model.kind = .transcript
+        f.model.reviewFilter = .toReview
+        let first = try #require(f.model.selectedID)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(AnalysisBrowser(model: f.model)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = "Audio Analysis"
+        window.setContentSize(.init(width: 580, height: 460))
+        func action(_ title: String) throws -> InterfaceShortcuts.Action {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let controls = InterfaceShortcuts().controls(in: window)
+            return try #require(controls.first {
+                AnalysisFindingsView.shortcutTargets.contains($0.target) &&
+                    ShortcutTarget(id: $0.target.id)?.title.contains(" › analysis." + title + " — Activate") == true
+            })
+        }
+        try captureQualityWindow(window, name: "analysis-finding-review-dark", appearance: .darkAqua)
+        #expect(try !action("revisit").perform())
+        #expect(try action("accept").perform())
+        #expect(f.model.pendingCount == 1 && f.model.selectedID != first)
+        #expect(try action("undoDecision").perform())
+        #expect(f.model.selectedID == first)
+        window.setContentSize(.init(width: 790, height: 590))
+        try captureQualityWindow(window, name: "analysis-finding-review", appearance: .aqua)
+        #expect(try action("dismiss").perform())
+        #expect(f.model.reviewStatus(of: first) == .dismissed)
+    }
+}
+
+extension AnalysisWorkflowTests {
+    @Test func loudestPassageShowsItsOriginAndAReviewQueue() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.model.method = .strongest
+        f.model.run(.strongest)
+        await f.model.waitForOperation()
+        let row = try #require(f.model.selected)
+        #expect(f.model.displayedRun?.rows.contains(row.id) == true)
+        #expect(!f.model.canSkipFinding)
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(AnalysisBrowser(model: f.model)))
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 770, height: 550))
+        try captureQualityWindow(window, name: "analysis", appearance: .aqua)
+        window.setContentSize(.init(width: 580, height: 460))
+        try captureQualityWindow(window, name: "analysis-dark", appearance: .darkAqua)
+    }
+}

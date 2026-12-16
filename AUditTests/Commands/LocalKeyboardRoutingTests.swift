@@ -359,3 +359,125 @@ extension LocalKeyboardRoutingTests {
         #expect(clip.cuePoints.count == 8)
     }
 }
+
+extension LocalKeyboardRoutingTests {
+    @Test func focusRouteUsesTheOriginatingDocumentAndRestoresItsTextSelection() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ShortcutStore(defaults: defaults)
+        let rect = NSRect(x: 0, y: 0, width: 540, height: 240)
+        let window = DocumentWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        let other = DocumentWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        other.isReleasedWhenClosed = false
+        defer { window.close(); other.close() }
+        let content = try #require(window.contentView)
+        let text = NSTextField(string: "Sentence")
+        text.frame = NSRect(x: 10, y: 50, width: 180, height: 24)
+        text.setAccessibilityIdentifier("analysis.pane.filter")
+        content.addSubview(text)
+        let control = NSTextField(string: "Inspector")
+        control.frame = NSRect(x: 230, y: 50, width: 180, height: 24)
+        control.setAccessibilityIdentifier("inspector.value")
+        content.addSubview(control)
+        try #require(window.makeFirstResponder(text))
+        text.currentEditor()?.selectedRange = NSRange(location: 2, length: 3)
+        let shortcuts = InterfaceShortcuts()
+        func press(_ key: String, in keyWindow: DocumentWindow) throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: key == "f7" ? [.option, .function] : [.shift, .option, .function],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: key == "f7" ? "\u{f70a}" : "\u{f709}",
+                charactersIgnoringModifiers: key == "f7" ? "\u{f70a}" : "\u{f709}",
+                isARepeat: false, keyCode: key == "f7" ? 98 : 97))
+            let command: EditorCommand = key == "f7" ? .nextEditorArea : .returnToEditorControl
+            #expect(store.command(for: event) == command)
+            #expect(!ShortcutStore.isReserved(try #require(ShortcutChord(event: event))))
+            #expect(window.focusRoute.canPerform(command))
+            return shortcuts.handle(event, store: store, keyWindow: keyWindow)
+        }
+        #expect(try !press("f7", in: other))
+        #expect(text.currentEditor() === window.firstResponder)
+        try #require(try press("f7", in: window))
+        #expect(control.currentEditor() === window.firstResponder)
+        try #require(try press("f6", in: window))
+        #expect(text.currentEditor() === window.firstResponder)
+        #expect(text.currentEditor()?.selectedRange == NSRange(location: 2, length: 3))
+        #expect(!window.focusRoute.canPerform(.returnToEditorControl))
+    }
+}
+
+@MainActor struct RelatedDocumentWindowTests {
+    @Test func aRemovedDisplayAndNegativeOriginsKeepEveryTitleBarReachable() {
+        let screen = NSRect(x: -1440, y: 60, width: 1440, height: 840)
+        let detached = NSRect(x: 1500, y: 1100, width: 640, height: 400)
+        let recovered = RelatedDocumentWindows.recovered(detached, within: screen)
+        #expect(recovered == NSRect(x: -640, y: 500, width: 640, height: 400))
+        let oversized = NSRect(x: 0, y: -1800, width: 1900, height: 1150)
+        let top = RelatedDocumentWindows.recovered(oversized, within: screen)
+        #expect(top.minX == screen.minX && top.maxY == screen.maxY)
+        #expect(RelatedDocumentWindows.recovered(recovered, within: screen) == recovered)
+    }
+
+    @Test func detachedToolsDisambiguateTheirDocumentAndKeepTheirShortcutScope() throws {
+        let registry = RelatedDocumentWindows.shared
+        let first = SoundDocument(), second = SoundDocument()
+        first.fileURL = URL(fileURLWithPath: "/Sessions/Reading/audit-demo.wav")
+        second.fileURL = URL(fileURLWithPath: "/Sessions/Music/audit-demo.wav")
+        first.makeWindowControllers()
+        second.makeWindowControllers()
+        defer { first.close(); second.close() }
+        let owner = try #require(first.windowControllers.first?.window as? DocumentWindow)
+        let other = try #require(second.windowControllers.first?.window as? DocumentWindow)
+        let panel = NSPanel(contentRect: .init(x: 0, y: 0, width: 380, height: 240),
+                            styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        registry.attach(panel, to: second, title: "Mixer")
+        let history = first.undoHistory
+        history.prepareForPresentation()
+        let browser = UndoHistoryBrowserModel(document: first, history: history)
+        let window = UndoHistoryWindows.makeWindow(browser)
+        defer { window.close() }
+        #expect(window.title.contains("Reading") && !window.title.contains("/"))
+        #expect(panel.title.contains("Music") && !panel.title.contains("/"))
+        #expect(registry.document(for: window) === first && registry.document(for: panel) === second)
+        #expect(registry.related(to: first) == [window] && registry.related(to: second) == [panel])
+        #expect(registry.canPerform(.returnToDocument, from: window))
+        #expect(!registry.canPerform(.returnToDocument, from: owner))
+        #expect(registry.canPerform(.bringRelatedWindows, from: other))
+        #expect(InterfaceShortcuts().context(for: window) == UndoHistoryWindows.scope)
+        #expect(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        window.setContentSize(.init(width: 740, height: 540))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "related-document", appearance: .aqua, includesTitlebar: true)
+        try captureQualityWindow(window, name: "related-document-dark", appearance: .darkAqua, includesTitlebar: true)
+        // An editor changing its name must not change the document grouping.
+        second.fileURL = URL(fileURLWithPath: "/Sessions/Music/alternate.wav")
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
+        #expect(!window.title.contains("Reading") && panel.title.contains("alternate"))
+        #expect(registry.document(for: panel) === second)
+        #expect(!window.isVisible && !owner.isVisible && !other.isVisible && !panel.isVisible)
+    }
+
+    @Test func aUtilityWindowCanFollowANewOwnerWithoutLeavingItsOldGroupBehind() throws {
+        let registry = RelatedDocumentWindows()
+        let old = SoundDocument(), next = SoundDocument()
+        defer { old.close(); next.close() }
+        let panel = NSPanel(contentRect: .init(x: 200, y: 130, width: 300, height: 140),
+                            styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        registry.attach(panel, to: old, title: "Control")
+        registry.attach(panel, to: next, title: "Control")
+        #expect(registry.related(to: old).isEmpty)
+        #expect(registry.related(to: next) == [panel])
+        let area = try #require(NSScreen.main?.visibleFrame)
+        registry.arrange([panel], within: area)
+        #expect(area.contains(panel.frame))
+        #expect(!panel.isVisible)
+        registry.attach(panel, to: nil, title: "Control")
+        #expect(registry.document(for: panel) == nil)
+    }
+}

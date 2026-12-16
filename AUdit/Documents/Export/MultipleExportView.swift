@@ -10,6 +10,7 @@ struct MultipleExportView: View {
     }
     @State private var page: Page = .options
     @State private var correction: ExportCorrection?
+    @State private var chapterDraft: AudioSequence?
 
     private func edit(_ format: AudioEncoding, target: ExportCorrection) {
         guard !options.job.running else { return }
@@ -124,6 +125,7 @@ struct MultipleExportView: View {
         }.frame(minWidth: 520, minHeight: 400)
             .background(Color(nsColor: .windowBackgroundColor))
             .shortcutScope("Export Audio")
+            .sheet(item: $chapterDraft) { draft in SequenceEditor(draft: draft, job: options.job) }
             .onChange(of: options.verificationAvailable) {
                 if options.verificationAvailable { page = .verification }
             }
@@ -190,6 +192,12 @@ struct MultipleExportView: View {
                                                                        set: { options.settings[codec] = $0 }))
                             }.formStyle(.columns)
                             ExportDownmixControls(options: options, codec: codec)
+                            if codec.chapterScale != nil, current.includeCues, !options.retrying {
+                                Button("Review Chapters…") { prepareChapters(codec) }
+                                    .accessibilityIdentifier("sequence.chapters")
+                                    .disabled(chapterSettings(codec) == nil)
+                                    .helpTag("Choose one source or interval with markers to arrange a separate chaptered file.")
+                            }
                             if ExportCodecPreview.supports(codec) {
                                 let items = (try? options.source.items(scope: options.scope, documentName: options.name, interval: options.interval)) ?? []
                                 ExportCodecPreviewControls(source: options.source, scope: options.scope, items: items,
@@ -220,6 +228,35 @@ struct MultipleExportView: View {
                     Text(options.reviewMessage).foregroundStyle(.secondary)
                 }
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading).disabled(options.job.running)
+        }
+    }
+
+    private func chapterSettings(_ codec: AudioEncoding) -> EncoderSettings? {
+        guard case .success(let plan) = options.plan, plan.items.count == 1, options.selected.contains(codec),
+              let resolution = plan.metadata[codec], resolution.settings.includeCues, resolution.issue == nil else { return nil }
+        let item = plan.items[0]
+        let range = item.range ?? (plan.scope == .marked ? plan.source.brackets : 0..<plan.source.duration)
+        switch plan.source {
+        case .waveform(let clip, _, _):
+            guard clip.cuePoints.contains(where: { range.contains($0.frame) }) else { return nil }
+        case .timeline(let project, let ids, _):
+            guard let mix = try? plan.source.scopedMix(project, ids: ids, scope: plan.scope, item: item),
+                  mix.mixCues.contains(where: { range.contains($0.frame) }) else { return nil }
+        }
+        return resolution.settings
+    }
+
+    private func prepareChapters(_ codec: AudioEncoding) {
+        guard case .success(let plan) = options.plan, let item = plan.items.first,
+              let format = chapterSettings(codec), !options.job.running else { return }
+        options.previewPlayback.stop()
+        options.job.run(count: 1, defaults: options.defaults) { work in
+            work.activity = "Reading chapter positions"
+            let unavailable = try await ExportWriter.unavailablePlugins(in: plan.source, scope: plan.scope)
+            let audio = try await plan.source.render(item, scope: plan.scope, unavailable: unavailable)
+            try Task.checkCancellation()
+            guard !audio.cuePoints.isEmpty else { throw ToolFailure.problem("Add markers to this passage before reviewing chapters.") }
+            chapterDraft = AudioSequence(clip: audio, cues: audio.cueFrames, name: item.name, use: .chapters, settings: format)
         }
     }
 

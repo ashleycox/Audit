@@ -18,6 +18,7 @@ import SwiftUI
         panel.contentViewController = ShortcutSurface.hosting(MixerView(session: session).defaultAppStorage(session.defaults), sizing: [])
         panel.delegate = self
         panel.center()
+        RelatedDocumentWindows.shared.attach(panel, to: session.analysisDocument, title: Self.title)
         panel.setFrameAutosaveName("Timeline Mixer")
     }
 
@@ -231,7 +232,7 @@ private struct MixerStrip: View {
             Button("Inserts (\(inserts.count))…") {
                 if let track { session.editTrackEffects(track.id) }
                 else {
-                    PluginWindows.shared.edit(session.masterInsertChain, title: "Master Effects", master: true,
+                    PluginWindows.shared.edit(session.masterInsertChain, title: "Master Effects", owner: session.analysisDocument, master: true,
                                               defaults: session.defaults, commit: session.setMasterInsertChain)
                 }
             }

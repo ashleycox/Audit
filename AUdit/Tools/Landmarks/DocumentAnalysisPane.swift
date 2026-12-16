@@ -16,7 +16,19 @@ struct DocumentAnalysisPane: View {
         // Distinguish an empty filter result from a source that has no findings, so the user can
         // tell whether changing the filter will help.
         if filtered && !model.results.rows.isEmpty { return "No matching findings" }
+        if model.busy { return "Analysing audio" }
+        if model.source.timeline?.project.missingMedia.isEmpty == false { return "Missing audio files" }
+        if model.source.duration == 0 { return "No audio" }
+        if let error = model.operationError { return error == "Cancelled" ? "Analysis cancelled" : "Analysis failed" }
         return model.lastAnalysisMessage == nil ? "No findings yet" : "No findings"
+    }
+    private var emptyDetail: String {
+        if filtered && !model.results.rows.isEmpty { return "Clear the filters to browse all findings." }
+        if model.busy { return model.status }
+        if model.source.timeline?.project.missingMedia.isEmpty == false { return "Relink the missing files in the project and run the analysis again." }
+        if model.source.duration == 0 { return "Import or record audio, then choose Run Analysis." }
+        if model.operationError == "Cancelled" { return "Choose Run Analysis to start again." }
+        return model.operationError ?? model.lastAnalysisMessage ?? "Choose Run Analysis to find passages in this audio."
     }
     private var canUseFinding: Bool { available && model.selected != nil }
     private var channelCount: Int { model.source.channelCount(track: model.track) }
@@ -86,8 +98,8 @@ struct DocumentAnalysisPane: View {
             HStack {
                 Text("Findings").font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(model.visible.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
-                    .accessibilityLabel(model.visible.count.formatted() + " findings")
+                Text(model.reviewPosition).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .lineLimit(2).accessibilityLabel(model.reviewPosition)
             }.padding(.horizontal, 12).padding(.top, 10)
             HStack {
                 TextField("Filter findings", text: $model.query)
@@ -101,7 +113,7 @@ struct DocumentAnalysisPane: View {
             if model.visible.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(emptyTitle).fontWeight(.medium)
-                    Text(filtered && !model.results.rows.isEmpty ? "Clear the filters to browse all findings." : model.operationError ?? model.lastAnalysisMessage ?? "Choose Run Analysis to find passages in this audio.")
+                    Text(emptyDetail)
                         .foregroundStyle(.secondary)
                 }
                 .font(.callout).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -163,6 +175,11 @@ struct DocumentAnalysisPane: View {
             HStack(spacing: 8) {
                 Text("Analysis").font(.headline)
                 runMenu
+                if let index = model.selectedIndex {
+                    Text("\(index + 1)/\(model.visible.count) · \(model.pendingCount) left")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityLabel(model.reviewPosition)
+                }
                 Spacer(minLength: 0)
                 windowControls
             }
@@ -179,6 +196,8 @@ struct DocumentAnalysisPane: View {
                     Text(time(row.range.lowerBound) + "  " + row.title).font(.callout).lineLimit(1)
                         .accessibilityLabel(row.accessibleTitle(rate: model.source.rate))
                         .accessibilityValue(model.findingValue(row))
+                } else if model.source.duration == 0 || model.source.timeline?.project.missingMedia.isEmpty == false {
+                    Text(emptyTitle).font(.callout).helpTag(emptyDetail).accessibilityHint(emptyDetail)
                 } else if model.lastAnalysisMessage != nil { status }
                 else { scopeMenu }
                 Spacer(minLength: 0)
@@ -261,9 +280,14 @@ struct DocumentAnalysisPane: View {
             }
             Menu("Review Status") {
                 ForEach(FindingReview.allCases, id: \.self) { review in
-                    Button(review.command.title) { perform(review.command) }.disabled(!model.canSetReview(review))
+                    Button(review.command?.title ?? "Dismiss Finding") {
+                        if let command = review.command { perform(command) }
+                        else if let selected = model.selectedID { model.setReview(review, for: selected) }
+                    }.disabled(!model.canSetReview(review))
                 }
             }.disabled(!canUseFinding)
+            Button("Skip Finding") { model.skipFinding() }.disabled(!model.canSkipFinding)
+            Button("Undo Decision") { model.undoAnalysis() }.disabled(!model.canUndoDecision)
             Divider()
             Button(EditorCommand.openAnalysisCaptions.title) { perform(.openAnalysisCaptions) }.disabled(!model.source.ready)
             Button(EditorCommand.focusAudioEditor.title) { perform(.focusAudioEditor) }

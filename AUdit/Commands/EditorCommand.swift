@@ -40,6 +40,8 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case processorSilenceReduction, processorPitch, processorTime, processorResample
     case exportSound, exportSelection, editEffectChain, editPluginChain, editMasterChain, batchFiles, batchSplitFiles, mergeFiles, albumAssembly, compareFiles, soundStatistics, splitCues, readCD
     case allChannels, selectChannels, toggleLeft, toggleRight, editCue, previousCueRange, trimSilence, crossfadeClipboard
+    case bringRelatedWindows, returnToDocument, arrangeRelatedWindows
+    case nextEditorArea, previousEditorArea, returnToEditorControl
     case openHelp, donate, showControl, switchControl, nextSoundWindow, recordSelection, recordDictation, dictationInput, pauseRecording, stopRecording
     case checkForUpdates, toggleAutomaticUpdates
     case quickRecord, openLatestTake, showQuickRecording, manageQuickRecordingPresets
@@ -385,6 +387,12 @@ enum EditorCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .openLatestTake: "Open Latest Take"
         case .showQuickRecording: "Quick Recording…"
         case .manageQuickRecordingPresets: "Recording Presets…"
+        case .bringRelatedWindows: "Bring Related Windows Forward"
+        case .returnToDocument: "Return to Document"
+        case .arrangeRelatedWindows: "Arrange Related Windows on This Screen"
+        case .nextEditorArea: "Focus Next Editor Area"
+        case .previousEditorArea: "Focus Previous Editor Area"
+        case .returnToEditorControl: "Return to Starting Control"
         case .switchControl: "Switch Between Waveform and Control"
         case .nextSoundWindow: "Next Sound Document"
         case .openHelp: "AUdit Help"

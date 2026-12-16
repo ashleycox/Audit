@@ -109,7 +109,7 @@ struct AnalysisResults {
     let source: AnalysisSource
     var stage = AnalysisRecipe.Stage.rendered
     var captionSelection: UUID?
-    private var retainHistory: Bool { defaults.object(forKey: "privacy.keepAnalysis") as? Bool ?? true }
+    private var retainHistory: Bool { WorkPrivacy.enabled(WorkPrivacy.analysis, in: defaults) }
     let defaults: UserDefaults
     var track: UUID?
     var channel: Int?
@@ -149,11 +149,20 @@ struct AnalysisResults {
     let stagedEdits = StagedEdits()
     var loudnessReport: LoudnessReport? { results.loudness }
     var pendingCues: [AnalysisFinding] = []
+    /// Store the browsing context with the decision. Changing a filter
+    /// between a decision and its undo must not strand the restored row.
+    private struct ReviewScope {
+        let query: String
+        let kind: AnalysisKind?
+        let filter: FindingReview?
+    }
+    private var reviewScope: ReviewScope { .init(query: query, kind: kind, filter: reviewFilter) }
     private struct Change {
         let action: String
         let results: AnalysisResults
         let selection: UUID?
         var editing: UUID?
+        var review: ReviewScope?
     }
     // Group keystrokes only while one caption field retains focus. One
     // analysis undo should restore the spelling at the start of the edit.
@@ -163,6 +172,7 @@ struct AnalysisResults {
     var undoLabel: String { "Undo " + (undone.last?.action ?? "Analysis Change") }
     var redoLabel: String { "Redo " + (redone.last?.action ?? "Analysis Change") }
     var canUndoAnalysis: Bool { current && !busy && !undone.isEmpty }
+    var canUndoDecision: Bool { canUndoAnalysis && undone.last?.review != nil }
     var canRedoAnalysis: Bool { current && !busy && !redone.isEmpty }
 
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -203,11 +213,61 @@ struct AnalysisResults {
         return reviewStatus(of: selected.id) != review
     }
 
+    var pendingCount: Int { visible.count { reviewStatus(of: $0.id) == .toReview } }
+
+    var reviewPosition: String {
+        let count = pendingCount
+        let prefix = selectedIndex.map { "\($0 + 1) of \(visible.count) · " } ?? ""
+        return prefix + "\(count) unresolved" + (hasFindingFilters ? " in filter" : "")
+    }
+
+    /// Capture the candidate order before the active filter removes the
+    /// current row. After a repair both the row and its neighbours can be
+    /// gone, so resolve these IDs against the refreshed list at completion.
+    func pendingAfter(_ id: UUID) -> [UUID] {
+        guard let index = visibleIndices[id] else { return [] }
+        let order = visible[(index + 1)...] + visible[..<index]
+        return order.compactMap { reviewStatus(of: $0.id) == .toReview ? $0.id : nil }
+    }
+
+    func resumeReview(_ candidates: [UUID], message: String) {
+        let next = candidates.first { visibleIndices[$0] != nil && reviewStatus(of: $0) == .toReview }
+        if let next { selectedID = next }
+        let remaining = pendingCount
+        let progress: String
+        if remaining == 0 {
+            progress = hasFindingFilters ? "No unresolved findings in this filter." : "Review complete."
+        } else if let next, let index = visibleIndices[next] {
+            progress = "Next, " + visible[index].title + ". " + reviewPosition + "."
+        } else {
+            progress = reviewPosition + "."
+        }
+        status = message + " " + progress
+    }
+
+    var canSkipFinding: Bool {
+        guard current, !busy, let selectedID else { return false }
+        return visible.contains { $0.id != selectedID && reviewStatus(of: $0.id) == .toReview }
+    }
+
+    func skipFinding() {
+        guard current, !busy, let selected else { return }
+        let candidates = pendingAfter(selected.id)
+        guard !candidates.isEmpty else {
+            status = "No other unresolved finding" + (hasFindingFilters ? " in this filter." : ".")
+            return
+        }
+        stopPreview()
+        resumeReview(candidates, message: "Skipped " + selected.title + ".")
+    }
+
     func setReview(_ review: FindingReview, for id: UUID) {
         guard current, !busy, let index = visibleIndices[id], reviewStatus(of: id) != review else { return }
         let finding = visible[index]
         let wasSelected = selectedID == id
-        saveUndo()
+        let candidates = wasSelected ? pendingAfter(id) : []
+        if wasSelected { stopPreview() }
+        saveUndo("Finding Decision", decision: true)
         // A review change can affect the visible filter but leaves timed playback rows alone. Preserve the
         // existing index invalidation flag so changing review state does not invalidate the index by itself.
         let needsIndex = indexNeedsUpdate
@@ -217,7 +277,9 @@ struct AnalysisResults {
             rebuildList()
             if wasSelected, !visible.isEmpty { selectedID = visible[min(index, visible.count - 1)].id }
         }
-        status = "\(finding.title): \(review.title)."
+        let decision = "\(finding.title): \(review.title)."
+        if wasSelected && review != .toReview { resumeReview(candidates, message: decision) }
+        else { status = decision }
     }
 
     func laneRows(for track: UUID?, includesMix: Bool = false) -> [AnalysisFinding] {
@@ -386,9 +448,9 @@ struct AnalysisResults {
         status = finding.detail
     }
 
-    private func saveUndo(_ action: String = "Analysis Change", editing: UUID? = nil) {
+    private func saveUndo(_ action: String = "Analysis Change", editing: UUID? = nil, decision: Bool = false) {
         if let editing, undone.last?.editing == editing, undone.last?.action == action, redone.isEmpty { return }
-        undone.append(Change(action: action, results: results, selection: selectedID, editing: editing))
+        undone.append(Change(action: action, results: results, selection: selectedID, editing: editing, review: decision ? reviewScope : nil))
         if undone.count > 20 { undone.removeFirst() }
         redone.removeAll()
     }
@@ -405,8 +467,10 @@ struct AnalysisResults {
 
     func undoAnalysis() {
         guard canUndoAnalysis, let previous = undone.popLast() else { return }
-        redone.append(Change(action: previous.action, results: results, selection: selectedID))
+        redone.append(Change(action: previous.action, results: results, selection: selectedID,
+                              review: previous.review == nil ? nil : reviewScope))
         results = previous.results
+        if let scope = previous.review { query = scope.query; kind = scope.kind; reviewFilter = scope.filter }
         selectedID = previous.selection
         rebuildList()
         status = "Undid " + previous.action + "."
@@ -414,8 +478,10 @@ struct AnalysisResults {
 
     func redoAnalysis() {
         guard canRedoAnalysis, let next = redone.popLast() else { return }
-        undone.append(Change(action: next.action, results: results, selection: selectedID))
+        undone.append(Change(action: next.action, results: results, selection: selectedID,
+                              review: next.review == nil ? nil : reviewScope))
         results = next.results
+        if let scope = next.review { query = scope.query; kind = scope.kind; reviewFilter = scope.filter }
         selectedID = next.selection
         rebuildList()
         status = "Redid " + next.action + "."

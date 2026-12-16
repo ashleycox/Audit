@@ -79,6 +79,7 @@ final class EditStatusWindow: NSWindowController, NSWindowDelegate {
         panel.title = "Edit Status"
         panel.styleMask = [.titled, .closable, .resizable, .utilityWindow]
         panel.isReleasedWhenClosed = false
+        RelatedDocumentWindows.shared.attach(panel, to: document, title: "Edit Status")
         panel.hidesOnDeactivate = false
         panel.center()
         super.init(window: panel)

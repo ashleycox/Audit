@@ -888,3 +888,28 @@ extension FindingReviewTests {
         #expect(model.stagedEdits.receipts.count == 1 && fixture.editor.clip.frameCount == 920)
     }
 }
+
+extension FindingReviewTests {
+    @Test func editorFocusRouteVisitsTheVisibleTransportAndReturnsToTheWaveform() async throws {
+        let fixture = try source()
+        defer { fixture.document.close() }
+        let view = EditorView(session: fixture.editor).defaultAppStorage(fixture.editor.defaults)
+            .background(Color(nsColor: .windowBackgroundColor))
+        let controller = DocumentWindow.controller(for: view, speech: fixture.editor.speech)
+        defer { controller.close() }
+        let window = try #require(controller.window as? DocumentWindow)
+        window.setContentSize(.init(width: 800, height: 500))
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let input = try #require(waveform(in: content))
+        try #require(window.makeFirstResponder(input))
+        try #require(window.focusRoute.perform(.nextEditorArea))
+        await Task.yield()
+        #expect(window.focusRoute.currentArea == .transport)
+        #expect(window.firstResponder !== input)
+        try captureQualityWindow(window, name: "focus-transport", appearance: .aqua)
+        try #require(window.focusRoute.perform(.returnToEditorControl))
+        #expect(window.firstResponder === input)
+        try captureQualityWindow(window, name: "focus-waveform", appearance: .darkAqua)
+    }
+}

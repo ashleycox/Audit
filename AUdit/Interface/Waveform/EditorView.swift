@@ -15,6 +15,9 @@ struct EditorView: View {
 
     private var editorContent: some View {
         GeometryReader { geometry in
+            // At the minimum window height keep the spectrogram and the
+            // main plot usable together, even with enlarged timestamps.
+            let tight = session.navigation.showSpectrogram && geometry.size.height < 360
             let side = showEditorTransport && transport == "side" && geometry.size.width >= (display.showLabels ? 780 : 680)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
@@ -54,7 +57,7 @@ struct EditorView: View {
                         icon(.zoomIn, "plus.magnifyingglass")
                         icon(.zoomAll, "arrow.left.and.right")
                     }.controlSize(display.controlSize)
-                }.padding(.horizontal, 12).padding(.vertical, 8)
+                }.padding(.horizontal, 12).padding(.vertical, tight ? 4 : 8)
                 Divider()
                 if let group = session.navigation.markGroup, group.revision == session.waveformRevision {
                     WaveformMarkControls(session: session, group: group)
@@ -66,7 +69,8 @@ struct EditorView: View {
                         if overview {
                             Divider()
                             WaveformPlot(session: session, overview: true)
-                                .frame(height: overviewHeight > 0 ? min(CGFloat(overviewHeight), geometry.size.height / 4) : (geometry.size.height < 360 ? 22 : 36))
+                                .frame(height: tight ? 16 : (overviewHeight > 0 ? min(CGFloat(overviewHeight), geometry.size.height / 4)
+                                                             : (geometry.size.height < 360 ? 22 : 36)))
                         }
                     }
                     if side {
@@ -199,10 +203,9 @@ struct EditorView: View {
         ZStack {
             WaveformPlot(session: session).accessibilityIdentifier("waveformPlot")
             if session.clip.frameCount == 0 && !session.dictation.active {
-                VStack(spacing: 8) {
-                    Text("Empty sound").font(.title3.weight(.semibold))
-                    Text("Record audio or paste a selection.").font(.callout)
-                }.foregroundStyle(.white).allowsHitTesting(false)
+                EmptyEditorActions(context: .waveform(session))
+                    .background(Color(red: 0.067, green: 0.086, blue: 0.106))
+                    .environment(\.colorScheme, .dark)
             }
         }
     }

@@ -149,7 +149,7 @@ extension TimelineSession {
                 } else {
                     let preview = PluginAudition(audio: source, channels: channels, target: target.summary, passage: passage,
                                                  playhead: position - passage.range.lowerBound, options: EffectPreviewOptions(defaults: defaults))
-                    PluginWindows.shared.edit([], title: "Selection Plug-in Chain", preview: preview, defaults: defaults) { chain in
+                    PluginWindows.shared.edit([], title: "Selection Plug-in Chain", owner: analysisDocument, preview: preview, defaults: defaults) { chain in
                         guard !chain.isEmpty else { return }
                         target.apply(name: "Selection Plug-in Chain") { try await PluginRenderer.render($0, inserts: chain) }
                     }

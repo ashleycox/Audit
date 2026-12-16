@@ -10,7 +10,16 @@ final class CommandPalette: NSWindowController, NSWindowDelegate {
     private weak var previousFocus: NSResponder?
 
     static func show(in owner: NSWindow?, menus: ApplicationMenus) -> Bool {
-        if let current { current.showWindow(nil); current.window?.makeKey(); return true }
+        if let current {
+            if current.originWindow === owner || current.window === owner {
+                current.showWindow(nil)
+                current.window?.makeKey()
+                return true
+            }
+            // A second editor must not dispatch through the previous one's
+            // palette, even if both documents have the same filename.
+            current.close()
+        }
         guard owner?.attachedSheet == nil, owner?.sheetParent == nil, NSApp.modalWindow == nil else { return false }
         let controller = CommandPalette(owner: owner, menus: menus)
         current = controller
@@ -215,7 +224,7 @@ struct CommandPaletteView: View {
                 }.accessibilityIdentifier("commandPalette.shortcut").disabled(selected == nil)
                 Button("Help") {
                     guard let selected else { return }
-                    NSHelpManager.shared.find(selected.title.replacing("…", with: ""), inBook: "com.tbmw.audit.help")
+                    HelpDestination.open([selected.helpTopic(menu: location(selected))], fallback: title(selected))
                 }.accessibilityIdentifier("commandPalette.help").disabled(selected == nil)
                 Spacer()
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)

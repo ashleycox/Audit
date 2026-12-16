@@ -112,6 +112,9 @@ extension AnalysisSource {
 extension AnalysisWorkspace {
     func canRepairClipping(_ finding: AnalysisFinding? = nil) -> Bool {
         guard current, !busy, clippingRepair == nil, let finding = finding ?? selected else { return false }
+        // The caller can retain a previously selected finding. Recheck
+        // both the ID and the bounds before touching its source samples.
+        guard results.rows.contains(finding), stage == .rendered || source.waveform?.clip.rack == nil else { return false }
         return source.clippingTarget(for: finding) != nil
     }
 
@@ -119,6 +122,7 @@ extension AnalysisWorkspace {
         guard canRepairClipping(finding), let target = source.clippingTarget(for: finding), let revision = source.revision else { return }
         let leadIn = preference("analysis.leadIn", default: 0.3, range: 0...10)
         let leadOut = preference("analysis.leadOut", default: 0.3, range: 0...10)
+        if visible.contains(where: { $0.id == finding.id }) { selectedID = finding.id }
         stopPreview()
         work("Preparing clipping repair") { [self] in
             let repair = try await AnalysisClippingRepair.prepare(target, revision: revision, leadIn: leadIn, leadOut: leadOut)
@@ -143,10 +147,11 @@ extension AnalysisWorkspace {
         guard current, !busy, clippingRepair?.id == repair.id else { return }
         stopPreview()
         do {
+            let candidates = selectedID.map(pendingAfter) ?? []
             try source.applyClippingRepair(repair)
             clippingRepair = nil
             synchronize()
-            status = "Applied clipping repair."
+            resumeReview(candidates, message: "Applied clipping repair.")
         } catch { status = error.localizedDescription }
     }
 

@@ -37,6 +37,7 @@ extension AnalysisSource {
         panel.styleMask = [.closable, .titled, .resizable]
         panel.isFloatingPanel = true
         panel.contentViewController = ShortcutSurface.hosting(TimecodeView(source: AnalysisSource(document: document)))
+        RelatedDocumentWindows.shared.attach(panel, to: document, title: TimecodeView.title)
         panel.delegate = owner
         owner.windows[id] = panel
         panel.center()

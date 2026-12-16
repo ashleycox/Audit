@@ -112,7 +112,12 @@ enum SoundFileTools {
     }
 
     @concurrent static func merge(_ urls: [URL], to output: URL, encoding: AudioEncoding, addCues: Bool, settings: EncoderSettings? = nil) async throws {
-        guard urls.count >= 2 else { throw ToolFailure.problem("Choose at least two files to merge.") }
+        let sequence = try await AudioSequence.reading(urls, settings: settings ?? .init(encoding: encoding), addStarts: addCues)
+        guard sequence.settings.encoding == encoding else { throw AudioEditError.invalidParameter }
+        try await sequence.save(output)
+    }
+
+    static func checkMergeDestination(_ output: URL, inputs urls: [URL]) throws {
         let destination = output.resolvingSymlinksInPath().standardizedFileURL
         let outputID = try? destination.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
         for url in urls {
@@ -122,34 +127,6 @@ enum SoundFileTools {
                 throw ToolFailure.problem("Choose an output file separate from every input recording.")
             }
         }
-        let first = try read(urls[0])
-        let spool = try AudioSpool(sampleRate: first.sampleRate, channels: first.channelCount)
-        var markers: [AudioClip.Cue] = []
-        var origin = 0
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
-            let item = index == 0 ? first : try read(url)
-            let clip = try item.converted(toSampleRate: first.sampleRate, channels: first.channelCount)
-            // Check the accumulated timeline length before placing markers or concatenating another
-            // source.
-            guard clip.frameCount <= Int.max - origin else { throw AudioEditError.invalidRange }
-            // A chapter at the input start already marks the join. Avoid
-            // generating a second, unrepresentable chapter at the same time.
-            if addCues && !clip.cuePoints.contains(where: { $0.frame == 0 }) {
-                markers.append(.init(frame: origin, name: url.deletingPathExtension().lastPathComponent))
-            }
-            markers += clip.cuePoints.map { .init(frame: origin + $0.frame, name: $0.name) }
-            for start in stride(from: 0, to: clip.frameCount, by: 8192) {
-                try Task.checkCancellation()
-                try spool.append(clip.interleaved(start..<(start + min(8192, clip.frameCount - start))))
-            }
-            origin += clip.frameCount
-        }
-        var merged = try spool.finish()
-        merged.sourceFormat = first.sourceFormat
-        merged.sourceFormat?.invalidateProgrammeLevels()
-        merged.cuePoints = markers.sorted(by: { $0.frame < $1.frame })
-        try await AudioExport.write(merged, url: output, codec: encoding, settings: settings)
     }
 
     static func sections(frames: Int, cues: [Int]) -> [Range<Int>] {

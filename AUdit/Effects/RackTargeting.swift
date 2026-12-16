@@ -89,7 +89,8 @@ extension RackEditor {
         var original = [PluginInsert]()
         if case .plugin(let insert) = step?.processor { original = [insert] }
         if edit && original.isEmpty { return }
-        PluginWindows.shared.edit(original, title: "Rack Plug-ins", channelInserts: (step?.channels.count ?? channels.count) == 2,
+        PluginWindows.shared.edit(original, title: "Rack Plug-ins", owner: editor?.analysisDocument ?? target?.session.analysisDocument,
+                                  channelInserts: (step?.channels.count ?? channels.count) == 2,
                                   defaults: defaults) { [weak self] chain in
             self?.install(chain, replacing: step)
         }

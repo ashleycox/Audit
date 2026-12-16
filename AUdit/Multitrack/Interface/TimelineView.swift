@@ -294,7 +294,7 @@ struct TimelineView: View {
             }.disabled(!session.editingAvailable)
             Menu("Mix") {
                 Button("Master Effects…") {
-                    PluginWindows.shared.edit(session.masterInsertChain, title: "Master Effects", master: true, defaults: session.defaults, commit: session.setMasterInsertChain)
+                    PluginWindows.shared.edit(session.masterInsertChain, title: "Master Effects", owner: session.analysisDocument, master: true, defaults: session.defaults, commit: session.setMasterInsertChain)
                 }.disabled(!session.editingAvailable)
                 Menu("Master Gain") {
                     ForEach([-12, -6, -3, 0, 3, 6], id: \.self) { value in

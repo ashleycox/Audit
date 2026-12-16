@@ -18,7 +18,7 @@ extension SettingEntry {
     var isValue: Bool { !isLibrary && (encoder == nil || option != nil) }
 
     func showHelp() {
-        NSHelpManager.shared.find(label, inBook: "com.tbmw.audit.help")
+        HelpDestination.open(helpKeys, fallback: label)
     }
 
     func value(in defaults: UserDefaults?, shortcuts: ShortcutStore) -> String {

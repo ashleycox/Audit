@@ -13,7 +13,8 @@ import Foundation
     func matches(_ query: String) -> Bool {
         let stop: Set<Substring> = ["how","far","do","the","i","a","to","when","is","of","can","my","what"]
         let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { !stop.contains($0) }
-        let content = [label, pane.title, keywords, key].joined(separator: " ").lowercased()
+        guard !words.isEmpty else { return true }
+        let content = searchTerms
         return words.allSatisfy { content.contains($0) }
     }
 

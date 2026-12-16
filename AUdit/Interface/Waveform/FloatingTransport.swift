@@ -64,6 +64,7 @@ final class FloatingTransport: NSWindowController {
 
     func detach(from owner: NSWindow) {
         guard waveformWindow === owner else { return }
+        if let window { RelatedDocumentWindows.shared.attach(window, to: nil, title: "Control") }
         window?.orderOut(nil)
         window?.contentViewController = nil
         waveformWindow = nil
@@ -75,7 +76,7 @@ final class FloatingTransport: NSWindowController {
     private func follow(_ next: NSWindow) -> Bool {
         guard let doc = next.windowController?.document as? SoundDocument, let session = doc.session, let window else { return false }
         waveformWindow = next
-        window.title = "Control — " + session.displayName
+        RelatedDocumentWindows.shared.attach(window, to: doc, title: "Control")
         if editor !== session {
             editor = session
             let host = ShortcutSurface.hosting(TransportControls(session: session).padding())

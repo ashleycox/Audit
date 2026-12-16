@@ -26,6 +26,10 @@ struct ClipboardSlotsView: View {
             HStack {
                 TextField("Search Clipboards", text: $query).shortcutField("clipboards.search")
                     .onSubmit { if !rows.isEmpty { listFocused = true; focusedSlot = model.selected } }
+                if !rows.isEmpty {
+                    ClearListFilter(identifier: "clipboards.clearSearch") { query = ""; listFocused = true }
+                        .disabled(query.isEmpty)
+                }
                 AudioListOrder.picker($order, choices: [.slot, .name, .duration, .reverse], identifier: "clipboards.sort")
             }.disabled(model.working)
             HStack(alignment: .top, spacing: 18) {
@@ -33,7 +37,16 @@ struct ClipboardSlotsView: View {
                     slot(id)
                 }
                 .listStyle(.bordered)
-                .overlay { if rows.isEmpty { Text("No matching clipboards.").foregroundStyle(.secondary) } }
+                .overlay {
+                    if rows.isEmpty {
+                        EmptySearchResults(message: "No matching clipboards.", identifier: "clipboards.clearSearch",
+                                           scope: EditingSheetShortcuts.clipboards) {
+                            query = ""
+                            listFocused = true
+                            focusedSlot = model.selected
+                        }
+                    }
+                }
                 .accessibilityLabel("Saved clipboards")
                 .shortcutField("clipboards.slots")
                 .frame(minWidth: 260, idealWidth: 290, minHeight: 340)

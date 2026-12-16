@@ -1,13 +1,14 @@
 import Foundation
 
 enum FindingReview: String, CaseIterable, Codable, Sendable {
-    case toReview, keep, repaired
+    case toReview, keep, repaired, dismissed
 
     var title: String {
         switch self {
         case .toReview: "To Review"
         case .keep: "Keep"
         case .repaired: "Repaired"
+        case .dismissed: "Dismissed"
         }
     }
 
@@ -16,14 +17,16 @@ enum FindingReview: String, CaseIterable, Codable, Sendable {
         case .toReview: "circle"
         case .keep: "bookmark"
         case .repaired: "checkmark.circle"
+        case .dismissed: "minus.circle"
         }
     }
 
-    var command: EditorCommand {
+    var command: EditorCommand? {
         switch self {
         case .toReview: .markFindingToReview
         case .keep: .keepFinding
         case .repaired: .markFindingRepaired
+        case .dismissed: nil
         }
     }
 }

@@ -219,7 +219,7 @@ final class TimelineSession {
     func editTrackEffects(_ id: UUID) {
         guard editingAvailable, let track = project.tracks.first(where: { $0.id == id }), !track.locked else { return }
         let format = project.format(of: track), original = track.inserts
-        PluginWindows.shared.edit(original, title: track.name + " Effects", channelInserts: format == .stereo, defaults: defaults, onClose: finishTrackPresentation) { [weak self] chain in
+        PluginWindows.shared.edit(original, title: track.name + " Effects", owner: analysisDocument, channelInserts: format == .stereo, defaults: defaults, onClose: finishTrackPresentation) { [weak self] chain in
             guard let self, chain != original else { return }
             guard self.editingAvailable, let current = self.project.tracks.first(where: { $0.id == id }),
                   !current.locked, self.project.format(of: current) == format, current.inserts == original else {

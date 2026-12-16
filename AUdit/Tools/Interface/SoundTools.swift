@@ -91,7 +91,10 @@ enum SoundToolID: String, CaseIterable, Sendable {
 
     func openTool(_ type: SoundToolID, document: NSDocument? = nil, finderInputs: FinderBatchInputs? = nil) {
         if type == .speedMeasurement, let speedWindow {
-            if NSApp.keyWindow !== speedWindow { speedModel?.useProject(document) }
+            if NSApp.keyWindow !== speedWindow {
+                speedModel?.useProject(document)
+                RelatedDocumentWindows.shared.attach(speedWindow, to: document, title: type.title)
+            }
             speedWindow.deminiaturize(nil)
             speedWindow.makeKeyAndOrderFront(nil)
             return
@@ -172,6 +175,15 @@ enum SoundToolID: String, CaseIterable, Sendable {
             window.setContentSize(NSSize(width: 580, height: type == .batchSplit ? 560 : 520))
         }
         window.center()
+        switch type {
+        case .information, .album:
+            RelatedDocumentWindows.shared.attach(window, to: document ?? ApplicationActions.current, title: type.title)
+        case .stats, .split, .transcribe, .speech, .expression:
+            RelatedDocumentWindows.shared.attach(window, to: editor()?.analysisDocument, title: type.title)
+        case .speedMeasurement:
+            RelatedDocumentWindows.shared.attach(window, to: document, title: type.title)
+        default: break
+        }
         windows[window] = close
         window.makeKeyAndOrderFront(nil)
     }

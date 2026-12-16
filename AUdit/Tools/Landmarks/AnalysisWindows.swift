@@ -274,6 +274,7 @@ import SwiftUI
         window.identifier = NSUserInterfaceItemIdentifier("AUdit.Surface.Audio Analysis")
         window.isReleasedWhenClosed = false
         window.title = "Audio Analysis · " + document.displayName
+        RelatedDocumentWindows.shared.attach(window, to: document, title: "Audio Analysis")
         window.setContentSize(.init(width: 740, height: 620))
         window.delegate = shared
         window.center()

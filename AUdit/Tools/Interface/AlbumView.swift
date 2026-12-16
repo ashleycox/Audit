@@ -231,6 +231,7 @@ extension AlbumView {
         }
         return Set(actions.map { ShortcutTarget(kind: "control", context: scope, name: "album." + $0.key, action: "Activate", label: $0.value) })
             .union(sections)
+            .union(SequenceEditor.targets)
             .union(fields.map { ShortcutTarget(kind: "control", context: scope, name: "album." + $0.key, action: "Focus", label: $0.value) })
     }
 }

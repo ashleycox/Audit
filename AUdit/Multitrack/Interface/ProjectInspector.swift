@@ -53,6 +53,7 @@ enum InspectorTarget: Equatable {
             .defaultAppStorage(session.defaults), sizing: [])
         panel.isFloatingPanel = true
         panel.center()
+        RelatedDocumentWindows.shared.attach(panel, to: session.analysisDocument, title: ProjectInspector.title)
         panel.setFrameAutosaveName("Timeline Inspector")
         let controller = NSWindowController(window: panel)
         observer = CloseObserver(owner: self)

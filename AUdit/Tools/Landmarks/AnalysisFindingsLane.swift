@@ -74,6 +74,7 @@ struct AnalysisFindingsLane: View {
             switch state {
             case .toReview: colour = dark ? Color(red: 1, green: 0.77, blue: 0.43) : Color(red: 0.55, green: 0.28, blue: 0.02)
             case .keep: colour = dark ? Color(red: 0.72, green: 0.78, blue: 1) : Color(red: 0.25, green: 0.30, blue: 0.65)
+            case .dismissed: colour = dark ? Color(white: 0.75) : Color(white: 0.34)
             case .repaired: colour = dark ? Color(red: 0.46, green: 0.87, blue: 0.73) : Color(red: 0.01, green: 0.40, blue: 0.34)
             }
             context.fill(path, with: .color(contrast == .increased ? ink : colour))
@@ -100,9 +101,10 @@ struct AnalysisFindingsLane: View {
     private func line(for review: FindingReview) -> CGFloat {
         let height = Self.height(compact: compact)
         switch review {
-        case .toReview: return height * 0.21
-        case .keep: return height * 0.5
-        case .repaired: return height * 0.79
+        case .toReview: return height * 0.15
+        case .keep: return height * 0.38
+        case .repaired: return height * 0.62
+        case .dismissed: return height * 0.85
         }
     }
 

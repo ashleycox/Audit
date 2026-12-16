@@ -229,3 +229,30 @@ import Testing
         #expect(busyGo?.perform() != true)
     }
 }
+
+extension TimelineBrowserTests {
+    @Test func clearingAnEmptySearchRestoresTheRememberedClipAndFilter() throws {
+        defer { close() }
+        session.load(try project())
+        let browser = session.browser
+        let row = try #require(session.browserEntries.first)
+        browser.selectedID = row.id
+        browser.filter = .cues
+        browser.query = "Unmatched search"
+        let view = TimelineBrowser(session: session, browser: browser).defaultAppStorage(defaults)
+            .background(Color(nsColor: .windowBackgroundColor))
+        let window = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+        window.identifier = .init("AUdit.Surface.Multitrack")
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(.init(width: 420, height: 320))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try captureQualityWindow(window, name: "empty-filtered-clips", appearance: .aqua)
+        let clear = ShortcutTarget(kind: "control", context: "Multitrack", name: "timelineBrowser.clear", action: "Activate")
+        let action = try #require(InterfaceShortcuts().controls(in: window).first { $0.target == clear })
+        try #require(action.perform())
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(browser.filter == .all && browser.query.isEmpty && browser.selectedID == row.id)
+        #expect(!InterfaceShortcuts().controls(in: window).contains { $0.target == clear && $0.enabled })
+    }
+}

@@ -2,7 +2,12 @@ import SwiftUI
 
 struct AnalysisFindingsView: View {
     static let shortcutTargets: Set<ShortcutTarget> = [
-        .init(kind: "control", context: "Audio Analysis", name: "analysis.reviewFilter", action: "Activate", label: "Review State")
+        .init(kind: "control", context: "Audio Analysis", name: "analysis.reviewFilter", action: "Activate", label: "Review State"),
+        .init(kind: "control", context: "Audio Analysis", name: "analysis.accept", action: "Activate", label: "Accept"),
+        .init(kind: "control", context: "Audio Analysis", name: "analysis.skip", action: "Activate", label: "Skip"),
+        .init(kind: "control", context: "Audio Analysis", name: "analysis.dismiss", action: "Activate", label: "Dismiss"),
+        .init(kind: "control", context: "Audio Analysis", name: "analysis.revisit", action: "Activate", label: "Revisit"),
+        .init(kind: "control", context: "Audio Analysis", name: "analysis.undoDecision", action: "Activate", label: "Undo Decision")
     ]
 
     @Bindable var model: AnalysisWorkspace
@@ -38,8 +43,13 @@ struct AnalysisFindingsView: View {
                     Text("All States").tag(nil as FindingReview?)
                     ForEach(FindingReview.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
                 }.fixedSize().accessibilityIdentifier("analysis.reviewFilter")
+                Text(model.reviewPosition).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
+                if model.hasFindingFilters, !model.visible.isEmpty {
+                    Button("Clear Filters") { model.clearFindingFilters() }.accessibilityIdentifier("analysis.clearFilters")
+                }
             }
+            if !model.visible.isEmpty || model.canUndoDecision { decisions }
             if model.visible.isEmpty {
                 emptyFindings
             } else {
@@ -54,6 +64,30 @@ struct AnalysisFindingsView: View {
                 filterAccessibilityFocused = true
             }
         }
+    }
+
+    private var decisions: some View {
+        HStack {
+            Button("Accept") { decide(.keep) }
+                .disabled(!model.canSetReview(.keep)).accessibilityIdentifier("analysis.accept")
+                .helpTag("Mark as Keep and move to the next unresolved finding.")
+            Button("Skip") { model.skipFinding() }
+                .disabled(!model.canSkipFinding).accessibilityIdentifier("analysis.skip")
+                .helpTag("Leave the status unchanged and move to the next unresolved finding.")
+            Button("Dismiss") { decide(.dismissed) }
+                .disabled(!model.canSetReview(.dismissed)).accessibilityIdentifier("analysis.dismiss")
+                .helpTag("Mark as Dismissed without removing the finding.")
+            Button("Revisit") { decide(.toReview) }
+                .disabled(!model.canSetReview(.toReview)).accessibilityIdentifier("analysis.revisit")
+                .helpTag("Return this finding to To Review.")
+            Spacer()
+            Button("Undo Decision") { model.undoAnalysis() }
+                .disabled(!model.canUndoDecision).accessibilityIdentifier("analysis.undoDecision")
+        }.disabled(!canAct)
+    }
+
+    private func decide(_ state: FindingReview) {
+        if let id = model.selectedID { model.setReview(state, for: id) }
     }
 
     private var findingList: some View {
@@ -96,7 +130,7 @@ struct AnalysisFindingsView: View {
                     Divider()
                     Menu("Review Status") {
                         ForEach(FindingReview.allCases, id: \.self) { review in
-                            Button(review.command.title) { model.setReview(review, for: row.id) }
+                            Button(review.command?.title ?? "Dismiss Finding") { model.setReview(review, for: row.id) }
                                 .disabled(model.reviewStatus(of: row.id) == review)
                         }
                     }

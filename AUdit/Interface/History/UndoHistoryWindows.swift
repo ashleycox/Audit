@@ -58,6 +58,7 @@ final class UndoHistoryWindows: NSObject, NSWindowDelegate {
         window.identifier = .init("AUdit.Surface." + scope)
         window.isReleasedWhenClosed = false
         window.title = scope + (browser.document.map { " · " + $0.displayName } ?? "")
+        RelatedDocumentWindows.shared.attach(window, to: browser.document, title: scope)
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentMinSize = .init(width: 740, height: 540)

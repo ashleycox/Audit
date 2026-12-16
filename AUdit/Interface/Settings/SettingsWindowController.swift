@@ -67,6 +67,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var query = ""
     var changedOnly = false
     var revision = 0
+    @ObservationIgnored var offsets: [SettingsPane: CGFloat] = [:]
     var resetRevision = 0
     var sheet: SettingsSheet?
     var pendingReset: [SettingEntry] = []
@@ -128,6 +129,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
             return
         }
         revealTask?.cancel()
+        let switching = self.pane != pane
+        if switching { retainPosition() }
         self.pane = pane
         reveal = setting.map { SettingsReveal(key: $0.key) }
         if project == nil { defaults.set(pane.rawValue, forKey: "lastSettingsPane") }
@@ -143,6 +146,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
                 guard !Task.isCancelled else { return }
                 window.contentView?.layoutSubtreeIfNeeded()
                 self.focus(setting, in: window)
+            } else if switching {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                window.contentView?.layoutSubtreeIfNeeded()
+                self.restorePosition()
             }
             if window.isVisible { InterfaceShortcuts.shared.discoverOpenWindows() }
         }
@@ -237,6 +245,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 private struct SettingsContent: View {
     @Bindable var model: SettingsNavigation
     @FocusState private var searchFocused: Bool
+    @FocusState private var focusedPane: SettingsPane?
 
     private var entries: [SettingEntry] {
         _ = model.revision
@@ -254,7 +263,7 @@ private struct SettingsContent: View {
                     .onSubmit { if let first = results.first { model.show(first.pane, setting: first) } }
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("settings.search")
                 Toggle("Show changed settings", isOn: $model.changedOnly).toggleStyle(.checkbox)
-                if filtering, let key = model.reveal?.key, let entry = results.first(where: { $0.key == key }) {
+                if filtering, let key = model.reveal?.key, let entry = entries.first(where: { $0.key == key }) {
                     HStack {
                         Button("Back to Results") { searchFocused = true }
                             .accessibilityIdentifier("settingReview.back")
@@ -274,12 +283,11 @@ private struct SettingsContent: View {
                                     } label: {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(entry.label)
-                                        if model.project != nil {
-                                            Text(ProjectPreferenceSchema.shared.contains(entry.key) ? "AUdit Settings on this Mac" :
-                                                 model.changed(entry) ? "Set in this project" : "Uses AUdit Settings")
-                                                .font(.caption.weight(.medium))
-                                        }
-                                            Text(entry.pane.title).foregroundStyle(.secondary).font(.caption)
+                                            Text(entry.location).font(.caption.weight(.medium))
+                                            Text(model.source(entry)).foregroundStyle(.secondary).font(.caption)
+                                            if let requirement = model.missingRequirement(entry) {
+                                                Text(requirement).font(.caption.weight(.medium))
+                                            }
                                             if let value = entry.summary(in: model.defaults, shortcuts: model.shortcuts) {
                                                 Text(value).font(.caption).foregroundStyle(.secondary)
                                             }
@@ -296,6 +304,12 @@ private struct SettingsContent: View {
                                             .background(model.pane == pane ? Color.accentColor.opacity(0.20) : Color.clear,
                                                         in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
                                     }.buttonStyle(.plain).accessibilityLabel(pane.title)
+                                        .focusable()
+                                        .focused($focusedPane, equals: pane)
+                                        .onMoveCommand { direction in
+                                            guard direction == .up || direction == .down else { return }
+                                            focusedPane = model.move(from: pane, by: direction == .up ? -1 : 1)
+                                        }
                                         .accessibilityIdentifier(pane.shortcutID)
                                         .accessibilityAddTraits(model.pane == pane ? .isSelected : [])
                                         .id(pane)
@@ -305,6 +319,9 @@ private struct SettingsContent: View {
                     }
                     .onChange(of: filtering ? nil : model.pane, initial: true) { _, pane in
                         if let pane { proxy.scrollTo(pane) }
+                    }
+                    .onChange(of: focusedPane) {
+                        if !filtering, let focusedPane { proxy.scrollTo(focusedPane) }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
                         if !filtering { proxy.scrollTo(model.pane) }
@@ -316,6 +333,14 @@ private struct SettingsContent: View {
                 model.pane.content(defaults: model.defaults, shortcuts: model.shortcuts, project: model.project != nil)
                     .id("\(model.pane.rawValue).\(model.resetRevision)")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                        // AppKit keeps the field editor alive through a resize.
+                        // Reveal its bounds without changing first responder.
+                        guard let scroll = model.paneScrollView, let content = scroll.documentView,
+                              let editor = model.window?.firstResponder as? NSView,
+                              editor.isDescendant(of: content) else { return }
+                        content.scrollToVisible(content.convert(editor.bounds, from: editor).insetBy(dx: 0, dy: -6))
+                    }
                 Divider()
                 HStack {
                     Button("Review…") { model.sheet = .review }.accessibilityIdentifier("settingReview.open")
@@ -357,18 +382,12 @@ private struct SettingsContent: View {
 
 @MainActor final class SettingsWindowController: NSWindowController {
     let navigation: SettingsNavigation
-    private var nameObservation: NSKeyValueObservation?
-
     func attach(_ session: TimelineSession?) {
-        nameObservation = nil
         navigation.attach(session)
-        guard let document = navigation.owner?.analysisDocument else { return }
-        window?.subtitle = document.displayName
-        nameObservation = document.observe(\.displayName, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in
-                guard let self, let current = self.navigation.owner?.analysisDocument else { return }
-                self.window?.subtitle = current.displayName
-            }
+        if let window {
+            // Each pane owns the title. The subtitle follows its project.
+            RelatedDocumentWindows.shared.attach(window, to: navigation.owner?.analysisDocument,
+                                                 title: "Project Settings", subtitle: true)
         }
     }
 

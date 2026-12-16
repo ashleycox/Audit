@@ -189,3 +189,129 @@ extension AlbumSequenceTests {
         #expect(cue.map(\.isrc) == ["GBABC2600001", "GBABC2600002"])
     }
 }
+
+extension AlbumSequenceTests {
+    @Test func mergingReordersFilesAndUsesTheAuditionedGapAndChapterPositions() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let intro = folder.appending(path: "Intro.wav"), outro = folder.appending(path: "Outro.wav")
+        let first = try AudioClip(samples: [[Float](repeating: 0.25, count: 12_000)], sampleRate: 48_000)
+        let second = try AudioClip(samples: [[Float](repeating: -0.5, count: 12_000)], sampleRate: 48_000)
+        try AudioFiles.write(first, to: intro)
+        try AudioFiles.write(second, to: outro)
+        var draft = try await AudioSequence.reading([intro, outro], settings: .init(encoding: .wave), addStarts: true)
+        draft.tracks[1].title = "Closing"
+        draft.tracks[1].gap = 4_800
+        let moved = try await draft.moving(1, by: -1)
+        let preview = try await moved.preview(after: 0, seconds: 0.1)
+        #expect(preview.frameCount == 14_400)
+        #expect(preview.interleaved(4_799..<4_801) == [-0.5, 0])
+        #expect(preview.interleaved(9_599..<9_601) == [0, 0.25])
+        let output = folder.appending(path: "Programme.wav")
+        try await moved.save(output)
+        let checked = try AudioFiles.read(output)
+        #expect(checked.frameCount == moved.review.frames && checked.cueFrames == [0, 16_800])
+        #expect(checked.cuePoints.map(\.name) == ["Closing", "Intro"])
+        #expect(checked.interleaved(7_200..<21_600) == preview.interleaved(0..<14_400))
+        await #expect(throws: ToolFailure.self) { try await moved.save(intro) }
+    }
+
+    @Test func chapterAndSplitOrderRoundTripTheEditedTitlesAndTiming() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clip = try recording()
+        var split = AudioSequence(clip: clip, cues: clip.cueFrames, name: "Study", use: .split, settings: .init(encoding: .wave))
+        split = try await split.moving(0, by: 1)
+        split.tracks[0].title = "Opening"
+        split.tracks[0].filename = "New opening"
+        split.tracks[0].gap = 800
+        let output = try await split.writeSection(0, output: split.review.entries[0].output, folder: folder)
+        let result = try AudioFiles.read(output)
+        #expect(output.lastPathComponent == "New opening.wav" && result.frameCount == 20_800)
+        #expect(result.sourceFormat?.fileInformation?.values.text["TITLE"] == ["Opening"])
+        var chapters = AudioSequence(clip: clip, cues: clip.cueFrames, name: "Study", use: .chapters, settings: .init(encoding: .aac))
+        chapters = try await chapters.moving(1, by: -1)
+        chapters.tracks[0].gap = 800
+        chapters.tracks[1].title = "End"
+        let book = folder.appending(path: "Study.m4a")
+        try await chapters.save(book)
+        let reopened = try AudioFiles.read(book)
+        #expect(reopened.cueFrames == [0, 20_800])
+        #expect(reopened.cuePoints.map(\.name) == ["Second movement", "End"])
+    }
+
+    @MainActor @Test func editedSequencesExposeReorderingAndJoinAuditionToKeyboardUsers() async throws {
+        let clip = try recording()
+        let player = SilentPlayback(), work = ToolWork()
+        for use in [AudioSequence.Use.split, .chapters] {
+            let sequence = AudioSequence(clip: clip, cues: clip.cueFrames, name: "audit-demo", use: use,
+                                         settings: .init(encoding: use == .split ? .wave : .aac))
+            let view = SequenceEditor(draft: sequence, job: work, player: .init(player), apply: use == .split ? { _ in } : nil)
+            let panel = NSWindow(contentViewController: ShortcutSurface.hosting(view))
+            panel.isReleasedWhenClosed = false
+            panel.title = SequenceEditor.scope
+            defer { panel.close() }
+            panel.setContentSize(.init(width: 556, height: 462))
+            let name = use == .split ? "sequence-split" : "sequence-chapters"
+            try captureQualityWindow(panel, name: name, appearance: .aqua)
+            func action(_ id: String) throws -> InterfaceShortcuts.Action {
+                panel.contentView?.layoutSubtreeIfNeeded()
+                let target = ShortcutTarget(kind: "control", context: SequenceEditor.scope, name: "sequence." + id, action: "Activate")
+                #expect(SequenceEditor.targets.contains(target))
+                return try #require(InterfaceShortcuts().controls(in: panel).first { $0.target == target })
+            }
+            #expect(try action("join").perform())
+            await work.operation?.value
+            #expect(player.isRunning && player.clip.frameCount == 32_000)
+            #expect(try action("stop").perform())
+            #expect(!player.isRunning)
+            #expect(try action("down").perform())
+            await work.operation?.value
+            #expect(try !action("join").enabled)
+            panel.setContentSize(.init(width: 680, height: 550))
+            try captureQualityWindow(panel, name: name + "-dark", appearance: .darkAqua)
+        }
+        try inspectEditSheet(CueExportView(clip: clip, cues: clip.cueFrames, name: "audit-demo", job: work),
+                             "split-markers", 486, 336)
+    }
+}
+
+extension AlbumSequenceTests {
+    @MainActor @Test func reviewAudioBeforeStartingAFileOrChapterExport() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appending(path: "audit-demo.wav"), last = folder.appending(path: "outro.wav")
+        let clip = try recording()
+        try AudioFiles.write(clip.sliced(0..<20_000), to: first)
+        try AudioFiles.write(clip.sliced(20_000..<40_000), to: last)
+        var draft = try await AudioSequence.reading([first, last], settings: .init(encoding: .wave), addStarts: true)
+        draft.tracks[0].gap = 800
+        let work = ToolWork()
+        let editor = SequenceEditor(draft: draft, job: work, player: .init(SilentPlayback()))
+        try inspectEditSheet(editor, "sequence-merge", 600, 482)
+        let options = MultipleExportOptions(source: .waveform(clip, 0..<0, [0]), name: "audit-demo",
+                                            initial: .sound, folder: nil, defaults: defaults)
+        defer { options.close() }
+        options.selected = [.aac]
+        options.highlighted = .aac
+        let panel = NSWindow(contentViewController: ShortcutSurface.hosting(MultipleExportView(options: options) {}))
+        panel.isReleasedWhenClosed = false
+        panel.title = "Export Audio"
+        defer { panel.close() }
+        panel.setContentSize(.init(width: 680, height: 760))
+        try captureQualityWindow(panel, name: "aac-chapters", appearance: .aqua)
+        let target = ShortcutTarget(kind: "control", context: "Export Audio", name: "sequence.chapters", action: "Activate")
+        #expect(SequenceEditor.targets.contains(target))
+        let button = try #require(InterfaceShortcuts().controls(in: panel).first { $0.target == target })
+        #expect(button.enabled)
+        options.settings[.aac]?.includeCues = false
+        panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(!InterfaceShortcuts().controls(in: panel).contains { $0.target == target && $0.enabled })
+    }
+}

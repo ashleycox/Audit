@@ -15,8 +15,14 @@ import Testing
         init() throws {
             defaults = try #require(UserDefaults(suiteName: domain))
             speech = .init(defaults: defaults, voiceOverEnabled: { false }, post: { _, _ in })
+            // Four generated FM notes make the same channel peaks and
+            // note boundaries visible in every offscreen appearance.
+            let notes = [220.0, 329.63, 293.66, 392.0]
             let samples = (0..<16_000).map { frame in
-                Float(0.65 * sin(Double(frame) * 0.07) * abs(sin(Double(frame) * 0.0007)))
+                let t = Double(frame % 4_000) / 8_000
+                let phase = 2 * Double.pi * notes[frame / 4_000] * t
+                let envelope = min(1, t * 100) * exp(-5 * t) * min(1, (0.5 - t) * 50)
+                return Float(0.65 * envelope * sin(phase + 1.1 * sin(2 * phase)))
             }
             audio = try AudioClip(samples: [samples, samples.map { $0 * 0.5 }], sampleRate: 8_000)
             editor = EditorSession(clip: audio, displayName: "Interview", speech: speech, defaults: defaults, audio: SilentPlayback())

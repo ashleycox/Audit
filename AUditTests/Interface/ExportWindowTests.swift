@@ -415,6 +415,7 @@ extension ExportWindowTests {
         try captureQualityWindow(window, name: "trim-join", appearance: .aqua)
         window.setContentSize(.init(width: 640, height: 524))
         try captureQualityWindow(window, name: "trim-join-dark", appearance: .darkAqua)
+        try AudioFiles.write(clip, to: folder.appending(path: "outro.m4a"), encoding: .aac)
         let merger = FileProcessingView(merge: true, disc: false, profile: nil, job: job, initialFiles: [url, folder.appending(path: "outro.m4a")])
         let main = NSWindow(contentViewController: ShortcutSurface.hosting(merger))
         main.isReleasedWhenClosed = false

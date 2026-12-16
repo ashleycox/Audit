@@ -705,6 +705,8 @@ final class SoundDocument: ConcurrentDocument {
 
 @MainActor
 final class DocumentWindow: NSWindow {
+    private(set) lazy var focusRoute = EditorFocusRoute(window: self)
+
     private var documentToolbar: DocumentToolbar?
     var automaticTiling = AutomaticWindowTiling.shared
     private var hasOpened = false
@@ -735,6 +737,9 @@ final class DocumentWindow: NSWindow {
 
     // AppKit can consume a Command-modified key-up before it reaches the first responder.
     override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel].contains(event.type) {
+            focusRoute.clearGuide()
+        }
         if event.type == .keyUp { speech?.finishSeek(.repeatingKey(event.keyCode)) }
         super.sendEvent(event)
     }
@@ -815,6 +820,8 @@ final class DocumentWindow: NSWindow {
         let window = DocumentWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 580),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.speech = speech
+        // Observe the first child sheet, even before a focus shortcut is used.
+        _ = window.focusRoute
         window.tabbingMode = .preferred
         window.tabbingIdentifier = "AUdit Editors"
         window.contentMinSize = NSSize(width: 420, height: 320)

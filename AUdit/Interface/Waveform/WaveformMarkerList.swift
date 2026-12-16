@@ -15,6 +15,7 @@ struct WaveformMarkerList: View {
     private enum Focus: Hashable { case search, results, row(Int) }
     static let scope = "Waveform Markers"
     static let shortcutTargets: Set<ShortcutTarget> = Set([
+        ("waveformMarkers.clear", "Clear Search", "Activate"),
         ("waveformMarkers.search", "Search Markers", "Focus"),
         ("waveformMarkers.results", "Marker Results", "Focus"),
         ("waveformMarkers.sort", "Sort by", "Activate"),
@@ -74,14 +75,26 @@ struct WaveformMarkerList: View {
                 Spacer()
                 AudioListOrder.picker($order, choices: [.position, .name, .reverse], identifier: "waveformMarkers.sort")
             }
-            TextField("Search Markers", text: $query)
-                .accessibilityIdentifier("waveformMarkers.search")
-                .focused($keyboardFocus, equals: .search).accessibilityFocused($accessibilityFocus, equals: .search)
-                .onSubmit { if !rows.isEmpty { focusResults(rows) } }
+            HStack {
+                TextField("Search Markers", text: $query)
+                    .accessibilityIdentifier("waveformMarkers.search")
+                    .focused($keyboardFocus, equals: .search).accessibilityFocused($accessibilityFocus, equals: .search)
+                    .onSubmit { if !rows.isEmpty { focusResults(rows) } }
+                if !rows.isEmpty || query.isEmpty {
+                    ClearListFilter(identifier: "waveformMarkers.clear") { query = ""; focusSearch() }
+                        .disabled(query.isEmpty)
+                }
+            }
             if rows.isEmpty {
-                Text(query.isEmpty ? "This waveform has no markers." : "No matching markers.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if query.isEmpty {
+                    Text("This waveform has no markers.")
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    EmptySearchResults(message: "No matching markers.", identifier: "waveformMarkers.clear", scope: Self.scope) {
+                        query = ""
+                        focusSearch()
+                    }
+                }
             } else {
                 List(rows, id: \.frame, selection: $selectedFrame) { marker in row(marker).tag(marker.frame) }
                     .listStyle(.inset)
@@ -95,7 +108,9 @@ struct WaveformMarkerList: View {
                 Button("Delete Marker", role: .destructive) {
                     guard let selected, session.canUseMarker(at: selected.frame) else { return }
                     session.deleteMarker(at: selected.frame)
-                    selectedFrame = (rows.first { $0.frame > selected.frame } ?? rows.last { $0.frame < selected.frame })?.frame
+                    let index = rows.firstIndex { $0.frame == selected.frame } ?? 0
+                    let remaining = rows.filter { $0.frame != selected.frame }
+                    selectedFrame = remaining.indices.contains(index) ? remaining[index].frame : remaining.last?.frame
                     if selectedFrame != nil { focusResults(rows) }
                     else { focusSearch() }
                 }.accessibilityIdentifier("waveformMarkers.delete").disabled(!canUseMarker)

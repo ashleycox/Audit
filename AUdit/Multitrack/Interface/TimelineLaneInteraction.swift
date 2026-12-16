@@ -46,12 +46,19 @@ struct TimelineEmptyDropView: View {
 
     var body: some View {
         let label = fileCount == 1 ? "Drop to Add Track" : "Drop to Add \(fileCount.formatted()) Tracks"
-        ContentUnavailableView(fileCount == 0 ? "No Tracks" : label,
-                               systemImage: fileCount == 0 ? "waveform" : "waveform.badge.plus",
-                               description: Text(fileCount == 0 ? "Drop audio here, import a file or add a track to record." : "Position 0:00"))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { if fileCount > 0 { Color.accentColor.opacity(0.12) } }
-            .overlay { DropTarget(session: session) { fileCount = $0 } }
+        ZStack {
+            // The drop destination stays alive when a drag changes the
+            // message. Buttons sit above it for ordinary pointer events.
+            DropTarget(session: session) { fileCount = $0 }
+            if fileCount == 0 {
+                EmptyEditorActions(context: .project(session))
+            } else {
+                Label(label + " at 0:00", systemImage: "waveform.badge.plus")
+                    .font(.headline).allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { if fileCount > 0 { Color.accentColor.opacity(0.12) } }
     }
 
     private struct DropTarget: NSViewRepresentable {

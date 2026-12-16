@@ -84,6 +84,10 @@ struct ShortcutPreset: Codable, Equatable, Identifiable {
             if let key = action.key { keys[action.target] = [ShortcutChord(key)] }
         }
         keys[ShortcutTarget(.cycleWaveformMark)] = [ShortcutChord("m", .option)]
+        keys[ShortcutTarget(.returnToDocument)] = [ShortcutChord("f8", .option)]
+        keys[ShortcutTarget(.nextEditorArea)] = [ShortcutChord("f7", .option)]
+        keys[ShortcutTarget(.previousEditorArea)] = [ShortcutChord("f7", [.option, .shift])]
+        keys[ShortcutTarget(.returnToEditorControl)] = [ShortcutChord("f6", [.option, .shift])]
         keys[ShortcutTarget(.restoreVisibleControls)] = [ShortcutChord("0", [.command, .option, .shift])]
         keys[ShortcutTarget(.projectSettings)] = [ShortcutChord(",", [.command, .option])]
         keys[ShortcutTarget(.sampleEditor)] = [ShortcutChord("p", [.command, .option])]

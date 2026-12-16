@@ -10,9 +10,12 @@ final class PluginWindows {
     private var windows: [UUID: NSWindowController] = [:]
     private var closeActions: [UUID: () -> Void] = [:]
 
-    func edit(_ chain: [PluginInsert], title: String, preview: PluginAudition? = nil,
+    func edit(_ chain: [PluginInsert], title: String, owner: NSDocument?, preview: PluginAudition? = nil,
               channelInserts: Bool = false, master: Bool = false, defaults: UserDefaults = .standard, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) {
         let controller = controller(for: chain, title: title, preview: preview, channelInserts: channelInserts, master: master, defaults: defaults, onClose: onClose, commit: commit)
+        if let panel = controller.window {
+            RelatedDocumentWindows.shared.attach(panel, to: owner, title: title)
+        }
         controller.window?.center()
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
@@ -22,6 +25,7 @@ final class PluginWindows {
                     channelInserts: Bool = false, master: Bool = false, defaults: UserDefaults = .standard, onClose: (() -> Void)? = nil, commit: @escaping ([PluginInsert]) -> Void) -> NSWindowController {
         let id = UUID(), model = ChainEditor(chain: chain, preview: preview, channelInserts: channelInserts, defaults: defaults)
         let panel = NSPanel()
+        model.chainPanel = panel
         panel.title = title
         panel.styleMask = [.titled, .closable, .resizable, .utilityWindow]
         panel.isFloatingPanel = true
@@ -49,6 +53,7 @@ final class PluginWindows {
 
 @MainActor @Observable
 private final class ChainEditor {
+    @ObservationIgnored weak var chainPanel: NSPanel?
     var chain: [PluginInsert]
     var selected: UUID?
     var message: String?
@@ -161,11 +166,17 @@ private final class ChainEditor {
             // Register text capture for the vendor-supplied view. The generic parameter view
             // already exposes named controls through the app's SwiftUI interface.
             if custom != nil { AUPluginDisplayReader.install(in: window) }
+            window.identifier = .init("AUdit.Surface." + insert.descriptor.name)
             window.title = insert.descriptor.name
             window.styleMask = [.titled, .resizable, .closable, .utilityWindow]
             window.isFloatingPanel = true
             if window.frame.width < 120 || window.frame.height < 100 { window.setContentSize(NSSize(width: 540, height: 400)) }
             window.center()
+            // The request for a vendor view can finish after the user has
+            // selected a different document. Resolve only its own chain.
+            guard let chainPanel else { return }
+            let registry = RelatedDocumentWindows.shared
+            registry.attach(window, to: registry.document(for: chainPanel), title: insert.descriptor.name)
             let wc = NSWindowController(window: window)
             editors[insert.id]?.close()
             editors[insert.id] = wc

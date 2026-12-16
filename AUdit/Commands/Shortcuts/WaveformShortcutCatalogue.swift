@@ -8,6 +8,11 @@ import Foundation
         func add(_ scope: String, _ id: String, _ title: String, _ verb: String = "Activate") {
             controls.insert(.init(kind: "control", context: scope, name: id, action: verb, label: title))
         }
+        for command in [EditorCommand.openDocument, .record, .paste, .importCreate, .addMonoTrack, .addStereoTrack] {
+            let scope = [.importCreate, .addMonoTrack, .addStereoTrack].contains(command) ? "Multitrack" : "Waveform"
+            add(scope, EmptyEditorActions.identifier(for: command), EmptyEditorActions.label(for: command))
+        }
+        add(EditingSheetShortcuts.clipboards, "clipboards.clearSearch", "Clear Search")
         add(EditingSheetShortcuts.clipboards, "clipboards.search", "Search Clipboards", "Focus")
         add(EditingSheetShortcuts.clipboards, "clipboards.sort", "Sort by")
         add(EditingSheetShortcuts.clipboards, "clipboards.reveal", "Reveal")

@@ -142,6 +142,7 @@ struct ContinuousTranscript: View {
             if linkSelection { followBrackets() }
             else { selected = NSRange(location: 0, length: 0); describe() }
         }
+        .onChange(of: words.first?.caption, initial: true) { _, id in model.captionSelection = id }
         .onChange(of: model.source.selection) { if linkSelection { followBrackets() } }
         .onChange(of: activeTracks) { if linkSelection { followBrackets() } }
     }

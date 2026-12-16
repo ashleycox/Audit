@@ -270,8 +270,10 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
         let window = menu("Window")
         add([.nextSoundWindow, .switchControl], to: window)
+        add([.nextEditorArea, .previousEditorArea, .returnToEditorControl], to: window)
         command(.showEditStatus, in: window)
         window.addItem(.separator())
+        add([.bringRelatedWindows, .returnToDocument, .arrangeRelatedWindows], to: window)
         add([.cascadeDocuments, .tileDocumentsHorizontally, .tileDocumentsVertically], to: window)
         window.addItem(.separator())
         nativeItem(.minimise, in: window)
@@ -412,6 +414,14 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if inputEvent?.isARepeat != true { _ = handle(cmd) }
             return
         }
+        if cmd.managesRelatedWindows {
+            if inputEvent?.isARepeat != true { _ = RelatedDocumentWindows.shared.perform(cmd, from: keyWindow()) }
+            return
+        }
+        if cmd.routesEditorFocus {
+            if inputEvent?.isARepeat != true { _ = (keyWindow() as? DocumentWindow)?.focusRoute.perform(cmd) }
+            return
+        }
         if cmd == .runCommand || cmd == .showEditStatus { _ = handle(cmd); return }
         if cmd.isUpdateCommand {
             // An assigned key can auto-repeat, which must never flip the preference again.
@@ -513,6 +523,10 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 if quick.ownsControls(keyWindow()) { return quick.canControlQuickTake(cmd) }
                 return WaveRecordingPanel.canHandle(cmd) || editor?.dictation.canPerform(cmd) == true || timeline?.canPerform(cmd) == true
                     || quick.canControlQuickTake(cmd)
+            case .bringRelatedWindows, .returnToDocument, .arrangeRelatedWindows:
+                return RelatedDocumentWindows.shared.canPerform(cmd, from: keyWindow())
+            case .nextEditorArea, .previousEditorArea, .returnToEditorControl:
+                return (keyWindow() as? DocumentWindow)?.focusRoute.canPerform(cmd) == true
             case .showControl, .switchControl: return editor != nil
             case .nextSoundWindow: return ApplicationActions.soundWindows.count > 1
             default: break
@@ -719,7 +733,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
             let channels = editor.selectedChannels
             let preview = PluginAudition(audio: editor.clip.sliced(range), channels: channels, playhead: editor.position - range.lowerBound,
                                          options: EffectPreviewOptions(defaults: editor.defaults))
-            PluginWindows.shared.edit([], title: "Selection Plug-in Chain", preview: preview, defaults: editor.defaults) { [weak editor] chain in
+            PluginWindows.shared.edit([], title: "Selection Plug-in Chain", owner: editor.analysisDocument, preview: preview, defaults: editor.defaults) { [weak editor] chain in
                 guard let editor, !editor.isBusy, !chain.isEmpty, editor.waveformRevision == revision else { return }
                 editor.setChannelScope(IndexSet(channels))
                 editor.select(range)
@@ -730,7 +744,7 @@ final class ApplicationMenus: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
     @objc private func showMasterPlugins(_ sender: Any?) {
-        if let timeline { PluginWindows.shared.edit(timeline.masterInsertChain, title: "Master Plug-in Chain", master: true, defaults: timeline.defaults, commit: timeline.setMasterInsertChain) }
+        if let timeline { PluginWindows.shared.edit(timeline.masterInsertChain, title: "Master Plug-in Chain", owner: timeline.analysisDocument, master: true, defaults: timeline.defaults, commit: timeline.setMasterInsertChain) }
     }
     @objc private func toggleFloat(_ sender: Any?) {
         guard let window = NSApp.mainWindow else { return }

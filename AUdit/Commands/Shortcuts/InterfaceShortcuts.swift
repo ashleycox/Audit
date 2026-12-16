@@ -203,6 +203,16 @@ final class InterfaceShortcuts: NSObject {
                 }
                 return true
             }
+            if command.managesRelatedWindows {
+                guard let window, window === keyWindow, trackingMenu == nil,
+                      RelatedDocumentWindows.shared.canPerform(command, from: window) else { return false }
+                return event.isARepeat || RelatedDocumentWindows.shared.perform(command, from: window)
+            }
+            if command.routesEditorFocus {
+                guard let editor = window as? DocumentWindow, editor === keyWindow,
+                      trackingMenu == nil, editor.focusRoute.canPerform(command) else { return false }
+                return event.isARepeat || editor.focusRoute.perform(command)
+            }
             guard !(window?.firstResponder is any EditorKeyTarget),
                   window?.sheetParent == nil, window?.attachedSheet == nil, window == keyWindow,
                   NSApp.modalWindow == nil,

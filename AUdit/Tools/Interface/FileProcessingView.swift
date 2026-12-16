@@ -16,6 +16,7 @@ struct FileProcessingView: View {
     @State private var addCues = true
     @State private var trimInputs: [CompressedEdit.Source] = []
     @State private var trimming = false
+    @State private var mergeDraft: AudioSequence?
     @State private var mounted: [URL] = []
     @State private var recursive = true
     @State private var selectedDisc: URL?
@@ -110,14 +111,16 @@ struct FileProcessingView: View {
                         }
                     }.disabled(job.running || files.isEmpty)
                 }
-                Button(merge ? "Save Merged File…" : "Process to Folder…") {
+                Button(merge ? "Review Joins…" : "Process to Folder…") {
                     if merge { chooseMergedFile() } else { chooseBatchFolder() }
                 }.keyboardShortcut(.defaultAction).disabled(job.running || files.count < (merge ? 2 : 1))
+                    .accessibilityIdentifier(merge ? "Save Merged File…" : "Process to Folder…")
             }
         }
         .padding(16).frame(minWidth: 420, minHeight: 340)
         .background(Color(nsColor: .windowBackgroundColor))
         .task { if disc { await refreshDiscs() } }
+        .sheet(item: $mergeDraft) { snapshot in SequenceEditor(draft: snapshot, job: job) }
         .sheet(item: $batch) { BatchReviewView(run: $0, job: job) }
         .sheet(isPresented: $trimming) {
             CompressedEditView(entries: trimInputs.map(CompressedEditView.Entry.init), mark: addCues, job: job)
@@ -214,12 +217,12 @@ struct FileProcessingView: View {
 
     private func chooseMergedFile() {
         let inputs = files.map(\.url), cues = addCues
-        ExportAudioPanel.choose(name: "Merged Audio") { output, options in
-            job.run(count: 1) { job in
-                job.activity = "Merging audio"
-                try await SoundFileTools.merge(inputs, to: output, encoding: options.encoding, addCues: cues, settings: options)
-                job.outputs.append(.init(text: output.lastPathComponent, file: output))
-            }
+        let options = settings
+        job.run(count: 1) { work in
+            work.activity = "Checking the sequence"
+            let captured = try await AudioSequence.reading(inputs, settings: options, addStarts: cues)
+            try Task.checkCancellation()
+            mergeDraft = captured
         }
     }
 }

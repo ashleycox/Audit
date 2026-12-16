@@ -16,6 +16,7 @@ struct TimelineBrowser: View {
 
     static let shortcutTargets: Set<ShortcutTarget> = Set([
         ("timelineBrowser.search", "Search Clips & Markers", "Focus"),
+        ("timelineBrowser.clear", "Clear Filters", "Activate"),
         ("timelineBrowser.show", "Show", "Activate"),
         ("timelineBrowser.results", "Clips & Markers Results", "Focus"),
         ("timelineBrowser.close", "Close Browser", "Activate"),
@@ -57,6 +58,14 @@ struct TimelineBrowser: View {
                     .focused($keyboardFocus, equals: .search)
                     .accessibilityFocused($accessibilityFocus, equals: .search)
                     .onSubmit { if !rows.isEmpty { focusResults(rows) } }
+                if !rows.isEmpty || (browser.query.isEmpty && browser.filter == .all) {
+                    ClearListFilter(identifier: "timelineBrowser.clear", label: "Clear Filters") {
+                        browser.query = ""
+                        browser.filter = .all
+                        focusSearch()
+                    }
+                    .disabled(browser.query.isEmpty && browser.filter == .all)
+                }
                 Picker("Show", selection: $browser.filter) {
                     ForEach(TimelineBrowserFilter.allCases, id: \.self) { filter in Text(filter.title).tag(filter) }
                 }
@@ -67,8 +76,17 @@ struct TimelineBrowser: View {
                 .accessibilityFocused($accessibilityFocus, equals: .filter)
             }
             if rows.isEmpty {
-                Text("No matching clips or markers.")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if browser.query.isEmpty && browser.filter == .all {
+                    Text("There are no clips or markers in this project.")
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    EmptySearchResults(message: "No matching clips or markers.", identifier: "timelineBrowser.clear",
+                                       scope: "Multitrack", label: "Clear Filters") {
+                        browser.query = ""
+                        browser.filter = .all
+                        focusSearch()
+                    }
+                }
             } else {
                 results(rows, selection: selection)
             }

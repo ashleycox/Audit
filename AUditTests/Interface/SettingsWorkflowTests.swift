@@ -264,3 +264,78 @@ import Testing
         #expect(!SpeechEvent.clipping.enabled(in: .recording, defaults: defaults))
     }
 }
+
+extension SettingsWorkflowTests {
+    @Test func searchIndexesSubsectionsUnitsEffectsAndPrerequisites() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let entries = SettingEntry.catalogue(in: defaults)
+        for (query, key) in [("ripple", "closeGapAfterDelete"), ("count in", "recordCountIn"), ("countin", "recordCountIn"),
+                             ("true peak", "meterStyle"), ("scratch disk", "scratchFolder"), ("silence", "detection.find.quiet"),
+                             ("unavailable device", "playbackDevice"), ("seconds Match interval", "timing.interval")] {
+            #expect(entries.contains { $0.key == key && $0.matches(query) }, "Missing \(key) for \(query)")
+        }
+        let bitrate = try #require(entries.first { $0.encoder == .mp3 && $0.matches("bitrate") })
+        #expect(bitrate.location == "Files & Export → Default encoder options")
+        #expect(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
+    }
+
+    @Test func leavingAndReturningToAPaneRestoresItsOffsetOnlyInThatWindow() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("display", forKey: "lastSettingsPane")
+        let controller = SettingsWindowController(defaults: defaults)
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let model = controller.navigation
+        window.setContentSize(.init(width: 760, height: 400))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let scroll = try #require(model.paneScrollView)
+        scroll.contentView.scroll(to: .init(x: 0, y: 192))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        model.retainPosition()
+        let saved = try #require(model.offsets[.display])
+        #expect(saved > 0)
+        #expect(model.move(from: .display, by: -1) == .transport)
+        await model.revealTask?.value
+        #expect(model.move(from: .transport, by: 1) == .display)
+        await model.revealTask?.value
+        model.retainPosition()
+        #expect(abs((model.offsets[.display] ?? 0) - saved) < 2)
+        #expect(SettingsNavigation(defaults: defaults).offsets.isEmpty)
+        model.query = "scratch"
+        let entry = try #require(SettingEntry.catalogue(in: defaults).first { $0.key == "scratchFolder" })
+        model.show(.storage, setting: entry)
+        await model.revealTask?.value
+        try captureQualityWindow(window, name: "settings-search-small", appearance: .aqua)
+        window.setContentSize(.init(width: 900, height: 752))
+        model.show(.storage, setting: entry)
+        await model.revealTask?.value
+        model.offsets[.storage] = 0
+        model.restorePosition()
+        try captureQualityWindow(window, name: "settings-search", appearance: .aqua)
+        window.setContentSize(.init(width: 1080, height: 680))
+        try captureQualityWindow(window, name: "settings-search-dark", appearance: .darkAqua)
+    }
+}
+
+extension SettingsWorkflowTests {
+    @Test func contextHelpResolvesTheManualsNamedDestinations() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let entries = SettingEntry.catalogue(in: defaults)
+        for key in ["recordCountIn", "scratchFolder", "closeGapAfterDelete", WorkPrivacy.analysis] {
+            let entry = try #require(entries.first { $0.key == key })
+            let anchor = await HelpDestination.resolve(entry.helpKeys)
+            #expect(anchor?.hasPrefix("setting-") == true, "No paragraph for \(key)")
+        }
+        for menu in ["Edit", "Controls", "View", "Window", "Recording", "Effects", "Tools", "Analysis", "File"] {
+            for topic in Set(EditorCommand.allCases.map { $0.helpTopic(menu: menu) }) {
+                #expect(await HelpDestination.resolve([topic]) == topic)
+            }
+        }
+    }
+}
